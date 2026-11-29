@@ -28,7 +28,7 @@ describe('container-base package entry (W1)', () => {
 		// R3: the package is public — the private flag is gone (ADR-0064 D3)
 		expect(pkg.private).toBeUndefined();
 		// pinned to the current manifest (went stale once at 0.1.1 -> 0.2.0)
-		expect(pkg.version).toBe('0.3.3');
+		expect(pkg.version).toBe('0.3.4');
 	});
 
 	it('pnpm-workspace.yaml still carries the three pre-existing keys', () => {
@@ -44,6 +44,6 @@ describe('container-base package entry (W1)', () => {
 			dependencies: Record<string, string>;
 		};
 		// pinned to the current manifest (version-range dep since 0.3.0; bumped 0.3.2)
-		expect(pkg.dependencies['@deepseek-insight/container-base']).toBe('^0.3.3');
+		expect(pkg.dependencies['@deepseek-insight/container-base']).toBe('^0.3.4');
 	});
 });

@@ -89,7 +89,7 @@ export function migrateLegacyDsiConfig(settingsPath: string, legacyPath?: string
 }
 
 /** Resolve the template home: explicit arg → `DSI_TEMPLATE_PATH` env (set
- *  by bin/dsi.mjs from the package root) → `template/.dsi` under the cwd
+ *  by bin/dsi.mjs from the package root) → `template/dsi-preset` under the cwd
  *  (dev runs). */
 export function templateHomePath(templatePath?: string): string {
 	return templatePath ?? process.env.DSI_TEMPLATE_PATH ?? join(process.cwd(), 'template', '.dsi');
@@ -99,7 +99,7 @@ export function templateHomePath(templatePath?: string): string {
 export type EnsureHomeResult = 'exists' | 'cloned' | 'merged' | 'no-template';
 
 /**
- * First-start home bootstrap (template/.dsi): when the DSI home directory is
+ * First-start home bootstrap (template/dsi-preset): when the DSI home directory is
  * absent, clone the shipped template (settings.yaml, prompts.sqlite seed,
  * a2a.sqlite ledger) into place. When the home exists but is a partial
  * seed — the CLI (`dsi dsh --sync`, bin/dsi.mjs) writes settings.yaml (and

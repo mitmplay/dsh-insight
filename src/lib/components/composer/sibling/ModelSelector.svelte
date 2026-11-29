@@ -32,6 +32,9 @@
 	let open = $state(false);
 	let directory = $state<DsiModelDirectory | null>(null);
 	let loading = $state(false);
+	/** Wire guard: one directory GET in flight, whatever `loading` shows
+	 * (background refreshes keep the list mounted and never flip `loading`). */
+	let inFlight = $state(false);
 	let error = $state<string | null>(null);
 	/** (provider, model) currently being POSTed — double-submit guard. */
 	let selecting = $state<string | null>(null);
@@ -39,21 +42,31 @@
 	let triggerEl = $state<HTMLButtonElement | undefined>(undefined);
 
 	async function load(): Promise<void> {
-		if (loading) return;
-		loading = true;
+		if (inFlight) return;
+		inFlight = true;
+		// 2026-11-28 dead-click fix: only the FIRST load owns the loading
+		// row. A background refresh (focus, trigger pointerdown) keeps the
+		// mounted list in place — swapping it for "Loading…" unmounted the
+		// option between pointerdown and click and silently swallowed the
+		// pick (live-reproduced on the operator's Chrome). Failure of a
+		// background refresh keeps the stale directory and stays quiet:
+		// a stale list never beats a working one.
+		const firstLoad = directory === null && error === null;
+		if (firstLoad) loading = true;
 		error = null;
 		try {
 			const res = await fetch(`/api/dsh/session/${encodeURIComponent(sessionId)}/models`);
 			const body = (await res.json().catch(() => null)) as (DsiModelDirectory & { ok?: boolean }) | { ok: false; error?: { message?: string } } | null;
 			if (!res.ok || !body || body.ok === false) {
 				const message = (body as { error?: { message?: string } } | null)?.error?.message ?? `models failed (${res.status})`;
-				error = message;
+				if (firstLoad || directory === null) error = message;
 				return;
 			}
 			directory = body as DsiModelDirectory;
 		} catch (err) {
-			error = err instanceof Error ? err.message : String(err);
+			if (firstLoad || directory === null) error = err instanceof Error ? err.message : String(err);
 		} finally {
+			inFlight = false;
 			loading = false;
 		}
 	}
@@ -151,7 +164,7 @@
 </script>
 
 <svelte:window onfocus={refresh} />
-<div class="relative" role="group" use:clickOutside={{ open, onDismiss: dismissMenu }} onpointerdown={refresh}>
+<div class="relative" role="group" use:clickOutside={{ open, onDismiss: dismissMenu }}>
 	<button
 		type="button"
 		class="inline-flex items-center gap-1 rounded-md border border-[var(--color-accent-deep)] px-2 py-1 text-xs font-medium text-[var(--color-accent-deep)] hover:bg-surface-alt disabled:opacity-50"
@@ -160,6 +173,12 @@
 		aria-expanded={open}
 		bind:this={triggerEl}
 		data-testid="model-selector-button"
+		// SC1 refresh trigger lives HERE, on the trigger only — never on the
+		// group container: a pointerdown firing while the menu is open (the
+		// options are container children) re-load()s, flips `loading`, and
+		// unmounts the option between pointerdown and click — the dead pick
+		// of 2026-11-28. The trigger is never a click target mid-pick.
+		onpointerdown={refresh}
 		onclick={() => toggle()}
 	>
 		{currentLabel}

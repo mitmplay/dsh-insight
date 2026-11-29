@@ -47,7 +47,7 @@ describe('readOperatorYamlLocale — document shapes', () => {
 
 	it('a missing settings file is silent', () => {
 		// Parent dir must exist (mkdtempSync) — readSettingsDocument('dsi') runs
-		// ensureDsiHome(dirname(path)), which would clone template/.dsi into a
+		// ensureDsiHome(dirname(path)), which would clone template/dsi-preset into a
 		// nonexistent dir and its settings.yaml would be read instead.
 		const dir = mkdtempSync(join(tmpdir(), 'dsi-locale-yaml-'));
 		try {

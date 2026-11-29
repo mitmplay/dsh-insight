@@ -117,7 +117,6 @@ export function addZaiProvider(target = zaiPatchPath()) {
 		llm.config.providers.zai = ZAI_PROVIDER.providers.zai;
 		added.push('llm-pi-ai.providers.zai');
 	}
-
 	// agent-default-model — the entry IS the setting; absent means unset.
 	if (!entries.some((row) => row.id === 'agent-default-model')) {
 		entries.push({ id: 'agent-default-model', name: MODEL_ENTRY_NAME, config: ZAI_DEFAULT_MODEL });

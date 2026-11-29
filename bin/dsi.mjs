@@ -923,7 +923,7 @@ function startDsiServer(defaultPort = '5174', dshBase = undefined, opts = {}) {
 			...process.env,
 			PORT: process.env.DSI_PORT ?? defaultPort,
 			HOST: process.env.HOST ?? '127.0.0.1',
-			// First-start bootstrap seam: the server clones template/.dsi to ~/.dsi
+			// First-start bootstrap seam: the server clones template/dsi-preset to ~/.dsi
 			// when the operator home is absent (src/lib/server/settings-document.ts).
 			DSI_TEMPLATE_PATH: process.env.DSI_TEMPLATE_PATH ?? path.join(packageRoot, 'template', '.dsi'),
 			// A6 D7c: the brain marker rides EVERY floor, build included — the

@@ -255,6 +255,20 @@ export default defineConfig({
 				'src/svelte-internal-client.d.ts',
 				'src/lib/types.ts',
 				'src/lib/server/terminal/types.ts',
+				// Coverage-raise gate run 2026-11-29: four more type-only modules
+				// reported as 0%/0%/0%/0% rows (per-file 80% gate red) — all
+				// audit-verified (5 read-only sub-agents) as pure declarations
+				// with zero executable statements; every importer uses explicit
+				// 'import type', so they are erased at compile time and no test
+				// can ever execute them. Same noise class as the entries above.
+				//   - files-edited-diff-types.ts: DiffHunk/TextFileDiff interfaces
+				//   - sidebar-open-panel-rows-types.ts: RowsRenderMember/Entry types
+				//   - workspace-explorer-tree-types.ts: DirEntry/Level types
+				//   - prettier-standalone.d.ts: ambient prettier module shims
+				'src/lib/components/message/cards/files-edited-diff-types.ts',
+				'src/lib/components/sidebar/session-open/sidebar-open-panel-rows-types.ts',
+				'src/lib/components/workspace-explorer/workspace-explorer-tree-types.ts',
+				'src/lib/utils/prettier-standalone.d.ts',
 				// Monaco worker bootstraps: each *-worker.ts / yaml-worker-entry.ts
 				// is a spawn-time module (side-effect imports only) and the decls
 				// file is ambient types — no testable statements, 0% report noise

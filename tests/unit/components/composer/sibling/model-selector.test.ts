@@ -494,3 +494,81 @@ describe('ModelSelector — SC1 refresh (ADR-0086)', () => {
 	});
 });
 
+/**
+ * 2026-11-28 dead-click fix (live-reproduced on the operator's Chrome):
+ * the SC1 refresh used to live on the group CONTAINER, so a pointerdown
+ * on an open menu option re-load()ed, flipped `loading`, and unmounted
+ * the option between pointerdown and click — the pick was silently
+ * swallowed (menu re-rendered, no POST, no error). Two meanings of
+ * selection are pinned here:
+ *  1. a pick is a routing decision — it must POST select-model even when
+ *     a background refresh is in flight;
+ *  2. the label is a per-panel mirror — each instance reads ONLY its own
+ *     session's directory, on focus as on mount (no cross-panel leak).
+ */
+describe('ModelSelector — dead-click fix (2026-11-28)', () => {
+	it('a pick survives an in-flight background refresh: pointerdown + click still POSTs select-model', async () => {
+		const held: { resolve?: (r: Response) => void } = {};
+		const { calls } = stubFetch((url, init) => {
+			if (url.includes('/models') && calls.length >= 2) {
+				// The pointerdown refresh — held in flight across the click.
+				return new Promise<Response>((resolve) => {
+					held.resolve = resolve;
+				});
+			}
+			if (url.includes('select-model')) {
+				return json({ ok: true, selected: { provider: 'openai', model: 'gpt-5' } });
+			}
+			return json(directory({ current: { provider: 'zai', model: 'glm-5.3-flash' } }));
+		});
+		const h = mountSelector();
+		await settle();
+		const btn = h.target.querySelector('[data-testid="model-selector-button"]') as HTMLButtonElement;
+		btn.click(); // open the menu
+		await settle();
+		const option = h.target.querySelector('[data-testid="model-option"]') as HTMLButtonElement;
+
+		// The operator's gesture, in order: press (fires the trigger's
+		// refresh — never resolved yet), then release+click on the option.
+		btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+		await settle();
+		option.click();
+		await settle();
+		// Meaning 1: the routing decision reached the wire (a successful
+		// pick closes the menu — that is the success signal, not a loss).
+		expect(calls.some((c) => c.method === 'POST' && c.url.includes('select-model'))).toBe(true);
+		expect(calls.find((c) => c.method === 'POST')?.body).toContain('gpt-5');
+		// And the label adopted the host's receipt.
+		expect(btn.textContent).toContain('openai / gpt-5');
+		expect(h.target.querySelector('[data-testid="model-selector-menu"]')).toBeNull(); // closed by the pick
+		held.resolve?.(json(directory({ current: { provider: 'openai', model: 'gpt-5' } })));
+		await settle();
+		h.cleanup();
+	});
+
+	it('each panel reads only its own session directory (per-panel mirror, no leak)', async () => {
+		const { calls } = stubFetch(() => json(directory()));
+		const targetA = document.createElement('div');
+		const targetB = document.createElement('div');
+		document.body.append(targetA, targetB);
+		const a = mount(ModelSelector, { target: targetA, props: { sessionId: 's-panel-a' } as never });
+		const b = mount(ModelSelector, { target: targetB, props: { sessionId: 's-panel-b' } as never });
+		await settle();
+		window.dispatchEvent(new Event('focus'));
+		await settle();
+		const urls = calls.filter((c) => c.url.includes('/models')).map((c) => c.url);
+		// Every GET names its own session — no shared store, no cross-read.
+		expect(urls).toEqual(expect.arrayContaining([
+			'/api/dsh/session/s-panel-a/models', '/api/dsh/session/s-panel-b/models'
+		]));
+		expect(urls.every((u) => u.includes('s-panel-a') || u.includes('s-panel-b'))).toBe(true);
+		if (!urls.every((u) => u.includes('s-panel-a') || u.includes('s-panel-b'))) {
+			throw new Error('unexpected directory urls: ' + JSON.stringify(urls));
+		}
+		unmount(a);
+		unmount(b);
+		targetA.remove();
+		targetB.remove();
+	});
+});
+

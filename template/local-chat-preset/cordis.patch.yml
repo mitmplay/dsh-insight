@@ -1,0 +1,33 @@
+# Agent preset "local-chat": minimal prompt for strata-poly.
+# Persona + bash tool + MCP client (browse server). No runtime context, no compaction.
+- insert:
+    - id: preset-local-chat
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: local-chat
+        name: Local Chat
+        description: Minimal prompt for the local strata-poly model — persona, bash and MCP tools.
+        order: 20
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: You are a helpful assistant. Reply concisely.
+              complete: true
+              includeRuntimeContext: false
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+          - id: mcp-browse
+            name: '@deepseek-ai/dsh-mcp-client'
+            config:
+              serverName: browse
+              transport: stdio
+              command: /Users/wharsojo/.local/bin/browse
+              args: [ mcp ]
+              env: {}
+              cwd: !!js process.cwd()
+              failOnStartupError: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'

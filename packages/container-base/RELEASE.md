@@ -1,5 +1,9 @@
 # RELEASE — @deepseek-insight/container-base
 
+## 0.3.4
+
+Bumped from 0.3.3 - a11y fix: icon ink on accent-blue fills is theme-paired. `CanvasCopyButton` (cf64bb48, part of the 0.14.4 wave) stopped hardcoding white-on-light-blue: the global svg purple default overrode `currentColor` on the accent-blue fill, so copy glyphs rendered white-on-light-blue in light theme; the new `--color-accent-blue-ink` token pairs the ink with the fill in both themes and the canvas copy button inherits it. PATCH per ADR-0064 D3 (pure fix, no API change). Constant `CONTAINER_BASE_VERSION` bumped in step with the manifest (the 0.3.3 lesson). Publish stays OPERATOR-gated.
+
 ## 0.3.3
 
 Bumped from 0.3.2 - **constant republish**: the 0.3.2 tarball shipped `CONTAINER_BASE_VERSION = 0.3.0` while its manifest said 0.3.2 - the release flow forgot the constant. 0.3.3 bumps `src/index.ts:7` to 0.3.3 and rebuilds the dist, so the runtime export matches the manifest. Caught by the version-pin test (`tests/publish/manifest.test.ts` + DSI root `tests/unit/container-base/package-entry.test.ts`), which refused the stale artifact - the pin did its job. Published to npm 2026-11-23 (operator-approved).

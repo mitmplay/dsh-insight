@@ -1,3 +1,32 @@
+## 0.14.4
+
+Bumped from 0.14.3 — the local-model era closes and the browser lane hardens: the strata-local provider retires from the bootstrap, the `.dsi` preset becomes `dsi-preset` with a `local-chat-preset` sibling, DSH tracks 0.2.3-alpha.3, the GLM-5.4 thinking effort gets a cap, three a11y ink fixes land, and the browser-driver dispatch is written down.
+
+### Features
+- **`.dsi` preset → `dsi-preset`, plus `local-chat-preset` (589d1cd1)** — the template preset folder renames to `dsi-preset` and a `local-chat-preset` sibling joins it (cordis patch + package.json); 1369ab67 finishes the rename across comments, ADRs, specs and release notes.
+- **DSH 0.2.3-alpha.3 (3d455802)** — runtime dependency update to the current DSH alpha.
+- **zai-patch registers the strata-local provider (7a993365, later removed by 2d53768c)** — the keyless local bridge on :3117 (Qwen + Inkling models) shipped mid-wave, then exited when the zai-patch no longer declares or merges it; the removal KB note records the restore path.
+
+### Bug fixes
+- **GLM-5.4 thinking effort cap (e7790527)** — the provider patch now sends `reasoning_effort` and demotes the level names, so the model stops ignoring the selector's effort.
+- **ModelSelector SC1 refresh dead-pick (2c2132cf)** — a `pointerdown` on the group container re-`load()`ed the directory, flipped loading, and unmounted the open menu option between pointerdown and click, silently swallowing the pick (live-reproduced: pointerdown@Inkling, pointerup@Qwen, zero select-model POSTs). The trigger owns the refresh, background refreshes keep the list mounted with an in-flight wire guard, and a failed background refresh keeps the stale directory quiet. Regression: `tests/unit/model-selector-refresh-scope.test.ts` pins both meanings of selection.
+- **SC2 per-session model label (918b2076 / 9dbb405e, merged f869ae76)** — the composer label read the floor-wide catalog instead of its own session's selection; it now composes the floor-wide probe with per-session projections. ADR-0086 Amendments 1-2 (floor-wide probe + operator override), RCA companion.
+- **SC1 label refresh on focus / pointerdown (900ad8a1)** — the label follows a selection made outside the panel (window focus / panel pointerdown). ADR-0086 Amendment 3 (7a993365): the D1 refresh trigger moved to the trigger button, refresh goes stale-while-revalidate — the "dead pick" live capture.
+- **a11y ink trilogy (2797fe7c / cf64bb48 / e00b788b, operator audit)** — rename-save fill goes emerald-deep → accent-blue; a theme-paired `--color-accent-blue-ink` token stops icon ink being white-on-light-blue in light theme; the EditingTitle save icon inherits the paired ink instead of the global svg purple default. `CanvasCopyButton.svelte` in `packages/container-base` carries the same fix (drives the 0.3.4 sub-package bump below).
+
+### Browser lane
+- **Browser-driver dispatch written down (006e27c7)** — `dev/feature-contract-scenario/browser-driver-dispatch.md` + `browse-url` skill; glass skill updates. The browse-url mint steps reconcile Local State before probing (3808ea34, RCA for the wharsojo/Profile-3 false extension-missing claim — registry trust demoted to a guess, failed `ls` scoped to the folder probed). README browser guidance (75346529).
+
+### Tests / coverage
+- **Coverage-suite de-staling (31e9b9f9)** — two assertions pinned stale glyphs/probes (lucide copy glyphs; reload-before-copy-slot element probe).
+- **Type-only modules off the per-file gate (405cdbb5)** — four more 0%/0% declaration-only files excluded (`files-edited-diff-types.ts`, `sidebar-open-panel-rows-types.ts`, `workspace-explorer-tree-types.ts`, `prettier-standalone.d.ts`), audit-verified as pure declarations with no executable statements.
+
+### Docs
+- ADR-0086 Amendment 3 (7a993365), SSH passwordless to whez EN+ID and the Qwen-vs-Inkling Mac-mini benchmark (7a993365), OpenViking enable/disable KB (3783319a), ModelSelector live-read KB of the OUR FREE MODEL 37-row inventory with per-model specs and HF links (6955016f, this session's live DOM read).
+
+### Sub-package: @deepseek-insight/container-base 0.3.4
+- PATCH (a11y fix in `CanvasCopyButton.svelte`, cf64bb48): manifest, `CONTAINER_BASE_VERSION`, RELEASE.md, and the three version pins (`packages/container-base/tests/publish/manifest.test.ts`, `tests/unit/container-base/package-entry.test.ts`, root dep `^0.3.4`) bumped in step. Gates: package tests 402/402 green, `build:package` + `lint:package` clean. The bare-specifier resolution gate stays red until the OPERATOR publishes 0.3.4 to npm (2FA boundary — `node_modules` still links the registry 0.3.3; the runbook's post-publish registry smoke closes it). Tag `container-base-v0.3.4` on this release commit.
+
 ## 0.14.3
 
 Bumped from 0.14.2 — five ADRs ship: the floor speaks on every exit and refuses a busy port (The Loud Floor), a born job paints its row on the Terminal Desk (The Job Bridge), every pane gets its own terminal font, the sidebar focused column gets a budget, and Alt+S N births a standalone session left of the focus (The Standalone Newborn).
@@ -20,7 +49,7 @@ Bumped from 0.14.2 — five ADRs ship: the floor speaks on every exit and refuse
 
 ### Chores
 - **glm-5.4 image input (5b7cc6a5)** — the ZAI provider patch template declares `input: ['text', 'image']` for glm-5.4 (`bin/lib/zai-patch.mjs`); the same commit adds the panel-listbox migration note (`dev/troubleshot/migrate-panel-listbox.md`), a `rt-compile.cjs` compile scratch at the repo root, and a wait for the tray filter in the survival-matrix e2e.
-- **Prompt store template refreshed (6d64dce4, plus the working-tree refresh committed with this release)** — `template/.dsi/prompts.sqlite`. The part committed here changes three rows only, use counts and last-used stamps: `commit-all & push` 247 → 249, `code coverage` 157 → 158, `DSI` 421 → 422; 56 prompts, no prompt text touched.
+- **Prompt store template refreshed (6d64dce4, plus the working-tree refresh committed with this release)** — `template/dsi-preset/prompts.sqlite`. The part committed here changes three rows only, use counts and last-used stamps: `commit-all & push` 247 → 249, `code coverage` 157 → 158, `DSI` 421 → 422; 56 prompts, no prompt text touched.
 - **The floor lock is ignored (e4cbd0a5)** — `.dsi-floor.lock` listed in `git status` on every live checkout; one `.gitignore` line, no behavior change.
 
 ### Docs
@@ -313,7 +342,7 @@ Bumped from 0.10.2 — the port env names say what they mean: `DSI_PORT` for the
 Bumped from 0.10.1 — the fresh-install seed finally lands: the shipped prompts DB is self-contained and a partial `~/.dsi` home gets topped up instead of skipped.
 
 ### Bug fixes
-- **The empty prompts DB on fresh install (RCA 2026-11-08)** — a fresh `npx @deepseek-insight/dsi dsh --sync` cloned `template/.dsi/prompts.sqlite` with 0/49 prompts: the seed data lived in a 4.1MB WAL sidecar, so a clone of the main DB file alone landed empty. Fix: WAL checkpointed into the seed DB (356KB, self-contained, `-wal`/`-shm` removed) — `template/.dsi/prompts.sqlite`, commit `cdddae3f`.
+- **The empty prompts DB on fresh install (RCA 2026-11-08)** — a fresh `npx @deepseek-insight/dsi dsh --sync` cloned `template/dsi-preset/prompts.sqlite` with 0/49 prompts: the seed data lived in a 4.1MB WAL sidecar, so a clone of the main DB file alone landed empty. Fix: WAL checkpointed into the seed DB (356KB, self-contained, `-wal`/`-shm` removed) — `template/dsi-preset/prompts.sqlite`, commit `cdddae3f`.
 - **Partial home seed skipped** — the first-start clone (`ensureDsiHome`) only fired when `~/.dsi` was wholly absent; a home partially created earlier (e.g. `settings.yaml` seeded by the CLI before the server started) never received the prompts DB. Fix: top up missing template files into a partial home instead of skipping — `6cf93471` (dsi dsh --sync race, 0/49 prompts RCA).
 - **README Quick Start table** — the argument table used `|-|-|-|` rows as a fake header and rendered broken; replaced with a proper `| Argument | What it does |` header — `1c28b428`.
 
@@ -349,7 +378,7 @@ Bumped from 0.9.1 — the terminal that heals itself: a refused write re-mints a
 Bumped from 0.9.0 — the first-run patch: a fresh machine's very first `dsi dsh --sync` keeps its launch token.
 
 ### Bug fixes
-- **First-run ENOENT lost the launch token** — on a fresh machine the token watcher (`scripts/dsh-web-synced.sh` `update_token`) read `~/.dsi/settings.yaml` before anything created it: raw `readFileSync` ENOENT stack, `WARNING — token capture failed`, unauthenticated first click (a second run worked, hiding the bug). Two fixes (ADR-0050 D1/D2): the CLI seeds the config before any child spawns — `ensureDsiConfig()` clones `template/.dsi/settings.yaml` (`DSI_TEMPLATE_PATH`-aware, degrade `{}`, never touches an existing file) at the top of `runSyncedPair`; the watcher treats a missing file as the create case (`mkdirSync` + fresh `dsh.authToken`), same contract as the in-process sink, while a present-but-unparseable file still fails loud (D3). `eac47cf1`; regression tests in `tests/unit/dsi-cli.test.ts` (3 functional `update_token` runs — missing file incl. nested dir, merge preserving siblings, unparseable untouched — plus structural seed pins), 13/13 green.
+- **First-run ENOENT lost the launch token** — on a fresh machine the token watcher (`scripts/dsh-web-synced.sh` `update_token`) read `~/.dsi/settings.yaml` before anything created it: raw `readFileSync` ENOENT stack, `WARNING — token capture failed`, unauthenticated first click (a second run worked, hiding the bug). Two fixes (ADR-0050 D1/D2): the CLI seeds the config before any child spawns — `ensureDsiConfig()` clones `template/dsi-preset/settings.yaml` (`DSI_TEMPLATE_PATH`-aware, degrade `{}`, never touches an existing file) at the top of `runSyncedPair`; the watcher treats a missing file as the create case (`mkdirSync` + fresh `dsh.authToken`), same contract as the in-process sink, while a present-but-unparseable file still fails loud (D3). `eac47cf1`; regression tests in `tests/unit/dsi-cli.test.ts` (3 functional `update_token` runs — missing file incl. nested dir, merge preserving siblings, unparseable untouched — plus structural seed pins), 13/13 green.
 
 ### Dev notes
 - Install orb transcript under `dev/orb/` (`install.txt`, `test-run.txt`). `4060c1e9`.
@@ -725,7 +754,7 @@ Bumped from v0.6.7 — the published package ships its skills again.
 ### Bug fixes
 
 - **Published package mirrored zero skills after the skills move** (0f7bc5c) — commit 2b026bc relocated the six dsi-* skills from `.agents/skills/` to `skills/`, but the packaging manifest kept listing only `.agents`, so an npm tarball carried no `skills/` tree and a fresh-install `dsi` mirror found an empty source for them. `package.json` `files` now ships BOTH sources — `.agents` (dsi-ov-setup, dsi-plugin-rack, dsi-skill-shelf, what the installer mirrors first) and `skills` (the six dsi-* docs/skills) — verified by `npm pack --dry-run` listing all 16 skill files. The runtime mirror source in `bin/dsi.mjs` stays `.agents/skills` by operator decision. Tests: tests/unit/dsi-cli.test.ts ('files includes both skill sources' + the six-directory SKILL.md check against `skills/`).
-- **Bundled template seed DB refreshed** (355c1a2) — `template/.dsi/prompts.sqlite` re-synced with the live schema/rows so a fresh operator home seeds current state.
+- **Bundled template seed DB refreshed** (355c1a2) — `template/dsi-preset/prompts.sqlite` re-synced with the live schema/rows so a fresh operator home seeds current state.
 
 ## v0.6.7
 
