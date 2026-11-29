@@ -33,6 +33,7 @@
 	import { createGutterResize } from '@deepseek-insight/container-base';
 	import EmptyFloor from '$lib/components/panels/EmptyFloor.svelte';
 	import {
+		addPanelFromSidebar,
 		registerAddPanel,
 		registerMovePanel,
 		registerReplacePanel,
@@ -42,6 +43,7 @@
 		registerStartPanelResize,
 		registerSummonGlass
 	} from '$lib/services/panels/panel-registry';
+	import { subscribeSessionBorn, type SessionBornFrame } from '$lib/services/terminal/stream-hub.svelte';
 	import { setWorkspaceState } from '$lib/services/conversation/workspace-context.svelte';
 	import type { PanelRow } from '$lib/services/conversation/workspace-context.svelte';
 	import { foldedGlassRowsFor, panelHeaderLabel } from '$lib/services/panels/panel-rows';
@@ -613,6 +615,30 @@
 		if (z !== undefined) pagePrefs.zoom = clampPanelZoom(z / 100);
 	}
 
+	/**
+	 * The Desk That Opens Itself (ADR 2026-11-29 D1/D3): the PAGE's own ear for
+	 * wire births. Registered at floor mount, so a mint that asked to be shown
+	 * ("desk: new-tab | split-down") is heard by every live page whatever
+	 * panels it holds. The rule:
+	 *  - headless birth (no deskIntent) -> nothing (Headless Split D2);
+	 *  - NO terminal panel mounted -> the one door a panel walks through,
+	 *    addPanelFromSidebar({ kind: 'terminal', action }); the desk that
+	 *    mounts adopts the newborn through its rebuild ladder. A false
+	 *    return (floor not mounted) is ignored - the intent persists in the
+	 *    registry for the next mount;
+	 *  - a desk IS mounted -> nothing to forward: the desk's own born listener
+	 *    adopts the session live, display-first (one tab). Forwarding to
+	 *    applyTerminalDeskAction would MINT a second session (applyAction is
+	 *    mintSession()), the double tab the ADR forbids - so the page never
+	 *    does it.
+	 * The opener never writes desk tabs and never touches the baton.
+	 */
+	function onSessionBorn(frame: SessionBornFrame): void {
+		if (frame.deskIntent !== 'new-tab' && frame.deskIntent !== 'split-down') return;
+		if (terminalDeskRef) return; // mounted desk: its own adoptBorn handles the birth
+		addPanelFromSidebar({ kind: 'terminal', action: frame.deskIntent });
+	}
+
 	// ── Mount: register registry actions + publish workspace context ────
 	// Each register* takes its own handler type; a zipped
 	// registrations/handlers forEach cannot correlate the arrays' element
@@ -647,6 +673,9 @@
 		registerStartPanelResize(floorApi.doStartPanelResize);
 		registerMovePanel(floorApi.doMovePanel);
 		registerSummonGlass((glass, opts) => summonGlass(glass, opts));
+		// The page's births ear (ADR 2026-11-29 D1) - the hub stays open for it
+		// from floor mount (births-only: ids=[] + born=1), closed by the teardown.
+		const offSessionBorn = subscribeSessionBorn(onSessionBorn);
 		setWorkspaceState({
 			get rows() {
 				return panelRows;
@@ -665,6 +694,7 @@
 		});
 		return () => {
 			// Registry lifecycle (commitment 8): invoke-after-destroy → false.
+			offSessionBorn();
 			window.removeEventListener('keydown', onChordKeyDown, true);
 			registrations.forEach((register) => register(null));
 			floorApi.disposeFloorGestures();

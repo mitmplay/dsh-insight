@@ -13,8 +13,8 @@ importers:
   .:
     dependencies:
       '@deepseek-insight/container-base':
-        specifier: ^0.3.3
-        version: 0.3.3(html-to-image@1.11.13)(svelte@5.56.10)
+        specifier: ^0.3.4
+        version: 0.3.4(html-to-image@1.11.13)(svelte@5.56.10)
       '@git-diff-view/svelte':
         specifier: ^0.1.7
         version: 0.1.7(svelte@5.56.10)
@@ -161,8 +161,8 @@ packages:
   '@chevrotain/types@11.1.2':
     resolution: {integrity: sha512-U+HFai5+zmJCkK86QsaJtoITlboZHBqrVketcO2ROv865xfCMSFpELQoz1GkX5GzME8pTa+3kbKrZHQtI0gdbw==}
 
-  '@deepseek-insight/container-base@0.3.3':
-    resolution: {integrity: sha512-HMVe/lh9AjMAZTMpcvlICoCyb6JEKnOPWKXEaS/qV0Iz/MGxlhX4TS+0GiTCqupPq+YwJaOsYTfZgqh4GBRieg==}
+  '@deepseek-insight/container-base@0.3.4':
+    resolution: {integrity: sha512-9t7HW470C0lznDv8OKAbALWPdPf1AUov/3rpRariMVB1sCzbhd/Gucn9QliSNFfAyp5dQAONQ+aet+q4ts/XSQ==}
     peerDependencies:
       html-to-image: ^1.11.13
       svelte: ^5.0.0
@@ -2468,7 +2468,7 @@ snapshots:
 
   '@chevrotain/types@11.1.2': {}
 
-  '@deepseek-insight/container-base@0.3.3(html-to-image@1.11.13)(svelte@5.56.10)':
+  '@deepseek-insight/container-base@0.3.4(html-to-image@1.11.13)(svelte@5.56.10)':
     dependencies:
       svelte: 5.56.10
     optionalDependencies:

@@ -39,6 +39,11 @@ vi.mock('$lib/components/terminal/TerminalPanel.svelte', async () =>
 
 class FakeEventSource {
 	static instances: FakeEventSource[] = [];
+	/** Named-listener surface the terminal hub registers on its source
+	 *  (ADR-0053): a mounted desk holds one from mount (ADR 2026-11-29 D2).
+	 *  These suites never drive the hub, so the surface is a no-op. */
+	onerror: (() => void) | null = null;
+	addEventListener(): void {}
 	closed = false;
 	onmessage: ((e: { data: string }) => void) | null = null;
 	constructor(public url: string) {

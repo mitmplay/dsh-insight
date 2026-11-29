@@ -89,6 +89,16 @@ class FakeEventSource implements FakeES {
 	}
 }
 
+/** Hub sources that carry ROW ids. The desk's born listener opens a
+ *  births-only source at mount (ADR 2026-11-29 D2) — the "N rows ride ONE
+ *  hub source" pins below count row sources, never that one. */
+function rowSources(): FakeES[] {
+	return eventSources.filter((s) => {
+		const ids = JSON.parse(new URL('http://x' + s.url).searchParams.get('ids') ?? '[]') as string[];
+		return ids.length > 0;
+	});
+}
+
 class FakeResizeObserver {
 	constructor(cb: () => void) {
 		void cb;
@@ -238,7 +248,7 @@ describe('TerminalDesk — D5 close cascades', () => {
 		await tick();
 		flushSync();
 		// ADR-0053: both rows ride ONE hub source (the old per-row pair is the wound this fixes)
-		const before = eventSources.length;
+		const before = rowSources().length;
 		expect(before).toBe(1);
 		(h.target.querySelector('[data-testid="terminal-tab-close-1"]') as HTMLElement).click();
 		flushSync();
@@ -346,7 +356,7 @@ describe('TerminalDesk — 3.2-T reload rebuild ladder (Terminal Desk ADR D3)', 
 		// survivors RE-ATTACH through the HUB: one source whose id set settles
 		// to both remembered sessions (replay resumes from byte 0 per row)
 		await tick(320); // the 300ms set-diff debounce settles the second row in
-		expect(eventSources.length).toBe(2);
+		expect(rowSources().length).toBe(2);
 		const lastUrl = eventSources[eventSources.length - 1].url;
 		const ids = JSON.parse(new URL('http://x' + lastUrl).searchParams.get('ids') ?? '[]') as string[];
 		expect(ids.sort()).toEqual(['sess-a', 'sess-c']);
@@ -407,7 +417,9 @@ describe('TerminalDesk — 4.1-T full cascade matrix (Terminal Desk ADR D5)', ()
 		flushSync();
 		await tick();
 		// the shell runs to its end: the row's stream settles with session_exit
-		const es = eventSources[0] as unknown as { emit(kind: string, data?: string): void };
+		// (the desk's born listener opens a births-only hub source first — ADR
+		// 2026-11-29 D2 — so the ROW source is the latest, never the first)
+		const es = eventSources[eventSources.length - 1] as unknown as { emit(kind: string, data?: string): void };
 		es.emit('settled', JSON.stringify({ reason: 'session_exit' }));
 		// the panel holds the badge readable for 1500 ms before auto-closing
 		await new Promise((r2) => setTimeout(r2, 1700));

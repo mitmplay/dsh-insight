@@ -113,7 +113,10 @@ node -e 'const fs=require("fs");const j=JSON.parse(fs.readFileSync("/tmp/t1-take
   when no token came back.
 - No live session → open one WITH A DESK INTENT (ADR 2026-11-24 The
   Headless Split, D5): `"desk":"new-tab"` makes a new T-tab appear on the
-  operator's desk the moment the session is born — a mint WITHOUT `desk`
+  operator's desk the moment the session is born — on EVERY live DSI page,
+  whether or not a terminal panel is open (ADR 2026-11-29 The Desk That
+  Opens Itself: the page itself hears births and opens the desk; a closed
+  desk is no longer a reason to wait). A mint WITHOUT `desk`
   is a headless ghost: real, baton-holding, rendered NOWHERE. Default to
   `"desk":"new-tab"` when opening for the operator:
   `curl -s -X POST http://127.0.0.1:$PORT/api/terminal -H 'content-type: application/json' -d '{"holder":"automation","holderId":"lead","desk":"new-tab"}'` → `{sessionId, token}`.

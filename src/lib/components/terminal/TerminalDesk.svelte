@@ -98,16 +98,19 @@ import { clampTermFontSize, legacyTerminalFont } from '$lib/utils/panel-prefs';
 		row.fontPx = clampTermFontSize(px);
 	}
 
-	// A restored desk starts EMPTY (the rebuild ladder fills it); a virgin
-	// desk starts with the classic one self-open row. Until the ladder
-	// settles, no mirror publishes and no row self-opens. The restored prop
-	// is read ONCE here, by design — rebuild state lives in restoring/tabs.
-	// svelte-ignore state_referenced_locally
-	let restoring = $state(
-		!!restored && (restored.tabs.length > 0 || (restored.jobs?.length ?? 0) > 0)
-	);
-	// svelte-ignore state_referenced_locally
-	let tabs = $state<Tab[]>(restoring ? [] : [defaultTab()]);
+	// EVERY desk starts EMPTY and runs the rebuild ladder on mount — a
+	// restored one (remembered tabs refill) and, since The Desk That Opens
+	// Itself (ADR 2026-11-29 D3), a VIRGIN one too: the panel a wire birth
+	// opens mounts AFTER the hub fanned that birth out (the open is the
+	// fan-out's own effect), so the live frame can never reach it. The
+	// ladder's list() sweep (ADR 2026-11-24 §6 branch I) then adopts the
+	// intent-carrying newborn DISPLAY-FIRST (token '', baton untouched) and
+	// picks it over any older live session; no orphan ⇒ one fresh self-open
+	// row, exactly as before (one probe later). Until the ladder settles,
+	// no mirror publishes and no row self-opens. The restored prop is read
+	// ONCE here, by design — rebuild state lives in restoring/tabs.
+	let restoring = $state(true);
+	let tabs = $state<Tab[]>([]);
 	let selectedTab = $state(0);
 	let opening = $state(false);
 	let capped = $state(false);

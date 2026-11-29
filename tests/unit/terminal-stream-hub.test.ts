@@ -538,17 +538,105 @@ describe('terminal stream hub service — refcount client hub', () => {
 		expect(seen).toEqual([]);
 	});
 
-	describe('session-born lifecycle (ADR 2026-11-24 Wave 2, amended Wave 3)', () => {
-		it('born listeners ride the ROW source — no second connection (ADR-0053 economy)', () => {
-			const off = subscribeSessionBorn(() => undefined);
-			// no source opens for the born listener alone
-			expect(FakeEventSource.instances).toHaveLength(0);
-			subscribeTerminalStream('t-1', 0, { onFrame: () => undefined });
-			expect(FakeEventSource.instances).toHaveLength(1); // THE row source
-			expect(FakeEventSource.instances[0].url).toContain('born=1'); // born rides it
-			off();
-			// born unsubscribe alone does NOT close the rows' hub
+	describe('session-born lifecycle (ADR 2026-11-24 Wave 2; rewritten for ADR 2026-11-29 The Desk That Opens Itself)', () => {
+		// REWRITTEN from the old pin "no source opens for the born listener alone"
+		// (instances.toHaveLength(0)) — that pinned the gap the ADR closes.
+		it('AC1 (D1/D2): a born listener with ZERO rows opens ONE births-only source (ids=[] + born=1)', () => {
+			const seen: unknown[] = [];
+			const offA = subscribeSessionBorn((f) => seen.push(f));
+			expect(FakeEventSource.instances).toHaveLength(1);
+			const url = FakeEventSource.instances[0].url;
+			expect(url).toContain('/api/terminal/stream?');
+			expect(url).toContain('born=1');
+			expect(url).toContain('ids=' + encodeURIComponent('[]'));
+			// a second listener joins the SAME source — one debounced resync finds the same set
+			const offB = subscribeSessionBorn(() => undefined);
+			vi.advanceTimersByTime(300);
+			expect(FakeEventSource.instances).toHaveLength(1);
 			expect(FakeEventSource.instances[0].closed).toBe(false);
+			// a frame reaches the listener with no row anywhere
+			FakeEventSource.instances[0].emit('session-born', { sessionId: 't-7', deskIntent: 'new-tab' });
+			expect(seen).toEqual([{ sessionId: 't-7', deskIntent: 'new-tab' }]);
+			// the last listener leaving with zero rows closes it (AC2 second half)
+			offA();
+			expect(FakeEventSource.instances[0].closed).toBe(false); // B still listens
+			offB();
+			expect(FakeEventSource.instances[0].closed).toBe(true);
+		});
+
+		it('AC2 (D2): the last ROW leaving keeps the hub open for a listener; the last LISTENER leaving with zero rows closes it', () => {
+			const offBorn = subscribeSessionBorn(() => undefined);
+			const offRow = subscribeTerminalStream('t-1', 0, { onFrame: () => undefined });
+			// the row joined the open births-only source → one debounced re-open carries t-1 + born=1
+			vi.advanceTimersByTime(300);
+			expect(FakeEventSource.instances).toHaveLength(2);
+			expect(FakeEventSource.instances[1].url).toContain('born=1');
+			expect(FakeEventSource.instances[1].url).toContain('t-1');
+			const rowSource = FakeEventSource.instances[1];
+			offRow();
+			vi.advanceTimersByTime(300);
+			// the row left, the listener remains: the source RE-OPENED births-only
+			expect(FakeEventSource.instances).toHaveLength(3);
+			expect(rowSource.closed).toBe(true); // replaced, never left dangling
+			const birthsOnly = FakeEventSource.instances[2];
+			expect(birthsOnly.closed).toBe(false);
+			expect(birthsOnly.url).toContain('born=1');
+			expect(birthsOnly.url).toContain('ids=' + encodeURIComponent('[]'));
+			// now the last listener leaves with zero rows ⇒ closed
+			offBorn();
+			expect(birthsOnly.closed).toBe(true);
+			expect(FakeEventSource.instances).toHaveLength(3); // no ghost re-open
+		});
+
+		it('AC3 (D2): a births-only source RECONNECTS after onerror — subs.size === 0 no longer blocks the ladder', () => {
+			const offA = subscribeSessionBorn(() => undefined);
+			const first = FakeEventSource.instances[0];
+			first.fireError();
+			expect(first.closed).toBe(true);
+			// the ladder delay (1 s): nothing before, a fresh births-only source after
+			vi.advanceTimersByTime(999);
+			expect(FakeEventSource.instances).toHaveLength(1);
+			vi.advanceTimersByTime(1);
+			expect(FakeEventSource.instances).toHaveLength(2);
+			expect(FakeEventSource.instances[1].url).toContain('born=1');
+			expect(FakeEventSource.instances[1].url).toContain('ids=' + encodeURIComponent('[]'));
+			// the last listener leaving cancels any pending ladder — no ghost re-open
+			FakeEventSource.instances[1].fireError();
+			offA();
+			vi.advanceTimersByTime(10000);
+			expect(FakeEventSource.instances).toHaveLength(2);
+		});
+
+		it('burst: listeners churning inside the debounce never drop the hub below one source while one remains', () => {
+			const offA = subscribeSessionBorn(() => undefined);
+			const offB = subscribeSessionBorn(() => undefined);
+			expect(FakeEventSource.instances).toHaveLength(1);
+			offA();
+			// B remains — no close; the debounced resync finds the same set (no re-open)
+			expect(FakeEventSource.instances[0].closed).toBe(false);
+			vi.advanceTimersByTime(300);
+			expect(FakeEventSource.instances).toHaveLength(1);
+			expect(FakeEventSource.instances[0].closed).toBe(false);
+			offB();
+			expect(FakeEventSource.instances[0].closed).toBe(true);
+			// re-registered inside the window: a fresh source, exactly one
+			subscribeSessionBorn(() => undefined);
+			expect(FakeEventSource.instances).toHaveLength(2);
+			expect(FakeEventSource.instances[1].closed).toBe(false);
+		});
+
+		it('the last listener leaving while rows remain re-opens the source born-less (row-only stays born-less)', () => {
+			const offBorn = subscribeSessionBorn(() => undefined);
+			subscribeTerminalStream('t-1', 0, { onFrame: () => undefined });
+			vi.advanceTimersByTime(300);
+			expect(FakeEventSource.instances).toHaveLength(2);
+			expect(FakeEventSource.instances[1].url).toContain('born=1');
+			offBorn();
+			vi.advanceTimersByTime(300);
+			expect(FakeEventSource.instances).toHaveLength(3);
+			expect(FakeEventSource.instances[2].url).not.toContain('born=1');
+			expect(FakeEventSource.instances[2].url).toContain('t-1');
+			expect(FakeEventSource.instances[2].closed).toBe(false); // the row still holds the hub
 		});
 
 		it('a plain row-only subscription stays born-less on the wire', () => {
