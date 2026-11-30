@@ -44,6 +44,7 @@
 		registerSummonGlass
 	} from '$lib/services/panels/panel-registry';
 	import { subscribeSessionBorn, type SessionBornFrame } from '$lib/services/terminal/stream-hub.svelte';
+	import { subscribeGlassBorn, shouldOpenGlassPanel, type GlassBornFrame } from '$lib/services/browser/born-hub.svelte';
 	import { setWorkspaceState } from '$lib/services/conversation/workspace-context.svelte';
 	import type { PanelRow } from '$lib/services/conversation/workspace-context.svelte';
 	import { foldedGlassRowsFor, panelHeaderLabel } from '$lib/services/panels/panel-rows';
@@ -639,6 +640,28 @@
 		addPanelFromSidebar({ kind: 'terminal', action: frame.deskIntent });
 	}
 
+	/**
+	 * The Glass That Announces Itself (ADR 2026-11-30 D3/D4/D5): the page's ear
+	 * for GLASS births. The rule (all gated through the pure shouldOpenGlassPanel):
+	 *  - no ownerSessionId -> ignore (headless/invisible stays invisible, D5);
+	 *  - a browser panel with openedBy === ownerSessionId already on the floor
+	 *    -> ignore (D4 dedup — keyed by openedBy, never "any browser panel");
+	 *  - the owner conversation not live on this floor -> ignore (D5);
+	 *  - else open via floorApi.openBrowserPanel — the same call shape the chip
+	 *    flow produces — carrying openedBy: ownerSessionId and NO session id:
+	 *    the panel's mount flow attaches to the newborn glass, the page never
+	 *    writes registry ids into panel state.
+	 */
+	function onGlassBorn(frame: GlassBornFrame): void {
+		const ownSessions = floorApi.floor.panels
+			.filter((p) => p.kind === 'conversation')
+			.map((p) => (p as { sessionId: string }).sessionId);
+		const pageKey = harnessSessionKey();
+		if (pageKey) ownSessions.push(pageKey);
+		if (!shouldOpenGlassPanel(frame, ownSessions, floorApi.floor.panels)) return;
+		floorApi.openBrowserPanel(undefined, false, undefined, frame.ownerSessionId, undefined);
+	}
+	
 	// ── Mount: register registry actions + publish workspace context ────
 	// Each register* takes its own handler type; a zipped
 	// registrations/handlers forEach cannot correlate the arrays' element
@@ -676,6 +699,9 @@
 		// The page's births ear (ADR 2026-11-29 D1) - the hub stays open for it
 		// from floor mount (births-only: ids=[] + born=1), closed by the teardown.
 		const offSessionBorn = subscribeSessionBorn(onSessionBorn);
+		// The glass-births ear (ADR 2026-11-30 D2/D3) - its own refcounted hub
+		// (module isolation from the terminal hub), closed by the same teardown.
+		const offGlassBorn = subscribeGlassBorn(onGlassBorn);
 		setWorkspaceState({
 			get rows() {
 				return panelRows;
@@ -695,6 +721,7 @@
 		return () => {
 			// Registry lifecycle (commitment 8): invoke-after-destroy → false.
 			offSessionBorn();
+			offGlassBorn();
 			window.removeEventListener('keydown', onChordKeyDown, true);
 			registrations.forEach((register) => register(null));
 			floorApi.disposeFloorGestures();

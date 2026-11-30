@@ -184,6 +184,6 @@ DSI_PORT=5171 DSH_PORT=3081 GLASS_CHASSIS_URL=http://192.168.1.9:9525 pnpm dsi d
 ## License
 
 [Apache-2.0](LICENSE) — Copyright © 2026 [Widi Harsojo](https://www.linkedin.com/in/wharsojo/)
-> OPEN TO WORK (SG_PR)
+> OPEN TO WORK
 
 **Your language.** The interface speaks English, Chinese, Indonesian & Spanish.

@@ -347,6 +347,19 @@ export interface RegistryEntry {
 	chassisUrl?: string;
 }
 
+type GlassBirth = { id: string; ownerSessionId?: string; headless: boolean };
+type GlassBirthListener = (birth: GlassBirth) => void;
+
+/** The Glass That Announces Itself (ADR 2026-11-30 D1): registry-LEVEL birth
+ *  listeners. Unlike deathListeners (per-entry), a birth is heard by clients
+ *  that do not know the id yet — so the listener home is the process global,
+ *  same HMR rule as state(): a module hot reload cannot strand the Set.
+ *  (onDeath at :726 is per-entry; onBirth is NOT stored on an entry.) */
+function birthListeners(): Set<GlassBirthListener> {
+	const g = globalThis as { __DSI_BROWSER_BIRTH_LISTENERS__?: Set<GlassBirthListener> };
+	return (g.__DSI_BROWSER_BIRTH_LISTENERS__ ??= new Set());
+}
+
 function state(): { entries: Map<string, RegistryEntry>; closed: Set<string> } {
 	const p = process as { __DSI_BROWSER_STATE__?: { entries: Map<string, RegistryEntry>; closed: Set<string> } };
 	if (!p.__DSI_BROWSER_STATE__) {
@@ -741,6 +754,36 @@ class BrowserRegistry {
 		return () => {
 			e.activeListeners?.delete(cb);
 		};
+	}
+
+	/** The Glass That Announces Itself (ADR 2026-11-30 D1): the birth
+	 *  broadcast's registry side, beside onDeath (:726) but REGISTRY-LEVEL —
+	 *  a birth is heard before any client knows the id, so per-entry storage
+	 *  is impossible. Listener home is the process-global Set (HMR rule,
+	 *  see birthListeners()). Returns an unsubscribe. */
+	onBirth(cb: GlassBirthListener): () => void {
+		birthListeners().add(cb);
+		return () => {
+			birthListeners().delete(cb);
+		};
+	}
+
+	/** Fire the birth broadcast exactly ONCE per successful open — called at
+	 *  the two successful-open terminations only (local open() return and
+	 *  openViaChassis() return). A listener bomb never breaks the open. */
+	private announceBirth(entry: Pick<RegistryEntry, 'id' | 'ownerSessionId' | 'headless'>): void {
+		const birth: GlassBirth = {
+			id: entry.id,
+			ownerSessionId: entry.ownerSessionId ?? undefined,
+			headless: entry.headless === true
+		};
+		for (const cb of [...birthListeners()]) {
+			try {
+				cb(birth);
+			} catch {
+				// same tolerance as the death broadcast (:1545) — an open must succeed
+			}
+		}
 	}
 
 	/** Resolve a verb's target handle: explicit targetId, else the active tab
@@ -1339,7 +1382,7 @@ const browser = context.browser();
 				this.spawnMcpChild(entry, cfg.mcpPin);
 			}
 		}
-		return {
+		const info: BrowserSessionInfo = {
 			id, port, pid, profileDir, createdAt: entry.createdAt,
 			headedOpen: entry.headedOpen === true,
 			ownerSessionId: entry.ownerSessionId,
@@ -1347,6 +1390,10 @@ const browser = context.browser();
 			mcpHealth: entry.mcpHealth,
 			mcpError: entry.mcpError
 		};
+		// ADR 2026-11-30 D1: the glass announces itself at the successful-open
+		// termination — failed/refused paths above never reach this line.
+		this.announceBirth(entry);
+		return info;
 	}
 
 	/**
@@ -1496,7 +1543,7 @@ const browser = context.browser();
 		// Headed: measure-and-compensate the OS window chrome exactly like the
 		// local birth (best-effort — a bridge hiccup must not fail the open).
 		await this.applyPanelViewport(entry, { cdp, relay }).catch(() => undefined);
-		return {
+		const info: BrowserSessionInfo = {
 			id, port, pid: entry.pid, profileDir: entry.profileDir, createdAt: entry.createdAt,
 			headedOpen: true,
 			ownerSessionId: entry.ownerSessionId,
@@ -1504,6 +1551,10 @@ const browser = context.browser();
 			mcpHealth: entry.mcpHealth,
 			mcpError: entry.mcpError
 		};
+		// ADR 2026-11-30 D1: chassis-born glasses announce too — same one fire
+		// at the successful-open termination, nothing on the refusal paths.
+		this.announceBirth(entry);
+		return info;
 	}
 
 	/** Wave 3 (3.1) owns the real arg matrix; Wave 1 wires the spawn so close
