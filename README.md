@@ -116,19 +116,31 @@ When it is up, your browser opens the page by itself (default `http://127.0.0.1:
 
 # Ports & the browser brain, in plain words
 
-**Floor** is a pair: **DSI** (the page you watch), **DSH** (the harness host). Each sits on its own port, and ports can be moved — handy when you want **next floor** tobe running.
+**Floor** is a pair: **DSI** (the page you watch), **DSH** (the harness host). Each sits on its own port, and ports come from the **slot table** (ADR-0089 D1): floor *k* owns DSH host **3x80** and UI **5x74** (build) / **5x75** (dev) — the hundreds digit IS the floor number. Test floors are anonymous in the 4xxx band (hosts 4080+100n, UIs 4074/4075+100n); glass CDP ports are dynamic 94xx.
+
+| Slot | DSH host | UI build | UI dev |
+|---|---|---|---|
+| DSI-1 | **3180** (3080 until the pending migration) | 5174 | 5175 |
+| DSI-2 | 3280 | 5274 | 5275 |
+| DSI-3 | 3380 | 5374 | 5375 |
+
+**Stamp-first boot:** a floor writes `DSI_UI` (and `GLASS_BRAIN_URL`) into every session it spawns — that stamp, not a guessed port, is how drivers and agents find the floor (ADR-0089 D2: a driver reads `DSI_UI` or dies loud; there is no probe and no scan). Slot examples:
 
 ```bash
-npx @deepseek-insight/dsi@latest dsh --sync --zai 
-# similar commands with detail of env vars within default values
-DSI_PORT=5174 DSH_PORT=3080 GLASS_PORT=9515 npx @deepseek-insight/dsi@latest dsh --sync --zai
+# DSI-1 (defaults — pending migration of the host to 3180)
+npx @deepseek-insight/dsi@latest dsh --sync --zai
+DSI_PORT=5175 DSH_PORT=3180 GLASS_PORT=9515 npx @deepseek-insight/dsi@latest dsh --sync --zai
+# DSI-2 — the next floor, its stamps carry its own address
+DSI_PORT=5275 DSH_PORT=3280 GLASS_PORT=19515 npx @deepseek-insight/dsi@latest dsh --sync --zai
 ```
+
+A bare `dsh web` boot (no floor launcher) writes no stamp: that session's glass drivers die loud naming `DSI_UI` and the fix — launch through a floor, or `export DSI_UI=http://127.0.0.1:<floor-ui-port>` yourself. Full ledger: `dev/kb/open-ports/` Port Ledger KB.
 <details>
 <summary><strong>Env vars</strong></summary>
 <table>
 <tr><th>What</th><th>Default</th><th>How to move it</th><th>Plain meaning</th></tr>
-<tr><td>DSI page</td><td><code>5174</code></td><td><code>DSI_PORT=&lt;n&gt;</code> env var</td><td>the page you open in the browser</td></tr>
-<tr><td>DSH host</td><td><code>3080</code></td><td><code>--port &lt;n&gt;</code> or <code>DSH_PORT=&lt;n&gt;</code> env var (flag wins)</td><td>the harness brain of the floor</td></tr>
+<tr><td>DSI page</td><td><code>5174</code> <em>(DSI-1 build; dev pair 5175)</em></td><td><code>DSI_PORT=&lt;n&gt;</code> env var</td><td>the page you open in the browser — slot pair 5x74/5x75</td></tr>
+<tr><td>DSH host</td><td><code>3080</code> <em>(DSI-1; migrates to 3180)</em></td><td><code>--port &lt;n&gt;</code> or <code>DSH_PORT=&lt;n&gt;</code> env var (flag wins)</td><td>the harness brain of the floor — slot host 3x80</td></tr>
 <tr><td>Browser brain</td><td><code>9515</code></td><td><code>GLASS_PORT=&lt;n&gt;</code> env var</td><td>the MCP endpoint agents use to drive the glass browser</td></tr>
 <tr><td>Glass chassis</td><td><em>(this machine)</em></td><td><code>GLASS_CHASSIS_URL=&lt;url&gt;</code> env var</td><td>where Shift+click births its visible window — unset means right here</td></tr>
 </table>
@@ -169,7 +181,7 @@ flowchart TD
   D --> E
 ```
 
-<p><strong>Second floors are fully drivable.</strong> At boot, a floor stamps its own addresses (<code>DSI_UI</code>, <code>GLASS_BRAIN_URL</code>) into everything it starts — so agents in <em>that</em> floor's conversations drive <em>that</em> floor's glass automatically, and the preset brain entry follows the stamped port. Nothing on the primary floor changes: without a stamp (a bare <code>dsh web</code> boot), the brain falls back to <code>9515</code> and the drivers probe <code>5175</code> → <code>5174</code> exactly as before. One conversation = one glass owner; the driver refuses to touch another conversation's glass, and a session busy in the live floor shows <code>writer-held</code> if you try to prompt it from the second window (watch it there, prompt it on its own floor).</p>
+<p><strong>Second floors are fully drivable.</strong> At boot, a floor stamps its own addresses (<code>DSI_UI</code>, <code>GLASS_BRAIN_URL</code>) into everything it starts — so agents in <em>that</em> floor's conversations drive <em>that</em> floor's glass automatically, and the preset brain entry follows the stamped port. Nothing on the primary floor changes: without a stamp (a bare <code>dsh web</code> boot), the brain falls back to <code>9515</code>, and the glass drivers die loud naming <code>DSI_UI</code> — launch through a floor so its stamp fills the seam (ADR-0089 D2; guessing a port is retired). One conversation = one glass owner; the driver refuses to touch another conversation's glass, and a session busy in the live floor shows <code>writer-held</code> if you try to prompt it from the second window (watch it there, prompt it on its own floor).</p>
 </details>
 
 <details>

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * _connect.mjs — shared glass connection for the glass-url / glass-dsi drivers.
+ * _connect.mjs — shared glass connection for the glass-url driver.
  *
  * EXPORTS (do not guess — this header is the contract, keep it in sync):
  *   die(msg)                 — print a JSON error and exit 1.
@@ -16,13 +16,29 @@
  *                              caller's identity to ownerSessionId. NEVER
  *                              registry index (ADR-0045 amendment 3).
  *                              Returns { session } | { session:null, error }.
- *   connect()                — GET /api/browser (the ONLY source of truth,
- *                              ADR-0030) → pickSession → CDP connect →
- *                              { session, browser, ctx }. Dies LOUDLY on
- *                              ambiguity; degraded single-session runs print
- *                              a warning on stderr and proceed.
+ *                              SEMANTICS FROZEN (spec constraint): callers
+ *                              compose with summonGlass, never edit this.
+ *   floorFromStamp(env, dieFn)
+ *                            — the ONLY floor source: DSI_UI verbatim or a
+ *                              loud die. Probing, scanning and fallbacks are
+ *                              retired (ADR-0089 D2 — a floor's address is
+ *                              its stamp, never a guess).
+ *   resolveDsiBase(opts)     — floorFromStamp → ONE GET /api/browser →
+ *                              { base, reg }. Dies loud when the stamped
+ *                              floor does not answer.
+ *   resolveOrSummon(opts)    — resolveDsiBase → pickSession; an empty
+ *                              owned-match births the caller's own glass on
+ *                              the stamped floor (ONE POST, settle, ONE
+ *                              re-list) and adopts it (ADR-0089 D5). A
+ *                              receipt of panelAttached:false or
+ *                              visibility:"unverified" dies loud — the stamp
+ *                              names a floor that does not hold this
+ *                              session. Never retries another floor.
+ *   connect()                — resolveOrSummon → CDP connect →
+ *                              { session, browser, ctx, base }.
  *   pick(ctx, substr)        — page whose URL contains substr; NEVER
  *                              positional "newest" among foreign tabs (D2).
+ *   isFloorTab(url, base)    — origin compare against the RESOLVED base.
  */
 import { chromium } from 'playwright-core';
 
@@ -32,6 +48,8 @@ import { chromium } from 'playwright-core';
  * @property {number} [port]
  * @property {string|null} [ownerSessionId]
  * @property {string} [createdAt]
+ * @property {boolean} [panelAttached]
+ * @property {string} [visibility]
  * @typedef {Object} PickResult
  * @property {GlassSession|null|undefined} session
  * @property {boolean} [degraded]
@@ -39,53 +57,101 @@ import { chromium } from 'playwright-core';
  * @property {string} [error]
  */
 
-// ── The Floor Seam (ADR "The Floor Seam" 2026-11-05, D1-D3) ────────────────
-// The drivers dial the floor they SEE: DSI_UI env verbatim when set, else a
-// parallel probe of the two known floor bases (5175 dev, 5174 build) with the
-// D7 identity resolver as tiebreak. No port literal may survive in tab
-// filtering — isFloorTab compares origins against the RESOLVED base (D2).
+// ── The Floor Seam (ADR-0089 "The Slot Ledger", D2 + D5) ───────────────────
+// A floor's address is its stamp, never a guess. The DSI_UI env var is the
+// single declared source: drivers read it verbatim or die loud naming the
+// stamp and its fix. There is NO probe list, NO port scan, NO fallback —
+// every such mechanism dialled a stranger's floor on 2026-12-01 (RCA "The
+// Floor That Was Guessed"). And the summon is the driver's own job: no
+// glass owned by the caller on the stamped floor → one POST with the
+// caller's identity → read the receipt (panelAttached is load-bearing) →
+// one re-list → adopt. No retry on any other floor: one stamp, one birth,
+// one honest death (ADR-0089 D5).
 
-const DEFAULT_FLOOR_BASES = ['http://127.0.0.1:5175', 'http://127.0.0.1:5174'];
-
-/** Candidate bases: the env seam wins verbatim (validated http), else both
- *  known floor bases — dev first so a dev-only machine keeps today's shape. */
-export function floorCandidates(env = process.env) {
+/** @param {{ env?: Record<string, string|undefined>, dieFn?: (msg: string) => never }} [opts] @returns {string} */
+export function floorFromStamp({ env = process.env, dieFn = die } = {}) {
   const ui = env.DSI_UI;
-  if (ui && /^http:\/\//.test(ui)) return [ui.replace(/\/$/, '')];
-  return [...DEFAULT_FLOOR_BASES];
+  if (!ui || !/^http:\/\//.test(ui)) {
+    dieFn('no DSI_UI floor stamp in env — the stamp is the ONLY floor source (ADR-0089 D2). ' +
+      'A DSI floor writes DSI_UI=<floor url> into every session it spawns: launch this session ' +
+      'through the floor, or export DSI_UI=http://127.0.0.1:<floor-ui-port> yourself and retry.');
+  }
+  return ui.replace(/\/$/, '');
 }
 
-/** Resolve the live floor: fetch /api/browser on every candidate in
- *  PARALLEL (3 s timeout each), then — one answer wins; both answer →
- *  pickSession per floor with the caller's identity, the floor holding the
- *  caller's OWN glass wins, a double-claim dies loud (D7 stands); none
- *  answer → die naming BOTH ports and BOTH launch commands. */
-/** @param {{ env?: Record<string, string|undefined>, fetchImpl?: typeof fetch, identity?: string|undefined, pickSessionFn?: (s: GlassSession[]|null|undefined, id: string|undefined) => PickResult, dieFn?: (msg: string) => never, timeoutMs?: number }} [opts] @returns {Promise<{ base: string, reg: { sessions: GlassSession[] } }>} — never resolves undefined: every fall-through path dies. */
-export async function resolveDsiBase({ env = process.env, fetchImpl = fetch, identity = undefined, pickSessionFn = pickSession, dieFn = die, timeoutMs = 3000 } = {}) {
-  const candidates = floorCandidates(env);
-  const probes = await Promise.all(candidates.map(async (base) => {
-    try {
-      const res = await fetchImpl(base + '/api/browser', { signal: AbortSignal.timeout(timeoutMs) });
-      if (!res.ok) return { base, reg: null };
-      return { base, reg: await res.json() };
-    } catch { return { base, reg: null }; }
-  }));
-  const answered = probes.filter((p) => p.reg?.sessions);
-  if (answered.length === 0) {
-    dieFn('no DSI floor answers — probed ' + candidates.join(', ') +
-      ' (dev: dsi dsh --sync --dev --playwright-mcp · build: dsi dsh --sync · or set DSI_UI=<floor url>)');
+/** @param {{ env?: Record<string, string|undefined>, fetchImpl?: typeof fetch, dieFn?: (msg: string) => never, timeoutMs?: number }} [opts] @returns {Promise<{ base: string, reg: { sessions: GlassSession[] } }>} */
+export async function resolveDsiBase({ env = process.env, fetchImpl = fetch, dieFn = die, timeoutMs = 3000 } = {}) {
+  const base = floorFromStamp({ env, dieFn });
+  let reg;
+  try {
+    const res = await fetchImpl(base + '/api/browser', { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    reg = await res.json();
+  } catch (e) {
+    dieFn('the stamped floor ' + base + ' (DSI_UI) did not answer GET /api/browser (' +
+      (e?.message ?? String(e)) + ') — is the floor named by your stamp actually up? The driver ' +
+      'never falls back to another floor (ADR-0089 D2).');
   }
-  if (answered.length === 1) return answered[0];
-  // Both floors live — the caller's own glass picks the floor (D7 tiebreak).
-  const claims = answered.map((p) => ({ ...p, verdict: pickSessionFn(p.reg.sessions, identity) }));
-  const mine = claims.filter((c) => c.verdict.session);
-  if (mine.length === 1) return mine[0];
-  if (mine.length > 1) {
-    dieFn('a glass owned by you lives on BOTH floors (' + mine.map((m) => m.base).join(', ') +
-      ') — set DSI_UI=<floor url> to name the floor; refusing to guess (D7)');
+  if (!reg?.sessions) {
+    dieFn('the stamped floor ' + base + ' (DSI_UI) answered without a sessions listing — not a ' +
+      'DSI floor registry; check the DSI_UI stamp (ADR-0089 D2).');
   }
-  return dieFn('both floors answer but neither holds YOUR glass (' + answered.map((m) => m.base).join(', ') +
-    ') — click the Browser chip in THIS conversation');
+  return { base, reg };
+}
+
+/** True when a receipt/listing entry says the floor panel never attached —
+ *  the wrong-floor signature (KB "How a Glass Browser Auto-Creates" step 4). */
+/** @param {GlassSession|any} x @returns {boolean} */
+function unheld(x) {
+  return !x || x.panelAttached === false || x.visibility === 'unverified';
+}
+
+/** The self-summon (ADR-0089 D5): exactly ONE POST carrying the caller's
+ *  identity, a settle wait, exactly ONE re-list, adopt the new glass.
+ *  An unheld receipt or listing dies loud — no retry on any other floor. */
+/** @param {{ base: string, identity: string, fetchImpl?: typeof fetch, dieFn?: (msg: string) => never, settleMs?: number }} opts @returns {Promise<{ session: GlassSession, receipt: any }>} */
+export async function summonGlass({ base, identity, fetchImpl = fetch, dieFn = die, settleMs = 1500 }) {
+  const unheldDie = (what) => dieFn('the stamped floor ' + base + ' birthed a glass whose panel did not attach (' +
+    what + ' said panelAttached:false / visibility:"unverified") — the DSI_UI stamp names a floor that does not ' +
+    'hold this session (' + (identity ?? 'no identity') + '). Launch through the floor that owns your session so ' +
+    'its stamp and registry agree. No retry: one stamp, one birth, one honest death (ADR-0089 D5).');
+  let receipt = null;
+  try {
+    const res = await fetchImpl(base + '/api/browser', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ownerSessionId: identity }),
+      signal: AbortSignal.timeout(timeoutMsOf(8000)),
+    });
+    receipt = await res.json();
+  } catch { receipt = null; }
+  if (unheld(receipt)) unheldDie('the birth receipt');
+  if (settleMs > 0) await new Promise((r) => setTimeout(r, settleMs));
+  let listing = null;
+  try {
+    const res = await fetchImpl(base + '/api/browser', { signal: AbortSignal.timeout(timeoutMsOf(8000)) });
+    listing = await res.json();
+  } catch { listing = null; }
+  const mine = ((listing?.sessions ?? []).filter((s) => (s.ownerSessionId ?? null) === identity))
+    .sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
+  if (unheld(mine.at(-1))) unheldDie('the re-list after the birth');
+  return { session: mine.at(-1), receipt };
+}
+
+function timeoutMsOf(ms) { return ms; }
+
+/** resolveDsiBase → pickSession → (empty owned-match) summonGlass. The whole
+ *  wire decision tree without the CDP step, so tests can pin every branch. */
+/** @param {{ env?: Record<string, string|undefined>, fetchImpl?: typeof fetch, identity?: string|undefined, pickSessionFn?: (s: GlassSession[]|null|undefined, id: string|undefined) => PickResult, dieFn?: (msg: string) => never, timeoutMs?: number, settleMs?: number }} [opts] @returns {Promise<{ base: string, session: GlassSession, degraded?: boolean, note?: string }>} */
+export async function resolveOrSummon({ env = process.env, fetchImpl = fetch, identity = undefined, pickSessionFn = pickSession, dieFn = die, timeoutMs = 3000, settleMs = 1500 } = {}) {
+  const { base, reg } = await resolveDsiBase({ env, fetchImpl, dieFn, timeoutMs });
+  const verdict = pickSessionFn(reg.sessions, identity);
+  if (verdict.session) {
+    return { base, session: verdict.session, degraded: verdict.degraded, note: verdict.note };
+  }
+  if (!identity) dieFn(verdict.error ?? 'no glass resolved and no caller identity — pass --owner-session <id>');
+  const { session } = await summonGlass({ base, identity, fetchImpl, dieFn, settleMs });
+  return { base, session };
 }
 
 /** True when a tab url's ORIGIN is the resolved floor's origin (D2): the
@@ -97,7 +163,7 @@ export function isFloorTab(url, base) {
 
 /** @param {string} msg @returns {never} */
 export function die(msg) {
-  console.error(JSON.stringify({ error: msg, fallback: 'SKILL.md Step 1 — ask the OPERATOR to click the Browser chip IN THE RIGHT CONVERSATION, then catch the session via GET /api/browser. If DSH_SESSION_ID is absent from env, pass --owner-session <id> (the session id you already know from context).' }));
+  console.error(JSON.stringify({ error: msg, fallback: 'set DSI_UI to your floor (the floor stamps it at spawn), then re-run the driver — it resolves, summons and adopts the glass itself (ADR-0089 D2/D5).' }));
   process.exit(1);
 }
 
@@ -123,7 +189,7 @@ export function pickSession(sessions, envId) {
     if (list.length === 1 && (list[0].ownerSessionId ?? null) === null) {
       return { session: list[0], degraded: true, note: 'legacy session without ownerSessionId — degraded match' };
     }
-    return { session: null, error: 'no glass owned by ' + envId + ' — your glass is dead or never summoned (click the Browser chip in THIS conversation); live glasses belong to other conversations and are untouchable (D7)' };
+    return { session: null, error: 'no glass owned by ' + envId + ' on the stamped floor — the driver will self-summon one (ADR-0089 D5); live glasses belong to other conversations and are untouchable (D7)' };
   }
   if (list.length === 1) {
     return { session: list[0], degraded: true, note: 'no explicit identity in env — degraded single-session resolution' };
@@ -133,9 +199,7 @@ export function pickSession(sessions, envId) {
 
 /** @returns {Promise<{ session: GlassSession, browser: import('playwright-core').Browser, ctx: import('playwright-core').BrowserContext, base: string }>} */
 export async function connect() {
-  const { base, reg } = await resolveDsiBase({ env: process.env, identity: identityFrom(process.argv) });
-  const { session, degraded, note, error } = pickSession(reg.sessions, identityFrom(process.argv));
-  if (!session) die(error ?? 'no glass session resolved — operator must click the Browser chip');
+  const { base, session, degraded, note } = await resolveOrSummon({ env: process.env, identity: identityFrom(process.argv) });
   if (degraded || note) console.error(JSON.stringify({ warn: note ?? 'degraded', sessionId: session.id }));
   const browser = await chromium.connectOverCDP('http://127.0.0.1:' + session.port).catch(() => null);
   if (!browser) die('CDP connect failed on port ' + session.port);

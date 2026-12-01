@@ -28,13 +28,13 @@ three session ids, one investigation — the floor-steal RCA).
 ## 1. Resolve the target
 
 ```sh
-curl -s http://127.0.0.1:5175/api/browser
+curl -s "$DSI_UI/api/browser"   # the stamped floor — never a guessed port
 # → {"sessions":[{"id":"…","port":9400,"mcpHealth":"…"}]}
 curl -s http://127.0.0.1:<port>/json/list
 ```
 
-Pick the DSI-under-test page: `type === "page"`, URL contains
-`127.0.0.1:5175`. Its `title` is the FOCUSED SESSION's name — DSI sets
+Pick the DSI-under-test page: `type === "page"`, URL origin equals the
+stamped floor's origin (`$DSI_UI`). Its `title` is the FOCUSED SESSION's name — DSI sets
 `document.title` to it, so the title flipping IS a focus probe. Ignore
 `browser_ui` rows (Omnibox Popup) and the `data:text/html` placeholder.
 
@@ -43,7 +43,8 @@ Pick the DSI-under-test page: `type === "page"`, URL contains
 ```js
 import { chromium } from 'playwright-core';
 const browser = await chromium.connectOverCDP('http://127.0.0.1:' + port);
-const page = browser.contexts()[0].pages().find(p => p.url().includes('5175'));
+const floorOrigin = new URL(process.env.DSI_UI).origin;  // the stamped floor — never a guessed port
+const page = browser.contexts()[0].pages().find(p => { try { return new URL(p.url()).origin === floorOrigin; } catch { return false; } });
 ```
 
 This gives real `locator.click()` gestures (pointerdown included — the

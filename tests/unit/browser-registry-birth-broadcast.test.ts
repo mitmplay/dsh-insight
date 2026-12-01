@@ -94,7 +94,8 @@ describe('registry birth broadcast (Glass That Announces Itself D1)', () => {
 	it('the openViaChassis path contains the fire call (source pin)', () => {
 		const src = readFileSync('src/lib/server/browser/registry.ts', 'utf8');
 		const chassis = src.slice(src.indexOf('private async openViaChassis'));
-		expect(chassis).toContain('this.announceBirth(entry);');
+		// ADR-0087 1.2: the fire call now stamps the resolved conversationId.
+		expect(chassis).toContain('this.announceBirth(entry, conversationId ?? undefined);');
 		// exactly TWO fire sites in the whole registry
 		expect(src.match(/this\.announceBirth\(/g)).toHaveLength(2);
 	});

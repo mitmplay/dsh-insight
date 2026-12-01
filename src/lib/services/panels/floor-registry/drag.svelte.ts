@@ -11,6 +11,7 @@
  * home stays the ONE state writer home (ADR-0019 D2).
  */
 import { SvelteSet } from 'svelte/reactivity';
+import { subscribeFloorChannel, whenFloorWireOpen } from '$lib/services/floor/stream-hub.svelte';
 import { clampPanelWidth, resizeAllByRegistry, applyPresetWidthsByRegistry } from '$lib/utils/panel-prefs';
 // W3 (ADR-0062 D8): the pure drag math lives in the package; the DSI
 // config-driven bound site is INJECTED as the clamp.
@@ -209,13 +210,16 @@ export async function openFileLinkFromMarkdown(sessionId: string, rawHref: strin
 	openWorkspaceFile(sessionId, target, lines);
 }
 
-// ── Runtime cold load — dual fetch (spec-check GAP-1) ────────────────
-/** /events?full=1 carries entries+lastSeq+running+pending/settled
- * answers (the ledger-tail resync surface); /history carries hasMore.
- * Its beforeSeq anchor needs the tail's lastSeq, so the events response
- * resolves first — the only serialization. W2 (T2.6): moved wholesale
- * from the route — a pure wire read over the global fetch. */
-export async function fetchColdFromWire(sessionId: string): Promise<ColdLoad | null> {
+// ── Runtime cold load — wire frame (ADR-0088 D2) ─────────────────────
+/** The platform-guard fallback: the OLD dual fetch (/events?full=1 then
+ *  /history), kept byte-for-byte for unit environments without
+ *  EventSource (roster-push-client idiom) — the happy path on a real
+ *  page never touches HTTP. /events?full=1 carries entries+lastSeq+
+ *  running+pending/settled answers; /history carries hasMore. Its
+ *  beforeSeq anchor needs the tail's lastSeq, so the events response
+ *  resolves first — the only serialization. W2 (T2.6): moved wholesale
+ *  from the route — a pure wire read over the global fetch. */
+export async function fetchColdOverHttp(sessionId: string): Promise<ColdLoad | null> {
 	const eventsRes = await fetch(
 		`/api/dsh/session/${encodeURIComponent(sessionId)}/events?full=1`
 	);
@@ -266,4 +270,65 @@ export async function fetchColdFromWire(sessionId: string): Promise<ColdLoad | n
 		knobEvents: events.knobEvents ?? [],
 		deliverables: events.deliverables ?? []
 	};
+}
+
+/** The cold-reply frame's data leg (the floor stream hub's answer). */
+interface FloorColdReplyWire {
+	requestId?: string;
+	load?: ColdLoad | null;
+}
+
+/** The wire round trip's reply timeout: a lost reply resolves null
+ *  through the existing dead-card path — NEVER a hung loader (the
+ *  pageFeeds coldInFlight guard depends on the settle). */
+export const COLD_REPLY_TIMEOUT_MS = 8000;
+
+/**
+ * fetchColdFromWire (ADR-0088 D2): a cold-request/cold-reply round trip
+ * on THE floor wire — one tiny POST carries the request; the session tail
+ * (the EXTRACTED buildColdTail the HTTP route also serves) rides back as
+ * a cold-reply frame. The requester matches by requestId (a stale or
+ * foreign reply is ignored); a lost/timed-out reply resolves null.
+ * The HTTP dual fetch survives ONLY behind the no-EventSource platform
+ * guard (unit environments). page-feeds.svelte.ts and the +page.svelte
+ * panel branches are untouched — this swap is invisible above the seam.
+ */
+export async function fetchColdFromWire(sessionId: string): Promise<ColdLoad | null> {
+	if (typeof EventSource === 'undefined') return fetchColdOverHttp(sessionId);
+	const requestId =
+		typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+			? crypto.randomUUID()
+			: 'req-' + Math.random().toString(36).slice(2);
+	let settle: ((value: ColdLoad | null) => void) | null = null;
+	const replyPromise = new Promise<ColdLoad | null>((resolve) => {
+		settle = resolve;
+	});
+	// Subscribe FIRST (the reply channel must be live before the request
+	// fires), release in finally — the attach lives exactly one round trip.
+	const off = subscribeFloorChannel<FloorColdReplyWire>('cold-reply', undefined, (data) => {
+		if (!data || typeof data !== 'object') return;
+		if (data.requestId !== requestId) return; // a stale/foreign reply — ignored
+		settle?.(data.load ?? null);
+	});
+	// The timeout backstop starts BEFORE the request: a POST that hangs in
+	// a starved socket pool (the freeze this ADR kills) must still settle
+	// null — a backstop created after an await can never fire. A
+	// background-tab throttle can stretch the wait, but it ends.
+	const timer = new Promise<null>((resolve) => {
+		setTimeout(() => resolve(null), COLD_REPLY_TIMEOUT_MS);
+	});
+	try {
+		const res = await fetch('/api/floor/stream', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ requestId, sessionId })
+		});
+		if (!res.ok) return null; // the wire refused the request — dead card
+		// Lost reply → null on the timeout; a matched reply resolves early.
+		return await Promise.race([replyPromise, timer]);
+	} catch {
+		return null; // a failed POST is the dead-card path, never a throw
+	} finally {
+		off();
+	}
 }

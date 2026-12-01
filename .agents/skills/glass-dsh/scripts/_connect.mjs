@@ -11,10 +11,14 @@
  *   pickSession(sessions, envId)
  *                        — PURE D7 resolver: match identity to ownerSessionId;
  *                          NEVER a registry index. { session } | { session:null, error }.
+ *   floorFromStamp({env, dieFn})
+ *                        — the ONLY floor source: DSI_UI verbatim or a loud
+ *                          die naming the stamp and its fix (ADR-0089 D2 —
+ *                          probing/scanning are retired).
  *   resolveDsiBase({env, fetchImpl, timeoutMs})
- *                        — the floor that owns the registry: DSI_UI env wins,
- *                          else probe http://127.0.0.1:5175 then :5174 (/api/browser).
- *                          Returns { base, reg }; dies loudly when no floor answers.
+ *                        — floorFromStamp → ONE GET /api/browser →
+ *                          { base, reg }; dies loudly when the stamped floor
+ *                          does not answer. Never falls back to another floor.
  *   resolveDshBase(argv, env)
  *                        — the DSH surface to verify (D13, probe-then-env):
  *                          --dsh-url / --dsh-port argument > DSH_PORT env >
@@ -64,8 +68,6 @@ function resolveChromium() {
 }
 const chromium = resolveChromium();
 
-const DEFAULT_FLOOR_BASES = ['http://127.0.0.1:5175', 'http://127.0.0.1:5174'];
-
 export function die(msg) {
   console.error(JSON.stringify({ error: msg }));
   process.exit(1);
@@ -101,23 +103,32 @@ export function pickSession(sessions, envId) {
   return { session: null, error: 'multiple live glasses and no explicit identity — pass --owner-session <id>; refusing to guess (D7)' };
 }
 
-export async function resolveDsiBase({ env = process.env, fetchImpl = fetch, timeoutMs = 3000 } = {}) {
-  const candidates = env.DSI_UI && /^http:\/\//.test(env.DSI_UI)
-    ? [env.DSI_UI.replace(/\/$/, '')]
-    : [...DEFAULT_FLOOR_BASES];
-  const probes = await Promise.all(candidates.map(async (base) => {
-    try {
-      const res = await fetchImpl(base + '/api/browser', { signal: AbortSignal.timeout(timeoutMs) });
-      if (!res.ok) return { base, reg: null };
-      return { base, reg: await res.json() };
-    } catch { return { base, reg: null }; }
-  }));
-  const answered = probes.filter((p) => p.reg?.sessions);
-  if (answered.length === 0) {
-    die('no DSI floor answers — probed ' + candidates.join(', ') +
-      ' (the glass session registry lives on the DSI floor; open the glass from the floor panel)');
+export function floorFromStamp({ env = process.env, dieFn = die } = {}) {
+  const ui = env.DSI_UI;
+  if (!ui || !/^http:\/\//.test(ui)) {
+    dieFn('no DSI_UI floor stamp in env — the stamp is the ONLY floor source (ADR-0089 D2). ' +
+      'A DSI floor writes DSI_UI=<floor url> into every session it spawns: launch this session ' +
+      'through the floor, or export DSI_UI=http://127.0.0.1:<floor-ui-port> yourself and retry.');
   }
-  return answered[0];
+  return ui.replace(/\/$/, '');
+}
+
+export async function resolveDsiBase({ env = process.env, fetchImpl = fetch, timeoutMs = 3000 } = {}) {
+  const base = floorFromStamp({ env });
+  let reg;
+  try {
+    const res = await fetchImpl(base + '/api/browser', { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    reg = await res.json();
+  } catch (e) {
+    die('the stamped floor ' + base + ' (DSI_UI) did not answer GET /api/browser (' +
+      (e?.message ?? String(e)) + ') — the driver never falls back to another floor (ADR-0089 D2).');
+  }
+  if (!reg?.sessions) {
+    die('the stamped floor ' + base + ' (DSI_UI) answered without a sessions listing — not a DSI ' +
+      'floor registry; check the DSI_UI stamp (ADR-0089 D2).');
+  }
+  return { base, reg };
 }
 
 /** D13 — explicit argument > DSH_PORT env > default 3080; returns an origin string. */

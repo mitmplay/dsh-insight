@@ -1,14 +1,16 @@
 /**
- * TerminalPanel stream-leak tests, migrated to the ADR-0053 hub
- * transport (Wave 3): the row no longer owns an EventSource — it
- * subscribes to the page's ONE stream hub, and unmount unsubscribes. The
- * pins keep their teeth: the hub source closes when the last row leaves
- * (BC-7), a pending hub-ladder timer never re-opens after teardown, and
- * the ladder still climbs while the row is mounted.
+ * TerminalPanel stream-leak tests, migrated to the ADR-0088 D1 floor wire:
+ * the panel subscribes to the terminal channel of THE page EventSource
+ * (through src/lib/services/terminal/stream-hub + floor/stream-hub), and
+ * unmount unsubscribes. The pins keep their teeth: the wire closes when
+ * the last subscriber leaves (BC-7), a pending hub-ladder timer never
+ * re-opens after teardown, and the floor ladder still climbs while the
+ * row is mounted — the re-open carries the attach's payload verbatim.
  */
 import { mount, unmount, flushSync } from 'svelte';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { resetStreamHubForTests } from '../../src/lib/services/terminal/stream-hub.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
 
 vi.mock('@xterm/xterm', () => ({
 	Terminal: class {
@@ -36,21 +38,14 @@ class FakeResizeObserver {
 	disconnect() {}
 }
 
-interface FakeES {
-	url: string;
-	closed: boolean;
-	onerror: ((e: unknown) => void) | null;
-	fail(): void;
-}
+const sources: FakeEventSource[] = [];
 
-const sources: FakeES[] = [];
-
-class FakeEventSource implements FakeES {
+/** The floor wire's EventSource: unnamed data lines, onmessage/onerror only. */
+class FakeEventSource {
 	url: string;
 	closed = false;
 	onmessage: ((e: { data: string }) => void) | null = null;
 	onerror: ((e: unknown) => void) | null = null;
-	listeners = new Map<string, Array<(e: MessageEvent) => void>>();
 	constructor(url: string) {
 		this.url = url;
 		sources.push(this);
@@ -58,18 +53,25 @@ class FakeEventSource implements FakeES {
 	close() {
 		this.closed = true;
 	}
-	addEventListener(kind: string, fn: (e: MessageEvent) => void) {
-		const arr = this.listeners.get(kind) ?? [];
-		arr.push(fn);
-		this.listeners.set(kind, arr);
-	}
 	fail() {
 		this.onerror?.(new Event('error'));
 	}
 }
 
+/** The subs body a connection opened with. */
+function openedSubs(es: FakeEventSource): Array<{ channel: string; payload?: { ids?: string[]; resume?: Record<string, number>; born?: boolean } }> {
+	const marker = 'subs=';
+	const at = es.url.indexOf(marker);
+	return JSON.parse(decodeURIComponent(es.url.slice(at + marker.length)));
+}
+
+function terminalPayload(es: FakeEventSource) {
+	return openedSubs(es).find((s) => s.channel === 'terminal')?.payload;
+}
+
 beforeEach(() => {
 	resetStreamHubForTests();
+	resetFloorStreamHubForTests();
 	sources.length = 0;
 	vi.stubGlobal('EventSource', FakeEventSource);
 	vi.stubGlobal('ResizeObserver', FakeResizeObserver);
@@ -77,6 +79,13 @@ beforeEach(() => {
 		'fetch',
 		vi.fn(() => Promise.resolve(new Response(JSON.stringify({ enabled: true, sessions: [] }), { headers: { 'content-type': 'application/json' } })))
 	);
+});
+
+afterEach(() => {
+	resetStreamHubForTests();
+	resetFloorStreamHubForTests();
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 });
 
 async function tick(ms = 10): Promise<void> {
@@ -99,17 +108,16 @@ async function mountAssigned(): Promise<() => void> {
 	};
 }
 
-describe('TerminalPanel stream lifecycle (the pool-leak fix)', () => {
-	it('row mode opens exactly one EventSource', async () => {
+describe('TerminalPanel stream lifecycle (the pool-leak fix, on the floor wire)', () => {
+	it('row mode opens exactly one EventSource — the terminal channel of THE floor wire', async () => {
 		const cleanup = await mountAssigned();
 		expect(sources.length).toBe(1);
-		// the hub transport (ADR-0053): ONE source, ids=[t-1]
-		expect(sources[0].url).toContain('/api/terminal/stream?');
-		expect(sources[0].url).toContain('ids=' + encodeURIComponent('["t-1"]'));
+		expect(sources[0].url).toContain('/api/floor/stream?subs=');
+		expect(terminalPayload(sources[0])).toMatchObject({ ids: ['t-1'], born: false });
 		cleanup();
 	});
 
-	it('unmount closes the live EventSource (the orphan leak)', async () => {
+	it('unmount releases the attach and closes the live EventSource (the orphan leak)', async () => {
 		const cleanup = await mountAssigned();
 		expect(sources[0].closed).toBe(false);
 		cleanup();
@@ -118,22 +126,23 @@ describe('TerminalPanel stream lifecycle (the pool-leak fix)', () => {
 
 	it('unmount kills the reconnect ladder — a pending timer never re-opens (regression)', async () => {
 		const cleanup = await mountAssigned();
-		sources[0].fail(); // onerror schedules a 1s reconnect
+		sources[0].fail(); // the floor ladder schedules a 1s reconnect
 		expect(sources[0].closed).toBe(true);
-		cleanup(); // destroys BEFORE the timer fires
+		cleanup(); // the last unsubscribe releases BEFORE the timer fires
 		await tick(1200); // the old ladder timer would have fired here
 		expect(sources.length).toBe(1); // no orphan re-attach
 	});
 
-	it('the ladder still climbs while mounted — the fix does not over-close', async () => {
+	it('the ladder still climbs while mounted — and the re-open carries the attach verbatim', async () => {
 		const cleanup = await mountAssigned();
 		sources[0].fail();
-		await tick(1100); // backoff min 1s
+		await tick(1100); // floor-ladder min 1s
 		expect(sources.length).toBe(2); // re-attached
 		expect(sources[0].closed).toBe(true);
 		expect(sources[1].closed).toBe(false);
-		expect(sources[1].url).toContain('resume=' + encodeURIComponent('{"t-1":0}')); // resumed from the painted offset
+		// the attach survived the re-open: same ids, resume map intact
+		expect(terminalPayload(sources[1])).toMatchObject({ ids: ['t-1'], resume: { 't-1': 0 } });
 		cleanup();
-		expect(sources[1].closed).toBe(true); // and the re-attached source is closed on unmount too
+		expect(sources[1].closed).toBe(true); // and the re-attached source closes on unmount too
 	});
 });

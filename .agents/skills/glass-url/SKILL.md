@@ -5,7 +5,10 @@ description: Open and drive an ARBITRARY URL (YouTube, docs, any web page) in a 
 
 # glass-url — drive an arbitrary URL on the operator's glass
 
-Companion skill: `glass-dsi` (verify DSI work on the glass — the DSI tab,
+Companion skills: `glass-dsi` (verify DSI work on the glass — the DSI tab,
+the floor mirror, the SSE probe). Contract companions: ADR-0087 (The Glass
+Must Be Watchable — the birth translation and the visibility receipt that
+Rules 4 and 5 below read). This skill is the OTHER scenario: the
 the floor mirror, the SSE probe). This skill is the OTHER scenario: the
 target is some web page, and the DSI tab is none of your business.
 
@@ -16,9 +19,11 @@ Never navigate the DSI tab, never re-run `open` to "recover".
 
 **The first question, since 2026-11-26: which browser tools does the session
 hold?** Real Chrome, the operator's logins, or a named Chrome profile →
-`browse-url`. Glass needs a panel the operator opens (rule 4 below), and the
-MCP route needs `mcp__glass-browser__browser_*` tools; the scripts below are
-the route when they are not held. The three browser skills share this rule;
+`browse-url`. Glass needs the MCP route (`mcp__glass-browser__browser_*`
+tools); the scripts below are the route when they are not held — and since
+ADR-0089 (The Slot Ledger) the driver resolves the stamped floor and
+summons the glass ITSELF (D5): no wire recipe for an agent to re-enact.
+The three browser skills share this rule;
 sources: `dev/feature-contract-scenario/browser-driver-dispatch.md`.
 
 ## Environment contract (read before the first command — RCA 2026-10-30)
@@ -56,7 +61,8 @@ node .agents/skills/glass-url/scripts/glass-url.mjs shot f.png [url-substring]
 ```
 
 "Newest tab" = last http(s) page that is neither the glass placeholder nor
-the DSI tab (:5175). When SEVERAL foreign tabs exist, position lies —
+the DSI tab (the stamped floor's own origin — never a port literal).
+When SEVERAL foreign tabs exist, position lies —
 pass the URL-substring argument (the `yt` verb does this for you).
 Every run re-resolves the session from `GET /api/browser`.
 
@@ -76,10 +82,32 @@ Every run re-resolves the session from `GET /api/browser`.
    playwright-core by hand over CDP (import `connect`/`pick` from
    `.agents/skills/glass-url/scripts/_connect.mjs` — exports listed in
    its header), same as glass-dsi §2–4.
-4. If `GET /api/browser` has no session: the operator must click the
-   Browser chip first (the one gesture you cannot simulate). Say so and wait.
-5. Verify with gates, not adjectives: a playback gate is `paused:false`
-   plus rising `currentTime`; a navigation gate is the URL/title you
+4. **The stamp law (ADR-0089 D2 — The Slot Ledger): the floor's address is
+   its `DSI_UI` stamp, never a guess.** Your floor wrote `DSI_UI=<floor
+   url>` into this session's env at spawn; the driver reads it verbatim or
+   dies loud naming the stamp and its fix. There is NO probe, NO port
+   scan, NO fallback — probing and scanning dialled a stranger's floor on
+   2026-12-01 (RCA: The Floor That Was Guessed) and are retired; never
+   re-add one. Which floor owns which port is the slot table, ADR-0089
+   §4 D1 / the Port Ledger KB — read it, never hardcode it.
+5. **The summon is the driver's own job (ADR-0089 D5): no glass owned by
+   you on the stamped floor → `connect()` births it — ONE `POST
+   /api/browser` carrying your `ownerSessionId`, a settle wait, ONE
+   re-list, adopt.** No operator gesture, no curl ritual. **The receipt
+   law: `panelAttached:false` or `visibility:"unverified"` on the birth
+   receipt or the re-list is a LOUD die naming the stamp** — your
+   `DSI_UI` names a floor that does not hold this session; launch through
+   the floor that owns your session. No retry on any other floor: one
+   stamp, one birth, one honest death. A `404 NO_TARGET` from the command
+   route is an answer (the Stop-Loss law below applies unchanged); a
+   retired ordinal never silently nearest-matches.
+6. **The receipt law (ADR-0087 D2; visibility widened by ADR-0088 D4): a receipt that does not say `visibility:"live"` forbids visibility claims.** The `visibility` field is the mirror's own verdict, computed per call from the glass's frames:
+   - `"live"` — frames of the target page are arriving: you MAY say "you should see it".
+   - `"mirroring:start-page"` — the panel is attached but the glass still shows its gray start page: say the glass attached but is NOT yet showing the page, and navigate again.
+   - `"unattached"` — no mirror frame exists: confess non-visibility and offer to attach a panel (chip-summon or resolve-owner adoption).
+   - `"unverified"` — the owner never resolved or the evidence is stale: confess the doubt exactly (ADR-0087 D2 unchanged). `panelAttached:false` always means the floor panel never attached — never claim the operator can see it.
+   A second open of the same conversation answers `rehomed:true` with the EXISTING glass's id (ADR-0088 D3) — one conversation owns one glass; say so rather than pretending a new window opened.
+   Verify with gates, not adjectives: a playback gate is `paused:false`
    expected; finish by asking the operator to confirm they SEE it.
 
 ## Identity (2026-10-30, RCA "the session id is gone")
@@ -115,8 +143,8 @@ No identity + several live glasses = loud refusal, never a guess (D7).
   re-run; do not conclude "no results".
 - String matching needs normalization (case, apostrophes) or exact titles
   will NO_MATCH — `yt` normalizes for you.
-- A vite restart empties the registry and kills the Chrome — re-run from
-  the operator's chip click, same as glass-dsi.
+- A vite restart empties the registry and kills the Chrome — re-run the
+  driver (it re-reads the stamp and re-summons per Rule 5), same as glass-dsi.
 - "Newest non-DSI tab" is positional and CAN pick a sibling foreign tab —
   select by URL substring (the optional eval/shot argument), not position.
 - Node/git missing from PATH, quoting mangling, guessed flags, and

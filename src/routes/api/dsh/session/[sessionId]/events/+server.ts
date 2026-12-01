@@ -12,7 +12,7 @@
 import { json } from '@sveltejs/kit';
 import { getDshConnection } from '$lib/server/dsh-connection';
 import { mapRpcFailure, statusFor } from '$lib/server/dsh-rpc';
-import { entryForEvent, eventsToEntries, historyToEvents } from '$lib/services/conversation/dsh-events';
+import { entryForEvent } from '$lib/services/conversation/dsh-events';
 import { filterKnobEvents, permissionFromProjection } from '$lib/services/conversation/permission-state';
 import { imageLimitsFromProjection } from '$lib/services/conversation/image-limits';
 import { todosFromProjection } from '$lib/services/conversation/todo-projection';
@@ -21,6 +21,7 @@ import { goalFromProjection } from '$lib/services/conversation/goal-projection';
 import { ledgerStatsFromProjections } from '$lib/services/conversation/ledger-stats';
 import { deliverablesFromEvents } from '$lib/services/conversation/deliverables';
 import type { DsiEntry } from '$lib/types';
+import { buildColdTail } from '$lib/server/dsh-cold-tail.js';
 
 import type { RequestHandler } from './$types';
 
@@ -45,46 +46,11 @@ export const GET: RequestHandler = async ({ params, url, setHeaders }) => {
 	try {
 		// Wave 4.2 resync: full=1 asks for the LEDGER tail (BC-4 truth), not
 		// the ring-buffer delta — used by the client after a detected gap.
+		// ADR-0088 D2: the body is now built by the EXTRACTED builder the
+		// floor stream's cold-reply frame shares (extract, never duplicate) —
+		// the wire is unchanged, byte for byte.
 		if (url.searchParams.get('full') === '1') {
-			const page = await conn.history(sessionId);
-			const ledgerEvents = historyToEvents(page.events);
-			// Ledger tail → MERGED render list (chunk fragments fold into one
-			// bubble id): same rules as the cold load — a raw per-event map
-			// would emit duplicate keyed entries and crash the page's each.
-			const entries = eventsToEntries(ledgerEvents);
-			const lastSeq = ledgerEvents.at(-1)?.seq ?? -1;
-			// ADR-0007: the tail page carries the access mode twice — the host's
-			// projections value (authoritative baseline) and the raw knob events
-			// (the client's delta-application base). Both ride the resync.
-			return json({
-				ok: true,
-				entries,
-				lastSeq,
-				running: conn.isRunning(sessionId),
-				liveStream: conn.liveAssistantStream(sessionId),
-				pendingAnswers,
-				settledAnswers,
-				permission: permissionFromProjection(page.projections?.values?.['permissions']) ?? null,
-				// W4 (task 4.2): the tail's admission numbers ride the same
-				// resync payload — runtime-added panels pre-flight with the
-				// host's limits, not guesses.
-				imageLimits: imageLimitsFromProjection(page.projections?.values?.['imageLimits']),
-				todos: todosFromProjection(page.projections?.values?.['todos']),
-				plan: planFromProjection(page.projections?.values?.['plan']),
-				goal: goalFromProjection(page.projections?.values?.['goal']),
-				// Whole-log ledger stats (statsBar 'full-ledger'): the page is
-				// projection-free on this wire, so the follow/control store is
-				// the seed source here too.
-				ledgerStats: ledgerStatsFromProjections(
-					conn.projectionValue(sessionId, 'sessionStats'),
-					conn.projectionValue(sessionId, 'tokenUsage')
-				),
-				knobEvents: filterKnobEvents(ledgerEvents),
-				// ADR-0027f D1: the full presented-file inventory rides the
-				// resync beside todos — derived from RAW events because the
-				// entries lane drops the (silent) type server-side.
-				deliverables: deliverablesFromEvents(ledgerEvents)
-			});
+			return json({ ok: true, ...(await buildColdTail(sessionId)) });
 		}
 
 		const { events, lastSeq, running, gap } = conn.eventsSince(sessionId, since);

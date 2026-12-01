@@ -38,6 +38,17 @@ process.env.DSI_A2A_DB = process.env.DSI_A2A_DB ?? join(runTmp, 'a2a.sqlite');
 // is seeded per-run by settings-panel.spec.ts.
 process.env.DSI_CONFIG_PATH = process.env.DSI_CONFIG_PATH ?? join(runTmp, 'settings.yaml');
 process.env.DSH_SETTINGS_PATH = process.env.DSH_SETTINGS_PATH ?? join(runTmp, 'dsh-settings.yaml');
+// ADR-0087 lane (BC-10, same class): the wire-open repro LAUNCHES glasses,
+// and the registry's disposable profiles default to ~/.dsi/browser-profiles —
+// never touched by a test run. Seed the run's settings.yaml with a profileRoot
+// INSIDE the run tmp so every born glass profile dies with the run.
+import { writeFileSync, mkdirSync } from 'node:fs';
+const runProfileRoot = join(runTmp, 'browser-profiles');
+mkdirSync(runProfileRoot, { recursive: true });
+writeFileSync(
+	process.env.DSI_CONFIG_PATH,
+	['browser:', '  profileRoot: ' + runProfileRoot, ''].join('\n')
+);
 // Settings Home Tree RCA (2026-11-13): the /dsi-settings explorer's
 // tree/file routes resolve the home through settings-home.ts's
 // DSI_HOME_DIR seam — NOT DSI_CONFIG_PATH. This seam was never set, so

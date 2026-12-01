@@ -2,12 +2,26 @@
  * /api/browser — the session table (Wave 1 task 1.4).
  * GET lists sessions; POST opens a new headed browser session (D2/D5) and
  * returns { id, port }. The registry owns every refusal.
+ *
+ * D2 of ADR 2026-11-30 (The Grammar's Third Door): GET accepts an optional
+ * ?ownerSessionId= filter and answers { sessions: [<that owner's live
+ * sessions>] } — the caller speaks only the key it naturally has (its own
+ * session id); no owner match is a LEGAL-EMPTY list (the born ADR's
+ * pattern). WITHOUT the param the answer is byte-identical to the
+ * unfiltered list (existing consumers unchanged).
  */
 import { json } from '@sveltejs/kit';
 
 import { browserRegistry } from '$lib/server/browser/registry.js';
 
-export const GET = (): Response => json({ sessions: browserRegistry.list() });
+export const GET = (event?: { url?: URL | string }): Response => {
+	// D2: optional owner filter — a conversation resolves its OWN glass by
+	// ownership; absent param keeps the full list byte-identical.
+	const owner = event?.url ? new URL(event.url).searchParams.get('ownerSessionId') : null;
+	const sessions = browserRegistry.list();
+	if (owner === null) return json({ sessions });
+	return json({ sessions: sessions.filter((s) => s.ownerSessionId === owner) });
+};
 
 export const POST = async (event?: { request?: Request }): Promise<Response> => {
 	try {

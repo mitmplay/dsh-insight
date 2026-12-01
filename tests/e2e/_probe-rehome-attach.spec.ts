@@ -1,0 +1,31 @@
+import { expect, test } from '@playwright/test';
+import { DshStubHost, STUB_SESSION_ID } from './dsh-stub';
+let stub;
+test.beforeAll(async () => { stub = new DshStubHost(4590); await stub.start(); });
+test.afterAll(async () => { await stub?.stop(); });
+test('rehome attach probe', async ({ browser, request }) => {
+	const ctx = await browser.newContext();
+	const page = await ctx.newPage();
+	await page.goto('/?sessionKey=' + STUB_SESSION_ID);
+	await expect(page.getByTestId('conversation-header')).toBeVisible();
+	const r1 = await request.post('/api/browser', { data: { ownerSessionId: STUB_SESSION_ID } });
+	const j1 = await r1.json();
+	console.log('R1', r1.status(), 'id', j1.id, 'visibility', j1.visibility, 'rehomed', j1.rehomed);
+	await expect(page.getByTestId('panel-browser')).toBeVisible();
+	console.log('PANEL_FRESH_OK');
+	const r2 = await request.post('/api/browser', { data: { ownerSessionId: STUB_SESSION_ID } });
+	const j2 = await r2.json();
+	console.log('R2', r2.status(), 'id', j2.id, 'visibility', j2.visibility, 'rehomed', j2.rehomed);
+	await page.waitForTimeout(2500);
+	console.log('PANEL_AFTER_REHOME', await page.getByTestId('panel-browser').count());
+	// fresh page AFTER the glass exists: the re-announce must attach it too
+	const ctx2 = await browser.newContext();
+	const page2 = await ctx2.newPage();
+	await page2.goto('/?sessionKey=' + STUB_SESSION_ID);
+	await expect(page2.getByTestId('conversation-header')).toBeVisible();
+	const r3 = await request.post('/api/browser', { data: { ownerSessionId: STUB_SESSION_ID } });
+	const j3 = await r3.json();
+	console.log('R3', r3.status(), 'id', j3.id, 'rehomed', j3.rehomed);
+	await expect(page2.getByTestId('panel-browser')).toBeVisible({ timeout: 6000 }).catch(() => {});
+	console.log('PANEL_FRESHPAGE_AFTER_REHOME', await page2.getByTestId('panel-browser').count());
+});

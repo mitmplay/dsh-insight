@@ -1,0 +1,4 @@
+# Test-only DSI settings (ADR-0087 wave lane): keeps the disposable glass
+# profiles INSIDE the worktree so the unit suite never writes ~/.dsi.
+browser:
+  profileRoot: /Users/wharsojo/agentic-ai/deepseek-insight/.worktrees/glass-must-be-watchable/.test-profiles

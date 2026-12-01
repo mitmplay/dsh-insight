@@ -307,48 +307,61 @@ describe('terminal stream hub route — mock registry', () => {
 
 /* ============================================================
  * Wave 2 — the CLIENT hub service (stream-hub.svelte.ts)
- * ADR-0053 D1-D5: refcount lifecycle, set-diff debounce, resume
- * map from painted offsets, ONE hub ladder, dispatch by id.
+ * REWRITTEN for ADR-0088 D1: the terminal channel rides THE page floor
+ * wire — the fake EventSource count stays pinned at ONE LIVE connection
+ * regardless of rows/desks; the module owns the payload (ids/resume/born)
+ * and its debounced swap; the ladder is the floor hub's. The behavioral
+ * pins carry over: dispatch isolation, resume authority from painted
+ * offsets, row-side dedupe, born fanout, BC-7 teardown.
  * ============================================================ */
 
 import { subscribeTerminalStream, subscribeSessionBorn, resetStreamHubForTests } from '../../src/lib/services/terminal/stream-hub.svelte';
 
-/** The scriptable EventSource the hub under test opens. */
+/** The scriptable EventSource the FLOOR hub opens (unnamed data lines). */
 class FakeEventSource {
 	static instances: FakeEventSource[] = [];
 	url: string;
 	closed = false;
-	listeners = new Map<string, Array<(e: { data?: string }) => void>>();
-	onerror: (() => void) | null = null;
+	onmessage: ((ev: MessageEvent<string>) => void) | null = null;
+	onerror: ((ev: unknown) => void) | null = null;
 	constructor(url: string) {
 		this.url = url;
 		FakeEventSource.instances.push(this);
 	}
-	addEventListener(kind: string, fn: (e: { data?: string }) => void): void {
-		const arr = this.listeners.get(kind) ?? [];
-		arr.push(fn);
-		this.listeners.set(kind, arr);
-	}
-	emit(kind: string, data: unknown): void {
-		for (const fn of this.listeners.get(kind) ?? []) fn({ data: JSON.stringify(data) });
-	}
-	fireError(): void {
-		this.onerror?.();
-	}
 	close(): void {
 		this.closed = true;
 	}
+	/** Fire ONE floor wire frame on the given channel. */
+	frame(channel: string, data: unknown): void {
+		this.onmessage?.({ data: JSON.stringify({ channel, data }) } as unknown as MessageEvent<string>);
+	}
+	fireError(): void {
+		this.onerror?.({});
+	}
 }
 
-function frame(kind: string, data: string): { data?: string } {
-	return { data };
+/** The terminal payload the CURRENT live connection carries. */
+function livePayload(): { ids: string[]; resume?: Record<string, number>; born?: boolean } {
+	const es = FakeEventSource.instances[FakeEventSource.instances.length - 1];
+	const marker = 'subs=';
+	const at = es.url.indexOf(marker);
+	const subs = JSON.parse(decodeURIComponent(es.url.slice(at + marker.length))) as Array<{ channel: string; payload?: unknown }>;
+	return subs.find((s) => s.channel === 'terminal')?.payload as { ids: string[]; resume?: Record<string, number>; born?: boolean };
 }
 
-describe('terminal stream hub service — refcount client hub', () => {
+function tick(ms = 0): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function liveCount(): number {
+	return FakeEventSource.instances.filter((i) => !i.closed).length;
+}
+
+describe('terminal stream hub service — one floor wire attach (ADR-0088 D1, 2.3-T)', () => {
 	beforeEach(() => {
-		vi.useFakeTimers();
 		FakeEventSource.instances = [];
 		vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+		resetStreamHubForTests();
 	});
 
 	afterEach(() => {
@@ -357,291 +370,167 @@ describe('terminal stream hub service — refcount client hub', () => {
 		vi.useRealTimers();
 	});
 
-	it('AC1 shape: first subscriber opens exactly ONE source carrying ids + resume', () => {
+	it('AC1 shape: the first row attaches with its id; a burst of rows settles into ONE live connection', async () => {
 		const off1 = subscribeTerminalStream('t-1', 0, { onFrame: () => undefined });
 		expect(FakeEventSource.instances).toHaveLength(1);
-		const url = FakeEventSource.instances[0].url;
-		expect(url).toContain('/api/terminal/stream?');
-		expect(url).toContain('ids=' + encodeURIComponent('["t-1"]'));
-		// second subscriber (different row, same page): still ONE source until the set settles
+		expect(livePayload()).toMatchObject({ ids: ['t-1'] });
 		subscribeTerminalStream('t-2', 0, { onFrame: () => undefined });
-		expect(FakeEventSource.instances).toHaveLength(1);
-		vi.advanceTimersByTime(300);
-		// the debounced re-open carries BOTH ids
-		expect(FakeEventSource.instances).toHaveLength(2);
-		const reopened = FakeEventSource.instances[1].url;
-		expect(reopened).toContain('t-2');
+		await tick(1); // the debounced swap settles
+		await tick(301);
+		expect(liveCount()).toBe(1); // THE pin: one LIVE connection however many rows
+		expect(livePayload()).toMatchObject({ ids: ['t-1', 't-2'] });
 		off1();
 	});
 
-	it('AC3: frames dispatch ONLY to the subscriber owning the sessionId', () => {
+	it('AC3: frames dispatch ONLY to the subscriber owning the sessionId', async () => {
 		const seen1: string[] = [];
 		const seen2: string[] = [];
 		subscribeTerminalStream('t-1', 0, { onFrame: (k, d) => seen1.push(k + ':' + String(d.text ?? d.reason ?? '')) });
 		subscribeTerminalStream('t-2', 0, { onFrame: (k, d) => seen2.push(k + ':' + String(d.text ?? d.reason ?? '')) });
-		vi.advanceTimersByTime(300);
+		await tick(301);
 		const es = FakeEventSource.instances[FakeEventSource.instances.length - 1];
-		es.emit('output', { sessionId: 't-1', text: 'one', nextOffset: 5 });
-		es.emit('output', { sessionId: 't-2', text: 'two', nextOffset: 7 });
-		es.emit('settled', { sessionId: 't-2', reason: 'stdin_read' });
+		es.frame('terminal', { event: 'output', sessionId: 't-1', text: 'one', nextOffset: 5 });
+		es.frame('terminal', { event: 'output', sessionId: 't-2', text: 'two', nextOffset: 7 });
+		es.frame('terminal', { event: 'settled', sessionId: 't-2', reason: 'stdin_read' });
 		expect(seen1).toEqual(['output:one']);
 		expect(seen2).toEqual(['output:two', 'settled:stdin_read']);
 	});
 
 	it('row-side dedupe: a frame at/below the painted offset is NOT painted twice (re-open window pin)', () => {
 		const texts: string[] = [];
-		let lastOffset = 0;
 		subscribeTerminalStream('t-1', 0, {
 			onFrame: (k, d) => {
-				if (k === 'output') {
-					texts.push(String(d.text));
-					lastOffset = Number(d.nextOffset);
-				}
+				if (k === 'output') texts.push(String(d.text));
 			}
 		});
 		const es = FakeEventSource.instances[0];
-		es.emit('output', { sessionId: 't-1', text: 'fresh', nextOffset: 10 });
-		// replay of already-painted bytes (nextOffset <= painted 10): dropped
-		es.emit('output', { sessionId: 't-1', text: 'stale', nextOffset: 10 });
-		es.emit('output', { sessionId: 't-1', text: 'older', nextOffset: 4 });
+		es.frame('terminal', { event: 'output', sessionId: 't-1', text: 'fresh', nextOffset: 10 });
+		es.frame('terminal', { event: 'output', sessionId: 't-1', text: 'stale', nextOffset: 10 });
+		es.frame('terminal', { event: 'output', sessionId: 't-1', text: 'older', nextOffset: 4 });
 		expect(texts).toEqual(['fresh']);
-		// painted offset tracked for the resume map
-		vi.advanceTimersByTime(300); // no set change — no reopen
-		expect(FakeEventSource.instances).toHaveLength(1);
-		void lastOffset;
 	});
 
-	it('AC4: a re-open (set change) carries the ROWS painted offsets in the resume map', () => {
+	it('AC4: a payload swap carries the ROWS painted offsets in the resume map', async () => {
 		const off1 = subscribeTerminalStream('t-1', 0, { onFrame: () => undefined });
 		subscribeTerminalStream('t-2', 42, { onFrame: () => undefined });
-		vi.advanceTimersByTime(300);
-		// rows painted: t-1 to 100, t-2 untouched at its 42
-		FakeEventSource.instances[FakeEventSource.instances.length - 1].emit('output', { sessionId: 't-1', text: 'x', nextOffset: 100 });
-		// a t-3 JOIN forces the debounced re-open (both painted rows stay subscribed)
+		await tick(301);
+		FakeEventSource.instances[FakeEventSource.instances.length - 1].frame('terminal', { event: 'output', sessionId: 't-1', text: 'x', nextOffset: 100 });
 		const off3 = subscribeTerminalStream('t-3', 0, { onFrame: () => undefined });
-		vi.advanceTimersByTime(300);
-		const reopenedUrl = FakeEventSource.instances[FakeEventSource.instances.length - 1].url;
-		expect(reopenedUrl).toContain('resume=' + encodeURIComponent(JSON.stringify({ 't-1': 100, 't-2': 42, 't-3': 0 })));
-		off1(); off3();
+		await tick(301);
+		expect(livePayload()?.resume).toEqual({ 't-1': 100, 't-2': 42, 't-3': 0 });
+		off1();
+		off3();
 	});
 
-	it('AC2/BC-7: the LAST unsubscribe closes THE source and kills every timer', () => {
+	it('BC-7: the LAST unsubscribe releases the attach; a floor error after teardown never resurrects', async () => {
+		vi.useFakeTimers();
 		const off1 = subscribeTerminalStream('t-1', 0, { onFrame: () => undefined });
 		const off2 = subscribeTerminalStream('t-2', 0, { onFrame: () => undefined });
-		vi.advanceTimersByTime(300);
-		const es = FakeEventSource.instances[FakeEventSource.instances.length - 1];
+		await vi.advanceTimersByTimeAsync(301);
 		off1();
-		vi.advanceTimersByTime(300);
-		expect(es.closed).toBe(true); // set shrank -> old source replaced by a re-open
+		await vi.advanceTimersByTimeAsync(301);
+		expect(liveCount()).toBe(1); // the set shrank, the wire lives
 		const live = FakeEventSource.instances[FakeEventSource.instances.length - 1];
 		off2();
 		expect(live.closed).toBe(true);
-		expect(FakeEventSource.instances.every((i) => i.closed)).toBe(true);
-		// a ladder error after teardown must NOT resurrect the hub
+		expect(liveCount()).toBe(0);
+		// a floor error after teardown must NOT resurrect the attach
 		live.fireError();
-		vi.advanceTimersByTime(8000);
-		// opens so far: initial + reopen(subs) + reopen(off1) - and NO 4th
-		expect(FakeEventSource.instances).toHaveLength(3);
+		await vi.advanceTimersByTimeAsync(8000);
+		expect(liveCount()).toBe(0);
 	});
 
-	it('two desks (refcount 2) on one page: hub survives one desk leaving, closes at zero', () => {
+	it('two desks (refcount 2) on one row: the attach survives one desk leaving, releases at zero', () => {
 		const deskA = subscribeTerminalStream('t-1', 0, { onFrame: () => undefined });
 		const deskB = subscribeTerminalStream('t-1', 0, { onFrame: () => undefined });
-		expect(FakeEventSource.instances).toHaveLength(1); // same id — no reopen
+		expect(FakeEventSource.instances).toHaveLength(1); // same payload — no swap
 		deskA();
 		expect(FakeEventSource.instances[0].closed).toBe(false); // still one subscriber
 		deskB();
 		expect(FakeEventSource.instances[0].closed).toBe(true); // BC-7 at 0
 	});
 
-	it('AC6: ONE hub ladder — error re-opens after 1s, doubles, caps at 8s; an output resets to 1s', () => {
-		subscribeTerminalStream('t-1', 0, { onFrame: () => undefined });
-		let es = FakeEventSource.instances[0];
-		es.fireError();
-		vi.advanceTimersByTime(999);
-		expect(FakeEventSource.instances).toHaveLength(1); // not yet
-		vi.advanceTimersByTime(1);
-		expect(FakeEventSource.instances).toHaveLength(2); // 1s ladder fired
-		es = FakeEventSource.instances[1];
-		es.fireError();
-		vi.advanceTimersByTime(1999);
-		expect(FakeEventSource.instances).toHaveLength(2);
-		vi.advanceTimersByTime(1); // 2s
-		expect(FakeEventSource.instances).toHaveLength(3);
-		// successful output resets the ladder to 1s
-		FakeEventSource.instances[2].emit('output', { sessionId: 't-1', text: 'ok', nextOffset: 3 });
-		FakeEventSource.instances[2].fireError();
-		vi.advanceTimersByTime(999);
-		expect(FakeEventSource.instances).toHaveLength(3);
-		vi.advanceTimersByTime(1);
-		expect(FakeEventSource.instances).toHaveLength(4); // reset fired at 1s
-		// from here the doubling walks 2s -> 4s -> 8s cap
-		FakeEventSource.instances[3].fireError();
-		vi.advanceTimersByTime(2000);
-		expect(FakeEventSource.instances).toHaveLength(5); // 2s
-		FakeEventSource.instances[4].fireError();
-		vi.advanceTimersByTime(4000);
-		expect(FakeEventSource.instances).toHaveLength(6); // 4s
-		FakeEventSource.instances[5].fireError();
-		vi.advanceTimersByTime(8000);
-		expect(FakeEventSource.instances).toHaveLength(7); // capped at 8s, still firing
-		// and it never exceeds the 8s cap
-		FakeEventSource.instances[6].fireError();
-		vi.advanceTimersByTime(8000);
-		expect(FakeEventSource.instances).toHaveLength(8);
-	});
-
-	it('rapid join/leave bursts settle into ONE debounced re-open (risk register pin)', () => {
-		const offs: Array<() => void> = [];
-		offs.push(subscribeTerminalStream('t-1', 0, { onFrame: () => undefined }));
-		for (const id of ['t-2', 't-3']) offs.push(subscribeTerminalStream(id, 0, { onFrame: () => undefined }));
-		offs[2](); // t-3 leaves before the debounce fires
-		offs.pop();
-		vi.advanceTimersByTime(300);
-		// exactly ONE re-open happened, and t-3 (left during debounce) is not in it
-		expect(FakeEventSource.instances).toHaveLength(2);
-		expect(FakeEventSource.instances[1].url).not.toContain('t-3');
-		// a leaving id that was the LAST subscriber still closes (fire-time set check)
-		const solo = subscribeTerminalStream('t-9', 0, { onFrame: () => undefined });
-		vi.advanceTimersByTime(300);
-		const before = FakeEventSource.instances.length;
-		solo();
-		vi.advanceTimersByTime(300);
-		// t-9 leaving changes the set: exactly one re-open, and it excludes t-9
-		expect(FakeEventSource.instances.length).toBe(before + 1);
-		expect(FakeEventSource.instances[FakeEventSource.instances.length - 1].url).not.toContain('t-9');
-	});
-
-	it('session-born fans to the born listener, NOT to rows (ADR 2026-11-24 D1)', () => {
+	it('born fanout: a session-born frame reaches the listener, never the rows; torn frames drop', async () => {
 		const seen: unknown[] = [];
 		const rowFrames: string[] = [];
 		subscribeSessionBorn((f) => seen.push(f));
 		subscribeTerminalStream('t-1', 0, { onFrame: (k, d) => rowFrames.push(k + ':' + String(d.sessionId)) });
+		await tick(301);
+		expect(livePayload()?.born).toBe(true);
 		const es = FakeEventSource.instances[FakeEventSource.instances.length - 1];
-		// the born URL opts the connection in
-		expect(es.url).toContain('born=1');
-		es.emit('session-born', { sessionId: 't-9', deskIntent: 'split-down', baton: { holder: 'automation', holderId: 'lead', since: 1 } });
+		es.frame('terminal', { event: 'session-born', sessionId: 't-9', deskIntent: 'split-down', baton: { holder: 'automation', holderId: 'lead', since: 1 } });
 		expect(seen).toEqual([{ sessionId: 't-9', deskIntent: 'split-down', baton: { holder: 'automation', holderId: 'lead', since: 1 } }]);
-		// no row received it — the born session has no row yet
 		expect(rowFrames).toEqual([]);
-		// torn born frames are dropped
-		es.listeners.get('session-born')![0]({ data: 'not-json{' });
+		es.onmessage?.({ data: 'not-json{' } as unknown as MessageEvent<string>);
 		expect(seen).toHaveLength(1);
 	});
 
 	it('torn/untagged frames are dropped, never dispatched (AC3 guard)', () => {
 		const seen: unknown[] = [];
 		subscribeTerminalStream('t-1', 0, { onFrame: (k, d) => seen.push([k, d]) });
-		const es = FakeEventSource.instances[FakeEventSource.instances.length - 1];
-		es.listeners.get('output')![0]({ data: 'not-json{' });
-		es.listeners.get('output')![0](frame('', JSON.stringify({ text: 'no-owner' })));
+		const es = FakeEventSource.instances[0];
+		es.frame('terminal', { event: 'output', text: 'no-owner' }); // no sessionId
+		es.frame('terminal', { sessionId: 't-1' }); // no event kind
 		expect(seen).toEqual([]);
 	});
 
-	describe('session-born lifecycle (ADR 2026-11-24 Wave 2; rewritten for ADR 2026-11-29 The Desk That Opens Itself)', () => {
-		// REWRITTEN from the old pin "no source opens for the born listener alone"
-		// (instances.toHaveLength(0)) — that pinned the gap the ADR closes.
-		it('AC1 (D1/D2): a born listener with ZERO rows opens ONE births-only source (ids=[] + born=1)', () => {
+	it('rapid join/leave bursts settle into ONE debounced payload swap (risk register pin)', async () => {
+		const offs: Array<() => void> = [];
+		offs.push(subscribeTerminalStream('t-1', 0, { onFrame: () => undefined }));
+		for (const id of ['t-2', 't-3']) offs.push(subscribeTerminalStream(id, 0, { onFrame: () => undefined }));
+		offs[2](); // t-3 leaves before the debounce fires
+		offs.pop();
+		await tick(301);
+		expect(liveCount()).toBe(1);
+		expect(livePayload()?.ids).toEqual(['t-1', 't-2']);
+		// a leaving id that was the LAST subscriber still releases
+		const solo = subscribeTerminalStream('t-9', 0, { onFrame: () => undefined });
+		await tick(301);
+		expect(livePayload()?.ids).toContain('t-9');
+		solo();
+		await tick(301);
+		expect(livePayload()?.ids).not.toContain('t-9');
+	});
+
+	describe('session-born lifecycle (ADR 2026-11-29 The Desk That Opens Itself, on the floor wire)', () => {
+		it('AC1 (D1/D2): a born listener with ZERO rows attaches births-only (ids=[] + born)', async () => {
 			const seen: unknown[] = [];
 			const offA = subscribeSessionBorn((f) => seen.push(f));
 			expect(FakeEventSource.instances).toHaveLength(1);
-			const url = FakeEventSource.instances[0].url;
-			expect(url).toContain('/api/terminal/stream?');
-			expect(url).toContain('born=1');
-			expect(url).toContain('ids=' + encodeURIComponent('[]'));
-			// a second listener joins the SAME source — one debounced resync finds the same set
+			expect(livePayload()).toMatchObject({ ids: [], born: true });
 			const offB = subscribeSessionBorn(() => undefined);
-			vi.advanceTimersByTime(300);
-			expect(FakeEventSource.instances).toHaveLength(1);
-			expect(FakeEventSource.instances[0].closed).toBe(false);
-			// a frame reaches the listener with no row anywhere
-			FakeEventSource.instances[0].emit('session-born', { sessionId: 't-7', deskIntent: 'new-tab' });
+			await tick(301);
+			expect(liveCount()).toBe(1); // the same attach serves both listeners
+			FakeEventSource.instances[0].frame('terminal', { event: 'session-born', sessionId: 't-7', deskIntent: 'new-tab' });
 			expect(seen).toEqual([{ sessionId: 't-7', deskIntent: 'new-tab' }]);
-			// the last listener leaving with zero rows closes it (AC2 second half)
 			offA();
 			expect(FakeEventSource.instances[0].closed).toBe(false); // B still listens
 			offB();
 			expect(FakeEventSource.instances[0].closed).toBe(true);
 		});
 
-		it('AC2 (D2): the last ROW leaving keeps the hub open for a listener; the last LISTENER leaving with zero rows closes it', () => {
+		it('AC2 (D2): the last ROW leaving keeps the births-only attach for a listener', async () => {
 			const offBorn = subscribeSessionBorn(() => undefined);
 			const offRow = subscribeTerminalStream('t-1', 0, { onFrame: () => undefined });
-			// the row joined the open births-only source → one debounced re-open carries t-1 + born=1
-			vi.advanceTimersByTime(300);
-			expect(FakeEventSource.instances).toHaveLength(2);
-			expect(FakeEventSource.instances[1].url).toContain('born=1');
-			expect(FakeEventSource.instances[1].url).toContain('t-1');
-			const rowSource = FakeEventSource.instances[1];
+			await tick(301);
+			expect(livePayload()).toMatchObject({ ids: ['t-1'], born: true });
 			offRow();
-			vi.advanceTimersByTime(300);
-			// the row left, the listener remains: the source RE-OPENED births-only
-			expect(FakeEventSource.instances).toHaveLength(3);
-			expect(rowSource.closed).toBe(true); // replaced, never left dangling
-			const birthsOnly = FakeEventSource.instances[2];
-			expect(birthsOnly.closed).toBe(false);
-			expect(birthsOnly.url).toContain('born=1');
-			expect(birthsOnly.url).toContain('ids=' + encodeURIComponent('[]'));
-			// now the last listener leaves with zero rows ⇒ closed
+			await tick(301);
+			expect(liveCount()).toBe(1);
+			expect(livePayload()).toMatchObject({ ids: [], born: true });
 			offBorn();
-			expect(birthsOnly.closed).toBe(true);
-			expect(FakeEventSource.instances).toHaveLength(3); // no ghost re-open
+			expect(liveCount()).toBe(0);
 		});
 
-		it('AC3 (D2): a births-only source RECONNECTS after onerror — subs.size === 0 no longer blocks the ladder', () => {
-			const offA = subscribeSessionBorn(() => undefined);
-			const first = FakeEventSource.instances[0];
-			first.fireError();
-			expect(first.closed).toBe(true);
-			// the ladder delay (1 s): nothing before, a fresh births-only source after
-			vi.advanceTimersByTime(999);
-			expect(FakeEventSource.instances).toHaveLength(1);
-			vi.advanceTimersByTime(1);
-			expect(FakeEventSource.instances).toHaveLength(2);
-			expect(FakeEventSource.instances[1].url).toContain('born=1');
-			expect(FakeEventSource.instances[1].url).toContain('ids=' + encodeURIComponent('[]'));
-			// the last listener leaving cancels any pending ladder — no ghost re-open
-			FakeEventSource.instances[1].fireError();
-			offA();
-			vi.advanceTimersByTime(10000);
-			expect(FakeEventSource.instances).toHaveLength(2);
-		});
-
-		it('burst: listeners churning inside the debounce never drop the hub below one source while one remains', () => {
-			const offA = subscribeSessionBorn(() => undefined);
-			const offB = subscribeSessionBorn(() => undefined);
-			expect(FakeEventSource.instances).toHaveLength(1);
-			offA();
-			// B remains — no close; the debounced resync finds the same set (no re-open)
-			expect(FakeEventSource.instances[0].closed).toBe(false);
-			vi.advanceTimersByTime(300);
-			expect(FakeEventSource.instances).toHaveLength(1);
-			expect(FakeEventSource.instances[0].closed).toBe(false);
-			offB();
-			expect(FakeEventSource.instances[0].closed).toBe(true);
-			// re-registered inside the window: a fresh source, exactly one
-			subscribeSessionBorn(() => undefined);
-			expect(FakeEventSource.instances).toHaveLength(2);
-			expect(FakeEventSource.instances[1].closed).toBe(false);
-		});
-
-		it('the last listener leaving while rows remain re-opens the source born-less (row-only stays born-less)', () => {
+		it('the last listener leaving while rows remain swaps to a born-less payload', async () => {
 			const offBorn = subscribeSessionBorn(() => undefined);
-			subscribeTerminalStream('t-1', 0, { onFrame: () => undefined });
-			vi.advanceTimersByTime(300);
-			expect(FakeEventSource.instances).toHaveLength(2);
-			expect(FakeEventSource.instances[1].url).toContain('born=1');
+			const offRow = subscribeTerminalStream('t-1', 0, { onFrame: () => undefined });
+			await tick(301);
 			offBorn();
-			vi.advanceTimersByTime(300);
-			expect(FakeEventSource.instances).toHaveLength(3);
-			expect(FakeEventSource.instances[2].url).not.toContain('born=1');
-			expect(FakeEventSource.instances[2].url).toContain('t-1');
-			expect(FakeEventSource.instances[2].closed).toBe(false); // the row still holds the hub
-		});
-
-		it('a plain row-only subscription stays born-less on the wire', () => {
-			subscribeTerminalStream('t-1', 0, { onFrame: () => undefined });
-			expect(FakeEventSource.instances[0].url).not.toContain('born=1');
+			await tick(301);
+			expect(liveCount()).toBe(1);
+			expect(livePayload()).toMatchObject({ ids: ['t-1'], born: false });
+			offRow();
 		});
 	});
 });

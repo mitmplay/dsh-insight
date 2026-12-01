@@ -25,11 +25,22 @@ import { chromium, type CDPSession, type BrowserContext, type Page } from 'playw
 
 
 import { readBrowserConfig, type BrowserConfig } from '$lib/server/insight-config.js';
+import { glassVisibilityReceipt, resolveConversationId, type GlassReceipt, type MirrorWitness } from './conversation-resolver.js';
 import { OWNER_MARKER, disposableProfilePath, pidOfPort, writeOwnerMarker } from './chassis-shared.js';
 
 /** The MCP brain version — PINNED (spec W3 3.1; the ADR-0029 D7 ledger: the
  *  package pins its own playwright copy, never float it). */
 export const PLAYWRIGHT_MCP_PIN = '0.0.83';
+
+/** ADR-0088 D4 — the birth start-page literal's PREFIX (the full literal
+ *  lives at the two launch sites and stays there — it is the mirror
+ *  placeholder AND the visibility detector's key). */
+export const GLASS_START_PAGE_PREFIX = 'data:text/html,<title>Glass Browser</title>';
+
+/** ADR-0088 D3 — the re-home announce's mount-race delay: a page mounting
+ *  at the same instant as the wire-open needs ~a second to register its
+ *  floor attach; the announce waits so the re-homed panel attaches. */
+export const REHOME_ANNOUNCE_DELAY_MS = 1500;
 
 /** The in-process brain's STABLE listener port — the static preset entry
  *  (dsh-app-dev-preset's mcp-client instance) points here, so the URL never
@@ -214,6 +225,10 @@ export interface BrowserSessionInfo {
 	/** ADR-0047 downgrade — Shift opened this glass HEADED (visible
 	 *  window, disposable profile). Informational. */
 	headedOpen: boolean;
+	/** ADR-0088 D3 — true when open() re-homed the owner's EXISTING live
+	 *  glass instead of launching a second one (the receipt says so; the
+	 *  launch paths never set it). */
+	rehomed?: boolean;
 }
 
 export interface OpenOptions {
@@ -335,6 +350,9 @@ export interface RegistryEntry {
 	 *  Null for legacy sessions opened before the field existed. */
 	ownerSessionId: string | null;
 	closed: boolean;
+	/** ADR-0088 D4: the frame seq seen at the last receipt computation —
+	 *  advancing frames (seq moved since) are the liveness witness. */
+	visibilityProbe?: { seq: number; at: number };
 	/** Ghost Glass Fix 2 (RCA 2026-10-31): death-broadcast subscribers —
 	 *  the stream route pushes one 'died' SSE event through these before
 	 *  teardown. Lives ON the process-global entry, so an HMR reload of
@@ -347,7 +365,14 @@ export interface RegistryEntry {
 	chassisUrl?: string;
 }
 
-type GlassBirth = { id: string; ownerSessionId?: string; headless: boolean };
+type GlassBirth = {
+	id: string;
+	ownerSessionId?: string;
+	/** ADR-0087 D1 — the harness id translated to the live conversation
+	 *  session id (floor D5/D4 key). Undefined when unresolvable. */
+	conversationId?: string;
+	headless: boolean;
+};
 type GlassBirthListener = (birth: GlassBirth) => void;
 
 /** The Glass That Announces Itself (ADR 2026-11-30 D1): registry-LEVEL birth
@@ -771,10 +796,14 @@ class BrowserRegistry {
 	/** Fire the birth broadcast exactly ONCE per successful open — called at
 	 *  the two successful-open terminations only (local open() return and
 	 *  openViaChassis() return). A listener bomb never breaks the open. */
-	private announceBirth(entry: Pick<RegistryEntry, 'id' | 'ownerSessionId' | 'headless'>): void {
+	private announceBirth(
+		entry: Pick<RegistryEntry, 'id' | 'ownerSessionId' | 'headless'>,
+		conversationId?: string
+	): void {
 		const birth: GlassBirth = {
 			id: entry.id,
 			ownerSessionId: entry.ownerSessionId ?? undefined,
+			conversationId,
 			headless: entry.headless === true
 		};
 		for (const cb of [...birthListeners()]) {
@@ -1046,6 +1075,16 @@ class BrowserRegistry {
 		// relay attaches to the returned target. Unset (D5) = byte-for-byte
 		// today's local launch — everything below this branch is untouched.
 		const chassisUrl = process.env.GLASS_CHASSIS_URL;
+		// ADR-0088 D3 — one glass per conversation: wire-open RE-HOMES, never
+		// duplicates. The owner matches the LOCAL registry verbatim (the
+		// chassis branch consults the local registry only); a live entry
+		// (not closed, its port answering) returns the FIRST glass with
+		// rehomed:true — no second profile dir is ever minted.
+		const owner = options.ownerSessionId ?? null;
+		if (owner !== null) {
+			const existing = this.findLiveOwnedGlass(owner);
+			if (existing !== null) return await this.rehomedInfo(existing);
+		}
 		if (chassisUrl) return this.openViaChassis(chassisUrl, options, cfg);
 		const id = randomUUID();
 		const port = freePort(options.port);
@@ -1390,10 +1429,112 @@ const browser = context.browser();
 			mcpHealth: entry.mcpHealth,
 			mcpError: entry.mcpError
 		};
+		// ADR-0087 D1/D2: translate the harness id at birth and stamp the
+		// receipt — a resolver failure degrades to visibility:"unverified";
+		// the open itself never fails.
+		const conversationId = await this.resolveOwnerConversation(entry.ownerSessionId);
+		Object.assign(info, await this.computeGlassReceipt(entry));
 		// ADR 2026-11-30 D1: the glass announces itself at the successful-open
 		// termination — failed/refused paths above never reach this line.
-		this.announceBirth(entry);
+		this.announceBirth(entry, conversationId ?? undefined);
 		return info;
+	}
+
+
+	/** ADR-0088 D3: the owner's LIVE registry entry — not closed, its port
+	 *  still answering. Exact match on ownerSessionId only (no fuzzy); a
+	 *  chassis-born glass trusts the closed flag (its port is the remote
+	 *  bridge's — no local lsof handle exists). */
+	private findLiveOwnedGlass(ownerSessionId: string): RegistryEntry | null {
+		for (const entry of state().entries.values()) {
+			if (entry.closed) continue;
+			if (entry.ownerSessionId !== ownerSessionId) continue; // exact-match only
+			if (entry.chassisUrl !== undefined) return entry;
+			if (pidOfPort(entry.port) !== null) return entry;
+		}
+		return null;
+	}
+
+	/** ADR-0088 D3: the re-home receipt — the FIRST glass's id, rehomed:true,
+	 *  a re-stamped D4 receipt, and a re-announced glass-born (a page that
+	 *  lost the panel re-attaches). The launch is skipped entirely. */
+	private async rehomedInfo(entry: RegistryEntry): Promise<BrowserSessionInfo> {
+		const info: BrowserSessionInfo = {
+			id: entry.id,
+			port: entry.port,
+			pid: entry.pid,
+			profileDir: entry.profileDir,
+			createdAt: entry.createdAt,
+			headedOpen: entry.headedOpen === true,
+			ownerSessionId: entry.ownerSessionId,
+			mcp: entry.mcpChild ? 'child' : entry.mcpInProcess ? 'in-process' : 'none',
+			mcpHealth: entry.mcpHealth,
+			mcpError: entry.mcpError,
+			rehomed: true
+		};
+		Object.assign(info, await this.computeGlassReceipt(entry, true));
+		// ADR-0088 D3: a page that lost the panel re-attaches — but a page
+		// mounting in the SAME moment has not registered its wire attach yet
+		// (a re-home announce is instant, unlike a 1.5 s launch): delay this
+		// one announce past the mount-subscribe window so the re-homed panel
+		// actually attaches. The response already carries rehomed:true.
+		const conversationId = await this.resolveOwnerConversation(entry.ownerSessionId);
+		const announceConversation = conversationId;
+		setTimeout(() => {
+			this.announceBirth(entry, announceConversation ?? undefined);
+		}, REHOME_ANNOUNCE_DELAY_MS);
+		return info;
+	}
+
+	/** ADR-0088 D4: the receipt computed from the entry's OWN mirror —
+	 *  per call, never cached (a stale receipt is a lie about pixels).
+	 *  Resolver failure degrades honestly; this never throws. */
+	private async computeGlassReceipt(entry: RegistryEntry, rehomed = false): Promise<GlassReceipt & { rehomed?: boolean }> {
+		const conversationId = await this.resolveOwnerConversation(entry.ownerSessionId);
+		const witness = await this.mirrorWitness(entry);
+		const receipt = glassVisibilityReceipt({ ...witness, conversationId });
+		return rehomed ? { ...receipt, rehomed: true } : receipt;
+	}
+
+	/** The mirror witness from the entry's active target: frame presence,
+	 *  advancing frames (the seq moved since the previous probe), and the
+	 *  start-page check against the birth literal's prefix. */
+	private async mirrorWitness(entry: RegistryEntry): Promise<Omit<MirrorWitness, 'conversationId'>> {
+		const handle = entry.activeTargetId !== null ? entry.tabs.get(entry.activeTargetId) : undefined;
+		const relay = handle?.relay ?? [...entry.tabs.values()][0]?.relay ?? null;
+		const frame = relay?.latestFrame() ?? null;
+		// frames ADVANCING: the seq moved since the previous receipt — a
+		// frozen screencast is NOT live, however pretty the last frame is
+		const probe = entry.visibilityProbe;
+		const framesAdvancing = frame !== null && probe !== undefined && frame.seq > probe.seq;
+		if (frame !== null) entry.visibilityProbe = { seq: frame.seq, at: Date.now() };
+		let targetUrl: string | null = null;
+		if (entry.activeTargetId !== null) {
+			try {
+				targetUrl = (await this.pageInfo(entry.id, entry.activeTargetId)).url;
+			} catch {
+				targetUrl = null; // a hostile page must not fail the receipt
+			}
+		}
+		const isStartPage = targetUrl !== null && targetUrl.startsWith(GLASS_START_PAGE_PREFIX);
+		return { hasFrame: frame !== null, targetUrl, isStartPage, framesAdvancing };
+	}
+
+	/** ADR-0088 D4: the public receipt face the command response carries —
+	 *  recomputed per call (peek throws NO_SESSION for a dead id; the route
+	 *  degrades to unverified). */
+	async glassReceipt(id: string): Promise<GlassReceipt & { rehomed?: boolean }> {
+		return await this.computeGlassReceipt(this.peek(id));
+	}
+	/** ADR-0087 D1: the harness→conversation translation, never throwing —
+	 *  any failure resolves null and the receipt says "unverified". */
+	private async resolveOwnerConversation(ownerSessionId: string | null): Promise<string | null> {
+		if (!ownerSessionId) return null;
+		try {
+			return await resolveConversationId(ownerSessionId);
+		} catch {
+			return null;
+		}
 	}
 
 	/**
@@ -1551,9 +1692,13 @@ const browser = context.browser();
 			mcpHealth: entry.mcpHealth,
 			mcpError: entry.mcpError
 		};
+		// ADR-0087 D1/D2 — the chassis branch stamps the same birth translation
+		// and receipt (risk register: chassis glass receipt parity).
+		const conversationId = await this.resolveOwnerConversation(entry.ownerSessionId);
+		Object.assign(info, await this.computeGlassReceipt(entry));
 		// ADR 2026-11-30 D1: chassis-born glasses announce too — same one fire
 		// at the successful-open termination, nothing on the refusal paths.
-		this.announceBirth(entry);
+		this.announceBirth(entry, conversationId ?? undefined);
 		return info;
 	}
 
@@ -2338,3 +2483,16 @@ const browser = context.browser();
 }
 
 export const browserRegistry = new BrowserRegistry();
+
+/** Test-only seam (the born-hub reset precedent): seed/unseed a registry
+ *  entry directly — the receipt tests exercise the REAL receipt path over a
+ *  stub relay without launching a glass. Never called from product code. */
+export function __seedRegistryEntryForTests(entry: unknown): void {
+	state().entries.set((entry as { id: string }).id, entry as never);
+}
+/** Test-only seam (the born-hub reset precedent): seed/unseed a registry
+ *  entry directly — the receipt tests exercise the REAL receipt path over a
+ *  stub relay without launching a glass. Never called from product code. */
+export function __unseedRegistryEntryForTests(id: string): void {
+	state().entries.delete(id);
+}

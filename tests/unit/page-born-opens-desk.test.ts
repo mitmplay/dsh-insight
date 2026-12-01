@@ -21,6 +21,7 @@ import { reactiveTestPage } from '../stubs/app-state-shared.svelte';
 import { resetPanelRegistryForTests } from '$lib/services/panels/panel-registry';
 import { resetSpineFeedForTests } from '$lib/services/conversation/spine-feed.svelte';
 import { resetStreamHubForTests } from '../../src/lib/services/terminal/stream-hub.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
 
 // Type the request loosely: the recorder must stay shape-agnostic.
 const { addPanelCalls } = vi.hoisted(() => ({ addPanelCalls: [] as Array<Record<string, unknown>> }));
@@ -42,20 +43,18 @@ class StubEventSource {
 	url: string;
 	closed = false;
 	readyState = 1;
-	frames = new Map<string, (ev: MessageEvent) => void>();
+	onmessage: ((ev: { data: string }) => void) | null = null;
 	onerror: ((ev: unknown) => void) | null = null;
 	constructor(url: string) {
 		this.url = url;
 		StubEventSource.instances.push(this);
 	}
-	addEventListener(type: string, cb: (ev: MessageEvent) => void): void {
-		this.frames.set(type, cb);
-	}
-	fire(type: string, data: unknown): void {
-		const cb = this.frames.get(type);
+	fire(channel: string, data: unknown): void {
+		const cb = this.onmessage;
 		if (!cb) return;
 		try {
-			cb({ data: JSON.stringify(data) } as MessageEvent);
+			// one unnamed floor data line: { channel, data } (ADR-0088 D1)
+			cb({ data: JSON.stringify({ channel, data }) } as MessageEvent);
 		} catch {
 			/* happy-dom canvas ops can throw */
 		}
@@ -152,7 +151,19 @@ async function mountWith(
 
 /** The page's terminal-hub sources (the ONE EventSource the hub owns). */
 function hubSources(): StubEventSource[] {
-	return StubEventSource.instances.filter((s) => s.url.includes('/api/terminal/stream'));
+	return StubEventSource.instances.filter((s) => s.url.includes('/api/floor/stream'));
+}
+
+/** The subs body a floor connection opened with. */
+function subsOf(es: StubEventSource): Array<{ channel: string; payload?: Record<string, unknown> }> {
+	const marker = 'subs=';
+	const at = es.url.indexOf(marker);
+	return JSON.parse(decodeURIComponent(es.url.slice(at + marker.length)));
+}
+
+/** The terminal-channel payload of a floor connection. */
+function terminalSub(es: StubEventSource): { ids?: string[]; born?: boolean } | undefined {
+	return subsOf(es).find((s) => s.channel === 'terminal')?.payload;
 }
 
 function liveSources(): StubEventSource[] {
@@ -187,6 +198,7 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 	resetSpineFeedForTests();
 	resetStreamHubForTests();
+	resetFloorStreamHubForTests();
 	resetPanelRegistryForTests();
 	localStorage.clear();
 	document.body.innerHTML = '';
@@ -199,10 +211,10 @@ describe('+page.svelte — The Desk That Opens Itself (ADR 2026-11-29 D1/D3)', (
 		// the page\'s own ear: ONE births-only hub source since floor mount (AC1)
 		const hubs = hubSources();
 		expect(hubs).toHaveLength(1);
-		expect(hubs[0].url).toContain('born=1');
-		expect(hubs[0].url).toContain('ids=' + encodeURIComponent('[]'));
+		expect(hubs[0].url).toContain('/api/floor/stream?subs=');
+		expect(terminalSub(hubs[0])).toMatchObject({ ids: [], born: true });
 		expect(target.querySelector('[data-testid="panel-terminal"]')).toBeNull();
-		hubs[0].fire('session-born', BORN);
+		hubs[0].fire('terminal', { event: 'session-born', ...BORN });
 		await settle();
 		await settle();
 		expect(addPanelCalls).toStrictEqual([{ kind: 'terminal', action: 'new-tab' }]);
@@ -220,7 +232,7 @@ describe('+page.svelte — The Desk That Opens Itself (ADR 2026-11-29 D1/D3)', (
 		const mintsBefore = mintCalls;
 		const liveHub = hubSources()[hubSources().length - 1];
 		expect(liveHub.closed).toBe(false);
-		liveHub.fire('session-born', BORN);
+		liveHub.fire('terminal', { event: 'session-born', ...BORN });
 		await settle();
 		await settle();
 		expect(addPanelCalls).toEqual([]);
@@ -232,7 +244,7 @@ describe('+page.svelte — The Desk That Opens Itself (ADR 2026-11-29 D1/D3)', (
 
 	it('AC6 (Headless Split D2): session-born with NO deskIntent ⇒ neither the door nor a panel', async () => {
 		const { target, instance } = await mountWith([]);
-		hubSources()[0].fire('session-born', { sessionId: 't-9' });
+		hubSources()[0].fire('terminal', { event: 'session-born', sessionId: 't-9' });
 		await settle();
 		expect(addPanelCalls).toEqual([]);
 		expect(target.querySelector('[data-testid="panel-terminal"]')).toBeNull();
@@ -250,8 +262,8 @@ describe('+page.svelte — The Desk That Opens Itself (ADR 2026-11-29 D1/D3)', (
 		const second = await mountWith([]);
 		const live = hubSources().filter((s) => !s.closed);
 		expect(live).toHaveLength(1);
-		expect(live[0].url).toContain('born=1');
-		expect(live[0].url).toContain('ids=' + encodeURIComponent('[]'));
+		expect(live[0].url).toContain('/api/floor/stream?subs=');
+		expect(terminalSub(live[0])).toMatchObject({ ids: [], born: true });
 		unmount(second.instance);
 	});
 });

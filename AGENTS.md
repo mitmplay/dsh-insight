@@ -220,3 +220,10 @@ source of truth; a mirror at `~/.agents/skills/dsi-adr/` makes it visible to
 every harness host's `skills/list` (the slash menu) regardless of host cwd.
 After editing the repo copy, re-copy it to the mirror
 (RCA 2026-09-03 — The Skill the Slash Menu Never Saw).
+**Worktrees are part of the rule (ADR-0089, RCA 2026-12-01 Bug 3):** every
+active worktree carries its own `.agents/skills/` photocopy, and a session
+running in a worktree resolves skills to THAT copy — a fix applied to only
+some of the photocopies is a fix that did not happen. Same-day sweep for any
+skill edit: repo → every active worktree → `~/.agents/skills/` mirror
+(or worktree → repo → mirror when the edit landed in a lane; the lane merge
+carries it to the repo).

@@ -14,25 +14,23 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetStreamHubForTests } from '../../src/lib/services/terminal/stream-hub.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
 
-/** The hub's EventSource — named listeners, URL-tagged so the hub source is findable. */
+/** The floor wire's EventSource (ADR-0088 D1): unnamed data lines routed by
+ *  the channel tag — onmessage/onerror only, URL-tagged so the wire is findable. */
 class FakeEventSource {
 	static instances: FakeEventSource[] = [];
 	readonly url: string;
 	closed = false;
-	onerror: (() => void) | null = null;
-	private readonly listeners = new Map<string, Array<(e: { data?: string }) => void>>();
+	onmessage: ((e: { data: string }) => void) | null = null;
+	onerror: ((e: unknown) => void) | null = null;
 	constructor(url: string) {
 		this.url = url;
 		FakeEventSource.instances.push(this);
 	}
-	addEventListener(kind: string, fn: (e: { data?: string }) => void): void {
-		const arr = this.listeners.get(kind) ?? [];
-		arr.push(fn);
-		this.listeners.set(kind, arr);
-	}
-	emit(kind: string, payload: Record<string, unknown>): void {
-		for (const fn of this.listeners.get(kind) ?? []) fn({ data: JSON.stringify(payload) });
+	/** Fire ONE floor wire frame on the given channel. */
+	frame(channel: string, data: unknown): void {
+		this.onmessage?.({ data: JSON.stringify({ channel, data }) });
 	}
 	close(): void {
 		this.closed = true;
@@ -108,10 +106,10 @@ async function mountDesk(restored: Mirror | null): Promise<{ target: HTMLElement
 
 /** Fire a live session-born on the hub's latest (live) source. */
 function bornFrom(payload: Record<string, unknown>): void {
-	const live = FakeEventSource.instances.filter((s) => s.url.includes('/api/terminal/stream') && !s.closed);
+	const live = FakeEventSource.instances.filter((s) => s.url.includes('/api/floor/stream') && !s.closed);
 	const es = live[live.length - 1];
 	if (!es) throw new Error('no live hub EventSource');
-	es.emit('session-born', payload);
+	es.frame('terminal', { event: 'session-born', ...payload });
 }
 
 function tabCount(target: HTMLElement): number {
@@ -145,6 +143,7 @@ beforeEach(() => {
 afterEach(() => {
 	vi.unstubAllGlobals();
 	resetStreamHubForTests();
+	resetFloorStreamHubForTests();
 	document.body.innerHTML = '';
 });
 

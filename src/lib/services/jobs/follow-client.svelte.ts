@@ -9,6 +9,7 @@
  * No cross-imports: both sides touch only this bus.
  */
 import type { DsiJobFollowEvent } from '$lib/types';
+import { subscribeFloorChannel } from '$lib/services/floor/stream-hub.svelte';
 
 export type JobTabOpener = (owner: string, jobId: string, label: string) => void;
 
@@ -68,40 +69,34 @@ export function clearJobTab(owner: string, jobId: string): void {
 }
 
 /**
- * One SSE follow per job row. Returns the closer (EventSource.close).
- * Frames arrive as JSON DsiJobFollowEvent data lines; parse failures are
- * dropped (never rendered as garbage).
+ * One follow per job row — riding the floor wire's jobs-follow channel
+ * (ADR-0088 D1): per-row follows SHARE the page's one EventSource, the
+ * payload { jobId, owner } moves verbatim from the old query string, and
+ * the settled-job close (the old es.close()) becomes an UNSUBSCRIBE — the
+ * reconnect loop the old auto-close prevented is structurally dead (a
+ * released attach opens nothing, on error or otherwise).
+ * @returns the closer (the floor unsubscribe).
  */
 export function connectJobFollow(
 	owner: string,
 	jobId: string,
 	onEvent: (event: DsiJobFollowEvent) => void
 ): () => void {
-	const params = new URLSearchParams({ jobId });
-	if (owner) params.set('sessionId', owner);
-	const es = new EventSource('/api/dsh/jobs/follow?' + params.toString());
-	es.onmessage = (m: MessageEvent<string>) => {
-		let event: DsiJobFollowEvent;
-		try {
-			event = JSON.parse(m.data) as DsiJobFollowEvent;
-		} catch {
-			return; // malformed frame — drop
-		}
+	const payload: Record<string, string> = { jobId };
+	if (owner) payload.owner = owner;
+	const off = subscribeFloorChannel<DsiJobFollowEvent>('jobs-follow', payload, (event) => {
 		try {
 			onEvent(event);
 		} catch {
 			// a consumer's throw never breaks the stream's own bookkeeping
 		}
-		// The host's follow stream ENDS at the job's status frame — and an
-		// EventSource reconnects by itself when its stream ends. Without this
-		// close every settled row re-opened its follow every few seconds for the
-		// page's life: one reconnect loop per settled row, and under the browser's
-		// six-connections-per-host limit those loops starve the page's other
-		// requests (The Job Bridge live gate, 2026-11-25). The row keeps its
-		// tail — nothing follows a settled job.
-		if (event.type === 'status') es.close();
-	};
-	return () => es.close();
+		// The host's follow stream ENDS at the job's status frame. The old
+		// EventSource would reconnect forever without the close; here the
+		// row keeps its tail and the attach is RELEASED — nothing follows a
+		// settled job, and no reconnect loop exists to starve the page.
+		if (event.type === 'status') off();
+	});
+	return off;
 }
 
 /** Test isolation only: clear the module-level bus state. */

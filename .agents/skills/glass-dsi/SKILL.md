@@ -7,7 +7,8 @@ description: Use when asked to test/verify work "live", "on the glass", "headed"
 
 **Dispatch rule (2026-10-30, the Tab-Juggling RCA):** before any glass work,
 ask — is the surface I must drive the DSI workspace, or some other URL?
-DSI workspace → this skill (the driver hard-requires the DSI tab on :5175).
+DSI workspace → this skill (the driver hard-requires the DSI tab — the
+stamped floor's own origin, from `DSI_UI`).
 Any other URL → the `glass-url` skill; it opens a NEW tab and NEVER touches
 the DSI tab. Do NOT navigate the DSI tab to an external URL and do NOT
 re-run `open` to "recover" — that dance produced a useless DSI tab, a
@@ -33,21 +34,23 @@ the SAME headed Chromium the operator's floor panel mirrors (CDP via the
 in-process brain). Never launch your own Playwright browser — that
 verifies a different browser.
 
-## Step 0 — is DSI even running? (and the circularity rule)
+## Step 0 — is your floor even stamped? (and the circularity rule)
 
-Port check — `lsof` on macOS; on Linux it is often not installed, so
-fall back to `ss` (the dsi-ports skill is the full ledger):
+**The stamp law (ADR-0089 D2 — The Slot Ledger): the floor's address is
+its `DSI_UI` stamp, never a guess.** Your floor wrote `DSI_UI=<floor
+url>` into this session's env at spawn. Read it; never probe a port:
 
 ```sh
-# macOS (lsof ships with the OS)
-lsof -nP -iTCP:5175 -sTCP:LISTEN   # vite dev server
-lsof -nP -iTCP:9515 -sTCP:LISTEN   # the in-process MCP brain
-# Linux fallback (lsof frequently absent)
-ss -ltnp 'sport = :5175'; ss -ltnp 'sport = :9515'
+echo "$DSI_UI"                     # the floor's own name for itself
+lsof -nP -iTCP:9515 -sTCP:LISTEN   # the in-process MCP brain (glass exists)
 ```
 
-No 5175 ⇒ the floor is not up — ask the operator (or run
-`dsi dsh --sync --dev --playwright-mcp`) before anything else.
+No `DSI_UI` ⇒ this session was not launched through a floor — glass
+drivers die LOUD naming the stamp and its fix (launch through the floor,
+or `export DSI_UI=<floor url>`). Probing, port scans and fallbacks are
+RETIRED — they dialled a stranger's floor on 2026-12-01; never re-add
+one. Which floor owns which port is the slot table, ADR-0089 §4 D1 / the
+Port Ledger KB.
 
 **The circularity rule (learned 2026-10-27):** the brain on :9515 exists
 only while a glass session exists, and the only browser hands you have
@@ -68,34 +71,50 @@ re-litigate them):**
   to look for; never "fix" this.
 - The floor panel mount is CLIENT state only (`openBrowserPanel` →
   in-memory floor store + localStorage blob). There is NO API that mounts
-  a panel. A session you `POST /api/browser` yourself is an ORPHAN: it
-  streams fine, but no panel can ever adopt it (the resolver persists
-  only ids IT opened). Do not open sessions yourself expecting the floor
-  to show them.
+  a panel from outside. Since the Glass That Announces Itself (ADR
+  2026-11-30), a WIRE open with `ownerSessionId` is NO LONGER an orphan:
+  the floor hears the birth broadcast, opens the keyed panel, and the
+  panel attaches its OWN fresh glass on mount — so the wire-born glass
+  stays headless-but-drivable BY DESIGN, and the operator-visible glass
+  is the NEWEST registry entry shortly after. Never open sessions
+  without `ownerSessionId` expecting the floor to show them.
 
 **The one correct open flow (verified end-to-end 2026-10-27):**
 
-1. **No glass, or your tools fail with `fetch failed`?** Ask the
-   OPERATOR to click the Browser chip (`OpenBrowserButton`) in the
-   conversation header. Only their click mounts the panel into
-   PanelsZoom and only the panel's own resolver opens + persists the
-   session. This is the one gesture the agent cannot simulate — say so
-   plainly and wait.
-2. **Catch the session**: the click's panel opens the NEWEST entry in
+1. **No glass, or your tools fail with `fetch failed`? The summon is the
+   driver's own job (ADR-0089 D5)** — no operator gesture, no curl ritual.
+   The driver reads your `DSI_UI` stamp (Step 0), finds no glass owned by
+   you on that floor, births ONE glass with your `ownerSessionId`,
+   settles, re-lists once, and adopts it. The floor announces the birth
+   and opens the keyed panel; the panel attaches its own glass. **The
+   receipt law: `panelAttached:false` or `visibility:"unverified"` on the
+   birth receipt or the re-list is a LOUD die naming the stamp — your
+   `DSI_UI` names a floor that does not hold this session.** No retry on
+   any other floor: one stamp, one birth, one honest death (the
+   try-next-floor retry manufactured two orphans on 2026-12-01). Only
+   when the wire itself is unreachable (the stamped floor is down) do
+   you tell the operator — say so plainly and wait. Tab-addressed wishes
+   go through the command route (the grammar's third door — the same
+   text the omnibox speaks):
 
    ```sh
-   curl -s http://127.0.0.1:5175/api/browser   # → { sessions: [...] }
+   curl -s -X POST $DSI_UI/api/browser/<id>/command \
+     -H 'content-type: application/json' \
+     -d '{"input":"reuse tab:2 https://google.com"}'
    ```
 
-   The brain re-homes to the newest glass automatically — poll this list
-   (a couple of seconds) until the new id appears with
-   `mcpHealth: "up"` and :9515 listens. Then the `browser_*` tools
-   drive exactly that session.
+   `404 NO_TARGET` is an answer — a retired ordinal never
+   nearest-matches; report and stop.
+2. **Catch the session**: the driver's re-list (or the click's panel)
+   opens the NEWEST entry of the stamped floor's registry; the brain
+   re-homes to the newest glass automatically — give it a couple of
+   seconds until the new id appears with `mcpHealth: "up"` and :9515
+   listens. Then the `browser_*` tools drive exactly that session.
 3. **Drive + verify the mirror**: `browser_navigate` to the target, and
    confirm the panel is really painting by probing the SSE:
 
    ```sh
-   curl -s -N --max-time 4 'http://127.0.0.1:5175/api/browser/<id>/stream' | head -c 60
+   curl -s -N --max-time 4 '$DSI_UI/api/browser/<id>/stream' | head -c 60
    # expect: event: frame\ndata: {"seq":N,"jpeg":"/9j/...
    ```
 
@@ -110,7 +129,7 @@ re-litigate them):**
 ## Step 2 — drive the verification
 
 1. **Reach the surface** — navigate to the target (usually
-   `http://127.0.0.1:5175`). Seed state through the page's OWN
+   the stamped floor's own origin — `$DSI_UI`). Seed state through the page's OWN
    persistence (localStorage blobs like `dsi-panels`) and reload, so
    what mounts is the production restore path, not a fixture.
 2. **Instrument BEFORE acting** — `browser_evaluate`: stamp the DOM
@@ -200,4 +219,3 @@ failure it prints the manual fallback (operator clicks the Browser chip).
 Complex gestures (mouse drags, multi-step keyboards, instrumentation
 shims) still go through playwright-core by hand per §2–§4 — the script
 covers the connect + common verbs, not every probe.
-

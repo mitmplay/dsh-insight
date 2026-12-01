@@ -659,7 +659,10 @@
 		const pageKey = harnessSessionKey();
 		if (pageKey) ownSessions.push(pageKey);
 		if (!shouldOpenGlassPanel(frame, ownSessions, floorApi.floor.panels)) return;
-		floorApi.openBrowserPanel(undefined, false, undefined, frame.ownerSessionId, undefined);
+		// ADR-0087 D1: the panel's openedBy carries the SAME match key the rule
+		// used (conversation translation ?? owner id) — the D4 dedup compares
+		// like with like on the next birth.
+		floorApi.openBrowserPanel(undefined, false, undefined, frame.conversationId ?? frame.ownerSessionId, undefined);
 	}
 	
 	// ── Mount: register registry actions + publish workspace context ────

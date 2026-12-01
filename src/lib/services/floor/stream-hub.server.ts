@@ -1,0 +1,347 @@
+/**
+ * floor/stream-hub.server — THE ONE multiplexed floor stream's server
+ * side (ADR-0088 D1/D2). One SSE endpoint (/api/floor/stream) carries
+ * every floor live channel down one connection, each frame tagged with
+ * its channel; the page-side hub demuxes by tag. Channels:
+ *
+ *   glass-born   — registry.onBirth payload verbatim (the events route's frame)
+ *   terminal     — the terminal stream hub's frames, tagged { event, ... }
+ *   jobs-roster  — relay.onJobRoster frames, { sessionId, jobs }
+ *   jobs-follow  — relay.subscribeJobFollow events (one sub per job)
+ *   cold-reply   — request/reply: POSTs resolve, replies ride the wire (D2)
+ *
+ * Subscribe grammar (EventSource cannot POST — ADR-0053 constraint
+ * carried over): the ?subs= query param is a URI-encoded JSON array of
+ * { channel, payload? } — payload carries the per-channel facts (terminal
+ * ids/resume/born, follow jobId/owner). Each accepted sub answers ONE ack
+ * frame on its channel; an unknown channel answers one error frame on
+ * __floor__ and the stream keeps serving the rest (born-hub tolerance
+ * idiom — a malformed sub never kills the stream).
+ *
+ * Server modules publish through publishFloorFrame / answerColdRequest;
+ * the glass-born attach subscribes the registry directly (zero lines
+ * changed in registry.ts — 'at most one' held).
+ */
+import { browserRegistry } from '$lib/server/browser/registry.js';
+import { terminalRegistry, TerminalRegistryRefusal } from '$lib/server/terminal/registry.js';
+import type { TerminalSessionEvent } from '$lib/server/terminal/types.js';
+import { getDshConnection } from '$lib/server/dsh-connection.js';
+import { buildColdTail, probeColdHasMore } from '$lib/server/dsh-cold-tail.js';
+
+export type FloorChannelName =
+	| 'glass-born'
+	| 'terminal'
+	| 'jobs-roster'
+	| 'jobs-follow'
+	| 'cold-reply';
+
+export const FLOOR_CHANNELS: readonly FloorChannelName[] = [
+	'glass-born',
+	'terminal',
+	'jobs-roster',
+	'jobs-follow',
+	'cold-reply'
+];
+
+export function isFloorChannel(value: unknown): value is FloorChannelName {
+	return typeof value === 'string' && (FLOOR_CHANNELS as readonly string[]).includes(value);
+}
+
+/** One wire frame: a channel tag + the channel's own payload. One SSE
+ *  data: line each — unnamed events, the browser's onmessage reads them
+ *  (the roster route's framing rule). */
+export interface FloorFrame {
+	channel: string;
+	data: unknown;
+}
+
+export type FloorPush = (frame: FloorFrame) => void;
+
+/** One parsed subscription from the ?subs= query param. */
+export interface FloorSub {
+	channel: string;
+	payload?: unknown;
+}
+
+/**
+ * Parse the ?subs= query param — a URI-encoded JSON array of
+ * { channel, payload? }. A malformed/absent param yields [] (an empty
+ * floor stream is legal — the births route's empty-stream rule). Exact
+ * duplicates (same channel + payload) collapse; same channel with
+ * different payloads coexist (per-row job follows).
+ */
+export function parseFloorSubs(raw: string | null): FloorSub[] {
+	if (!raw) return [];
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return [];
+	}
+	if (!Array.isArray(parsed)) return [];
+	const out: FloorSub[] = [];
+	const seen = new Set<string>();
+	for (const item of parsed) {
+		if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
+		const channel = (item as { channel?: unknown }).channel;
+		if (typeof channel !== 'string' || channel.length === 0) continue;
+		const payload = (item as { payload?: unknown }).payload;
+		const key = channel + '\u0000' + JSON.stringify(payload ?? null);
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push({ channel, payload });
+	}
+	return out;
+}
+
+// ── per-channel attach ───────────────────────────────────────────────
+
+interface TerminalSubPayload {
+	ids?: unknown;
+	resume?: unknown;
+	born?: unknown;
+}
+
+function parseIds(raw: unknown): string[] {
+	if (!Array.isArray(raw)) return [];
+	return [...new Set(raw.filter((v): v is string => typeof v === 'string' && v.length > 0))];
+}
+
+function parseResume(raw: unknown): Record<string, number> {
+	if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {};
+	const out: Record<string, number> = {};
+	for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+		if (typeof value === 'number' && Number.isFinite(value) && value >= 0) out[id] = value;
+	}
+	return out;
+}
+
+/** Port of /api/terminal/stream's attach (ADR-0053 W1 semantics, frames
+ *  re-tagged onto the floor wire): tail replay then live deltas per id,
+ *  births when born=1, one error frame per dead id — the hub survives.
+ *  The route itself stays untouched (compat). */
+function attachTerminal(payload: unknown, push: FloorPush): () => void {
+	const sub = (payload ?? {}) as TerminalSubPayload;
+	const ids = parseIds(sub.ids);
+	const resume = parseResume(sub.resume);
+	const bornEnabled = sub.born === true;
+	const detachFns: Array<() => void> = [];
+	const detach = new Map<string, () => void>();
+
+	const onEvent = (id: string) => (event: TerminalSessionEvent) => {
+		if (event.type === 'output') {
+			push({ channel: 'terminal', data: { event: 'output', sessionId: id, text: event.bytes, nextOffset: event.nextOffset, lossy: false } });
+			return;
+		}
+		if (event.type === 'settled') {
+			push({ channel: 'terminal', data: { event: 'settled', sessionId: id, reason: event.reason } });
+			return;
+		}
+		if (event.type === 'baton') {
+			push({ channel: 'terminal', data: { event: 'baton', sessionId: id, holder: event.holder, holderId: event.holderId, since: event.since } });
+			return;
+		}
+		if (event.type === 'exit') {
+			push({ channel: 'terminal', data: { event: 'exit', sessionId: id, outcome: event.outcome } });
+			return;
+		}
+		if (event.type === 'closed') {
+			push({ channel: 'terminal', data: { event: 'closed', sessionId: id, quiescent: event.quiescent, lingeringPids: event.lingeringPids } });
+			// this session ended — drop ONLY its listener; the rest keep serving
+			const off = detach.get(id);
+			if (off) off();
+		}
+	};
+
+	// Registry-level birth signal (ADR 2026-11-24 D1): born=1 hears every
+	// intent-carrying birth even with zero rows.
+	if (bornEnabled) {
+		const offBorn = terminalRegistry.onSessionBorn((event) => {
+			push({ channel: 'terminal', data: { event: 'session-born', sessionId: event.sessionId, deskIntent: event.deskIntent, baton: event.baton } });
+		});
+		detachFns.push(offBorn);
+	}
+
+	for (const id of ids) {
+		try {
+			terminalRegistry.peek(id);
+		} catch (err) {
+			if (err instanceof TerminalRegistryRefusal) {
+				push({ channel: 'terminal', data: { event: 'error', sessionId: id, error: err.code } });
+				continue;
+			}
+			throw err;
+		}
+		const session = terminalRegistry.events(id);
+		if (!session) {
+			push({ channel: 'terminal', data: { event: 'error', sessionId: id, error: 'NO_SESSION' } });
+			continue;
+		}
+		// Tail first, then live deltas — one attach per id, no gap.
+		const fromByte = resume[id] ?? 0;
+		const read = terminalRegistry.readFrom(id, fromByte);
+		push({ channel: 'terminal', data: { event: 'output', sessionId: id, text: read.text, nextOffset: read.nextOffset, lossy: read.lossy, spillPath: read.spillPath } });
+
+		const handler = onEvent(id);
+		session.on('event', handler);
+		const off = () => {
+			session.off('event', handler);
+			detach.delete(id);
+			const idx = detachFns.indexOf(off);
+			if (idx >= 0) detachFns.splice(idx, 1);
+		};
+		detach.set(id, off);
+		detachFns.push(off);
+
+		if (session.isExited() && terminalRegistry.exitOutcome(id) !== null && !terminalRegistry.list().some((s) => s.id === id)) {
+			// session vanished between peek and subscribe — one honest error frame
+			push({ channel: 'terminal', data: { event: 'error', sessionId: id, error: 'NO_SESSION' } });
+			off();
+		}
+	}
+
+	return () => {
+		for (const off of [...detachFns]) off();
+		detachFns.length = 0;
+	};
+}
+
+// ── cold-reply request/reply (D2) ────────────────────────────────────
+
+/** The wire cold load — exactly fetchColdFromWire's build (the route's
+ *  dual fetch shape), carried on ONE frame. */
+export interface FloorColdLoad {
+	title: null;
+	workspace: null;
+	agentPreset: null;
+	entries: unknown[];
+	lastSeq: number;
+	running: boolean;
+	hasMore: boolean;
+	pendingAnswers: unknown[];
+	settledAnswers: unknown[];
+	permission: unknown;
+	imageLimits: unknown;
+	knobEvents: unknown[];
+	deliverables: unknown[];
+}
+
+/** The cold-reply frame's data: requestId echo for client-side match
+ *  (a stale/mismatched reply is dropped by the requester); a failed
+ *  tail answers load:null — the existing dead-card path, never a hung
+ *  loader. */
+export interface FloorColdReply {
+	requestId: string;
+	sessionId: string;
+	load: FloorColdLoad | null;
+}
+
+/** cold-reply subscribers (this process's floor connections). A request
+ *  is answered by fanning the reply frame to every sink; each page
+ *  matches on requestId — a mismatched frame is ignored client-side
+ *  (pinned by the cold-from-wire tests). Single-process dev floor:
+ *  one or two tabs, fan-out cost is the frame itself. */
+const coldReplySinks = new Set<FloorPush>();
+
+/**
+ * Resolve a cold request: the session tail through buildColdTail (the
+ * EXTRACTED route logic — the HTTP compat route serves the same body)
+ * plus the hasMore probe, pushed as one cold-reply frame. Unknown or
+ * failing session answers load:null — never a throw into the wire.
+ */
+export async function answerColdRequest(requestId: string, sessionId: string): Promise<void> {
+	let load: FloorColdLoad | null = null;
+	try {
+		const tail = await buildColdTail(sessionId);
+		const hasMore = await probeColdHasMore(sessionId, tail.lastSeq + 1);
+		load = {
+			title: null,
+			workspace: null,
+			// The wire frame carries no session row — the panel's agent chip
+			// falls back to the spine summaries (the dual fetch's semantics).
+			agentPreset: null,
+			entries: tail.entries,
+			lastSeq: tail.lastSeq,
+			running: tail.running,
+			hasMore,
+			pendingAnswers: tail.pendingAnswers,
+			settledAnswers: tail.settledAnswers,
+			permission: tail.permission,
+			imageLimits: tail.imageLimits,
+			knobEvents: tail.knobEvents,
+			deliverables: tail.deliverables
+		};
+	} catch {
+		load = null; // unknown session / failed tail — the dead-card path
+	}
+	const frame: FloorFrame = { channel: 'cold-reply', data: { requestId, sessionId, load } satisfies FloorColdReply };
+	for (const sink of [...coldReplySinks]) {
+		try {
+			sink(frame);
+		} catch {
+			// a dying sink never breaks the reply fan-out
+		}
+	}
+}
+
+// ── the subscription attach ─────────────────────────────────────────
+
+/**
+ * Open a floor connection's subscriptions. Every accepted sub answers
+ * ONE ack frame first; an unknown channel answers one __floor__ error
+ * frame and is skipped (the stream survives). Returns the teardown that
+ * drops every attach (the route's cancel arm calls it — no listener
+ * outlives its connection).
+ */
+export function openFloorSubscriptions(subs: readonly FloorSub[], push: FloorPush): () => void {
+	const offs: Array<() => void> = [];
+	for (const sub of subs) {
+		if (!isFloorChannel(sub.channel)) {
+			push({ channel: '__floor__', data: { error: 'unknown-channel', channel: sub.channel } });
+			continue;
+		}
+		const channel = sub.channel;
+		// the subscribe ack — the client's reconnect ladder reads it
+		push({ channel, data: { ack: true } });
+
+		if (channel === 'glass-born') {
+			// Registry-level, NOT per-session — one frame per glass birth,
+			// ownerSessionId undefined is still delivered (the page filters
+			// ownerless births per ADR-0087 D5).
+			const off = browserRegistry.onBirth((birth) => {
+				push({ channel, data: birth });
+			});
+			offs.push(off);
+		} else if (channel === 'jobs-roster') {
+			const off = getDshConnection().relay.onJobRoster((sessionId, jobs) => {
+				push({ channel, data: { sessionId, jobs } });
+			});
+			offs.push(off);
+		} else if (channel === 'jobs-follow') {
+			const payload = (sub.payload ?? {}) as { jobId?: unknown; owner?: unknown };
+			const jobId = typeof payload.jobId === 'string' ? payload.jobId : '';
+			const owner = typeof payload.owner === 'string' ? payload.owner : '';
+			if (!jobId) {
+				push({ channel: '__floor__', data: { error: 'bad-follow', channel } });
+				continue;
+			}
+			const off = getDshConnection().relay.subscribeJobFollow(owner, jobId, (event) => {
+				push({ channel, data: event });
+			});
+			offs.push(off);
+		} else if (channel === 'terminal') {
+			offs.push(attachTerminal(sub.payload, (frame) => push(frame)));
+		} else if (channel === 'cold-reply') {
+			// request/reply: no attach — this connection joins the reply sinks
+			const sink: FloorPush = (frame) => push(frame);
+			coldReplySinks.add(sink);
+			offs.push(() => {
+				coldReplySinks.delete(sink);
+			});
+		}
+	}
+	return () => {
+		for (const off of [...offs]) off();
+		offs.length = 0;
+	};
+}

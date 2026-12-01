@@ -56,6 +56,7 @@ import { __resetRosterPushForTests } from '$lib/services/jobs/roster-push-client
 import { jobsRoster } from '$lib/services/jobs/roster-store.svelte';
 import { appConfig, resetAppConfigForTests } from '$lib/services/config/app-config.svelte';
 import { resetStreamHubForTests } from '../../src/lib/services/terminal/stream-hub.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
 import type { DsiJobView } from '$lib/types';
 
 vi.mock('$lib/components/terminal/TerminalPanel.svelte', async () =>
@@ -64,22 +65,20 @@ vi.mock('$lib/components/terminal/TerminalPanel.svelte', async () =>
 
 class FakeEventSource {
 	static instances: FakeEventSource[] = [];
-	/** Named-listener surface the terminal hub registers on its source
-	 *  (ADR-0053): a mounted desk holds one from mount (ADR 2026-11-29 D2).
-	 *  These suites never drive the hub, so the surface is a no-op. */
-	onerror: (() => void) | null = null;
-	addEventListener(): void {}
-	closed = false;
+	/** The floor wire surface (ADR-0088 D1): unnamed data lines routed by the
+	 *  channel tag — a mounted desk holds one from mount (ADR 2026-11-29 D2). */
 	onmessage: ((e: { data: string }) => void) | null = null;
+	onerror: ((e: unknown) => void) | null = null;
+	closed = false;
 	constructor(public url: string) {
 		FakeEventSource.instances.push(this);
 	}
 	close(): void {
 		this.closed = true;
 	}
-	/** The server writes one SSE data line. */
-	emit(data: string): void {
-		this.onmessage?.({ data });
+	/** Fire ONE floor wire frame on the given channel ({ channel, data }). */
+	frame(channel: string, data: unknown): void {
+		this.onmessage?.({ data: JSON.stringify({ channel, data }) });
 	}
 }
 
@@ -95,24 +94,46 @@ const job = (id: string, status: DsiJobView['status'] = 'running', owner?: strin
 	output: { total: 0, earliest: 0 }
 });
 
-const frame = (sessionId: string, jobs: DsiJobView[]): string => JSON.stringify({ sessionId, jobs });
+/** A roster frame's DATA leg (the wire wraps it in { channel, data }). */
+const frame = (sessionId: string, jobs: DsiJobView[]): { sessionId: string; jobs: DsiJobView[] } => ({ sessionId, jobs });
 
-/** The desk's ONE roster-push stream (opened on mount). */
+/** Yield to the event loop: the floor hub's deferred wire re-open settles. */
+const tick0 = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+function liveSources(): FakeEventSource[] {
+	return FakeEventSource.instances.filter((i) => !i.closed);
+}
+
+function lastLive(): FakeEventSource {
+	const live = liveSources();
+	if (live.length === 0) throw new Error('no live floor EventSource');
+	return live[live.length - 1];
+}
+
+/** The subs body a floor connection carries. */
+function subsOf(es: FakeEventSource): Array<{ channel: string; payload?: unknown }> {
+	const marker = 'subs=';
+	const at = es.url.indexOf(marker);
+	return JSON.parse(decodeURIComponent(es.url.slice(at + marker.length)));
+}
+
+/** The desk's ONE roster-push attach (opened on mount). */
 function pushSource(): FakeEventSource {
-	const es = FakeEventSource.instances.find((i) => i.url === '/api/dsh/jobs/stream');
-	if (!es) throw new Error('no roster push stream open');
+	const es = liveSources().find((i) => subsOf(i).some((s) => s.channel === 'jobs-roster'));
+	if (!es) throw new Error('no roster push attach open');
 	return es;
 }
 
-/** The follow streams still OPEN — a closed one stays in the registry with closed=true. */
-function openFollows(): FakeEventSource[] {
-	return FakeEventSource.instances.filter((i) => i.url.includes('/api/dsh/jobs/follow') && !i.closed);
+/** The live jobs-follow attach payloads — a released follow vanishes here. */
+function followSubs(): Array<{ jobId?: string; owner?: string }> {
+	return subsOf(lastLive())
+		.filter((s) => s.channel === 'jobs-follow')
+		.map((s) => (s.payload ?? {}) as { jobId?: string; owner?: string });
 }
 
-function followFor(jobId: string): FakeEventSource {
-	const es = FakeEventSource.instances.find((i) => i.url.includes('/api/dsh/jobs/follow') && i.url.includes('jobId=' + jobId));
-	if (!es) throw new Error('no follow stream open for ' + jobId);
-	return es;
+/** Deliver one follow frame through the wire — routing is by payload jobId. */
+function followEmit(jobId: string, body: Record<string, unknown>): void {
+	lastLive().frame('jobs-follow', { ...body, jobId });
 }
 
 /** A fetch double's Response — `ok`/`status`/`json()` only, with a
@@ -250,6 +271,7 @@ afterEach(() => {
 	__resetFollowClientForTests();
 	__resetRosterPushForTests();
 	resetStreamHubForTests();
+	resetFloorStreamHubForTests();
 	resetAppConfigForTests();
 	FakeEventSource.instances = [];
 	vi.useRealTimers();
@@ -272,10 +294,8 @@ describe('TerminalDesk — the roster click attaches a ROW (The Job Bridge 4.1-T
 		expect(tabContainer(root, 0).querySelector('[data-testid="terminal-job-row"]')).not.toBeNull();
 		expect(splitRows(root, 0)).toBe('2'); // the shell + the job row
 		expect(jobTabButtons(root)).toHaveLength(0);
-		expect(openFollows()).toHaveLength(1);
-		expect(openFollows()[0].url).toContain('/api/dsh/jobs/follow?');
-		expect(openFollows()[0].url).toContain('jobId=j1');
-		expect(openFollows()[0].url).toContain('sessionId=' + OWNER);
+		await tick0(); // the deferred wire body refresh settles
+		expect(followSubs()).toEqual([{ jobId: 'j1', owner: OWNER }]);
 	});
 
 	it('a re-click SELECTS the row — its tab becomes selected; never a second row, stream or tab', async () => {
@@ -286,8 +306,9 @@ describe('TerminalDesk — the roster click attaches a ROW (The Job Bridge 4.1-T
 		selectTab(root, 0); // the operator looks at T1 when the click lands
 		openJobTab(OWNER, 'j1', 'coverage j1');
 		flushSync();
+		await tick0();
 		expect(tabContainer(root, 0).querySelectorAll('[data-testid="terminal-job-row"]')).toHaveLength(1);
-		expect(openFollows()).toHaveLength(1);
+		expect(followSubs()).toHaveLength(1);
 		// the operator moves to T2, then clicks the SAME job again
 		selectTab(root, 1);
 		expect(selectedTabIndex(root)).toBe(1);
@@ -295,7 +316,7 @@ describe('TerminalDesk — the roster click attaches a ROW (The Job Bridge 4.1-T
 		flushSync();
 		expect(selectedTabIndex(root)).toBe(0); // selected — the row's host
 		expect(rowsOf(root)).toHaveLength(1); // not duplicated
-		expect(openFollows()).toHaveLength(1); // one stream, never two
+		expect(followSubs()).toHaveLength(1); // one attach, never two
 		expect(tabCount(root)).toBe(2); // no tab appended
 		expect(jobTabButtons(root)).toHaveLength(0);
 	});
@@ -306,10 +327,10 @@ describe('TerminalDesk — the roster click attaches a ROW (The Job Bridge 4.1-T
 		openJobTab(OWNER, 'j2', 'two');
 		openJobTab('', 'u1', 'unowned loop job');
 		flushSync();
+		await tick0();
 		expect(rowsOf(root)).toHaveLength(3);
-		expect(openFollows()).toHaveLength(3);
-		expect(followFor('u1').url).toContain('/api/dsh/jobs/follow?jobId=u1');
-		expect(followFor('u1').url.includes('sessionId')).toBe(false); // no owner, no sessionId
+		expect(followSubs()).toHaveLength(3);
+		expect(followSubs().find((p) => p.jobId === 'u1')).toEqual({ jobId: 'u1' }); // no owner, no sessionId leg
 		expect(jobTabButtons(root)).toHaveLength(0);
 	});
 
@@ -318,26 +339,23 @@ describe('TerminalDesk — the roster click attaches a ROW (The Job Bridge 4.1-T
 		openJobTab(OWNER, 'j1', 'one');
 		openJobTab(OWNER, 'j2', 'two');
 		flushSync();
-		const follow = followFor('j1');
-		const other = followFor('j2');
-		const push = pushSource();
 		clearJobTab(OWNER, 'j1');
 		flushSync();
+		await tick0();
 		expect(rowsOf(root)).toHaveLength(1);
 		expect(rowsOf(root)[0].textContent).toContain('two');
-		expect(follow.closed).toBe(true);
+		expect(followSubs().some((p) => p.jobId === 'j1')).toBe(false); // the attach is released
 		expect(splitRows(root, 0)).toBe('2');
 		// closed while live: the identical live job re-arrives — no resurrection
-		pushSource().emit(frame(OWNER, [job('j1', 'running', OWNER)]));
+		pushSource().frame('jobs-roster', frame(OWNER, [job('j1', 'running', OWNER)]));
 		flushSync();
 		expect(rowsOf(root)).toHaveLength(1);
 		expect(jobTabButtons(root)).toHaveLength(0);
 		// destroy is the closer of last resort: every stream closes
 		unmountDesk();
 		flushSync();
-		expect(other.closed).toBe(true);
-		expect(push.closed).toBe(true);
-		expect(openFollows()).toHaveLength(0);
+		// the wire itself closed at the last release — every follow attach with it
+		expect(liveSources()).toHaveLength(0);
 	});
 
 	it('source-level guard: no job-tab loop, type or -J label remains in the desk', () => {
@@ -359,8 +377,7 @@ describe('TerminalDesk — a clicked row settles and lingers (the click path)', 
 		openJobTab(OWNER, 'j1', 'cov');
 		flushSync();
 		expect(rowsOf(root)).toHaveLength(1);
-		const follow = followFor('j1');
-		follow.emit(JSON.stringify({ type: 'status', job: job('j1', 'completed', OWNER) }));
+		followEmit('j1', { type: 'status', job: job('j1', 'completed', OWNER) });
 		flushSync();
 		expect(rowsOf(root)[0].getAttribute('data-state')).toBe('settled');
 		await vi.advanceTimersByTimeAsync(24_999); // operator grace — time to read the tail
@@ -369,7 +386,8 @@ describe('TerminalDesk — a clicked row settles and lingers (the click path)', 
 		await vi.advanceTimersByTimeAsync(1);
 		flushSync();
 		expect(rowsOf(root)).toHaveLength(0);
-		expect(follow.closed).toBe(true);
+		await vi.advanceTimersByTimeAsync(0); // the wire body refresh settles
+		expect(followSubs().some((p) => p.jobId === 'j1')).toBe(false); // the attach was released
 		expect(jobTabButtons(root)).toHaveLength(0);
 	});
 
@@ -380,13 +398,13 @@ describe('TerminalDesk — a clicked row settles and lingers (the click path)', 
 		openJobTab('', 'u1', 'unowned loop job');
 		flushSync();
 		expect(rowsOf(root)).toHaveLength(1);
-		const follow = followFor('u1');
-		follow.emit(JSON.stringify({ type: 'status', job: job('u1', 'completed') }));
+		followEmit('u1', { type: 'status', job: job('u1', 'completed') });
 		flushSync();
 		await vi.advanceTimersByTimeAsync(25_000);
 		flushSync();
 		expect(rowsOf(root)).toHaveLength(0);
-		expect(follow.closed).toBe(true);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(followSubs().some((p) => p.jobId === 'u1')).toBe(false); // the attach was released
 	});
 
 	it('manual mode (jobs.autoClose false, the default): a settled clicked row STAYS through ANY roster churn — only clear closes it', async () => {
@@ -399,8 +417,7 @@ describe('TerminalDesk — a clicked row settles and lingers (the click path)', 
 		const root = await mountDesk();
 		openJobTab(OWNER, 'j1', 'cov');
 		flushSync();
-		const follow = followFor('j1');
-		follow.emit(JSON.stringify({ type: 'status', job: job('j1', 'completed', OWNER) }));
+		followEmit('j1', { type: 'status', job: job('j1', 'completed', OWNER) });
 		flushSync();
 		expect(rowsOf(root)[0].getAttribute('data-state')).toBe('settled');
 		// the roster churns: j1 dropped, then EVERYTHING gone — the row survives it all
@@ -412,14 +429,15 @@ describe('TerminalDesk — a clicked row settles and lingers (the click path)', 
 		await vi.advanceTimersByTimeAsync(60_000);
 		flushSync();
 		expect(rowsOf(root)).toHaveLength(1);
-		// the follow ended at its own status frame (the stream's rule, never a desk
+		// the follow ENDED at its own status frame (the attach-release rule, never a desk
 		// action — live gate 2026-11-25); the ROW survived every churn above.
-		expect(follow.closed).toBe(true);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(followSubs().some((p) => p.jobId === 'j1')).toBe(false); // the attach was released
 		// the roster's clear button (the bus command) is the only remover
 		clearJobTab(OWNER, 'j1');
 		flushSync();
 		expect(rowsOf(root)).toHaveLength(0);
-		expect(follow.closed).toBe(true);
+		expect(followSubs().some((p) => p.jobId === 'j1')).toBe(false); // nothing re-attached
 	});
 });
 
@@ -429,63 +447,60 @@ describe('TerminalDesk — D-k: what the desk watched settle outranks a lagging 
 		// released (the e2e had the sidebar badge) — so the snapshot stays alive
 		jobsRoster.watch(OWNER);
 		const root = await mountDesk();
-		pushSource().emit(frame(OWNER, [job('j1', 'running', OWNER)]));
+		pushSource().frame('jobs-roster', frame(OWNER, [job('j1', 'running', OWNER)]));
 		flushSync();
-		const follow = followFor('j1');
 		// the spine tick lands its snapshot: running — true at that moment
 		snapshotJobs = [job('j1', 'running', OWNER)];
 		await tick();
 		// the FOLLOW reports the settle FIRST; the next snapshot is a tick away
-		follow.emit(JSON.stringify({ type: 'status', job: job('j1', 'completed', OWNER) }));
+		followEmit('j1', { type: 'status', job: job('j1', 'completed', OWNER) });
 		flushSync();
 		expect(rowsOf(root)[0].getAttribute('data-state')).toBe('settled');
-		const streams = FakeEventSource.instances.length;
 		(rowsOf(root)[0].querySelector('[data-testid="terminal-job-row-close"]') as HTMLElement).click(); // the x
 		flushSync();
 		expect(rowsOf(root)).toHaveLength(0);
-		expect(follow.closed).toBe(true);
+		await tick0();
+		expect(followSubs()).toEqual([]); // the attach released; no new follow opened
 		// the snapshot re-runs and STILL says running (it lags the follow by up to one refreshMs)
 		await tick();
 		flushSync();
 		expect(rowsOf(root)).toHaveLength(0); // never resurrected
-		expect(FakeEventSource.instances.length).toBe(streams); // and no follow stream opened for it
 		jobsRoster.unwatch(OWNER); // the watch this test took itself (the store is module-level)
 	});
 
 	it('closing a SETTLED row records nothing — a PUSH frame showing it running attaches it again (3.1-T, unchanged by D-k)', async () => {
 		const root = await mountDesk();
-		pushSource().emit(frame(OWNER, [job('j1', 'running', OWNER)]));
+		pushSource().frame('jobs-roster', frame(OWNER, [job('j1', 'running', OWNER)]));
 		flushSync();
-		const first = followFor('j1');
-		first.emit(JSON.stringify({ type: 'status', job: job('j1', 'completed', OWNER) }));
+		followEmit('j1', { type: 'status', job: job('j1', 'completed', OWNER) });
 		flushSync();
 		clearJobTab(OWNER, 'j1');
 		flushSync();
 		expect(rowsOf(root)).toHaveLength(0);
 		// the relay's frame is the fresh word: the same id running again still attaches
-		pushSource().emit(frame(OWNER, [job('j1', 'running', OWNER)]));
+		pushSource().frame('jobs-roster', frame(OWNER, [job('j1', 'running', OWNER)]));
 		flushSync();
 		expect(rowsOf(root)).toHaveLength(1);
 		expect(rowsOf(root)[0].getAttribute('data-state')).toBe('live');
-		expect(openFollows()).toHaveLength(1);
-		expect(openFollows()[0]).not.toBe(first); // a FRESH follow for the re-attached row
+		await tick0();
+		expect(followSubs()).toEqual([{ jobId: 'j1', owner: OWNER }]); // a FRESH attach for the re-attached row
 	});
 
 	it('a LIVE row closed with its x still records a dismissal — an identical frame and a live snapshot never bring it back', async () => {
 		const root = await mountDesk();
 		snapshotJobs = [job('j1', 'running', OWNER)];
-		pushSource().emit(frame(OWNER, [job('j1', 'running', OWNER)]));
+		pushSource().frame('jobs-roster', frame(OWNER, [job('j1', 'running', OWNER)]));
 		flushSync();
-		const follow = followFor('j1');
 		(rowsOf(root)[0].querySelector('[data-testid="terminal-job-row-close"]') as HTMLElement).click();
 		flushSync();
 		expect(rowsOf(root)).toHaveLength(0);
-		expect(follow.closed).toBe(true);
+		await tick0();
+		expect(followSubs().some((p) => p.jobId === 'j1')).toBe(false); // the attach was released
 		await tick(); // the snapshot says running — the dismissal sticks (trap 1)
-		pushSource().emit(frame(OWNER, [job('j1', 'running', OWNER)]));
+		pushSource().frame('jobs-roster', frame(OWNER, [job('j1', 'running', OWNER)]));
 		flushSync();
 		expect(rowsOf(root)).toHaveLength(0);
-		expect(openFollows()).toHaveLength(0);
+		expect(followSubs()).toEqual([]);
 	});
 });
 
@@ -503,20 +518,22 @@ describe('follow-client bus contract', () => {
 	});
 });
 
-describe('the follow stream ends at the job\'s status — no reconnect loop per settled row (live gate 2026-11-25)', () => {
-	it('the follow EventSource CLOSES ITSELF once the status frame arrives; a live row\'s follow stays open', async () => {
+describe('the follow attach is RELEASED at the job\'s status — no reconnect loop per settled row (live gate 2026-11-25)', () => {
+	it('the follow attach releases itself once the status frame arrives; a live row\'s follow stays open', async () => {
 		const root = await mountDesk();
-		pushSource().emit(frame(OWNER, [job('j-live', 'running', OWNER), job('j-done', 'running', OWNER)]));
+		pushSource().frame('jobs-roster', frame(OWNER, [job('j-live', 'running', OWNER), job('j-done', 'running', OWNER)]));
 		flushSync();
-		const live = followFor('j-live');
-		const done = followFor('j-done');
-		expect(live.closed).toBe(false); // a running job keeps streaming
-		expect(done.closed).toBe(false);
-		done.emit(JSON.stringify({ type: 'status', job: job('j-done', 'completed', OWNER) }));
-		expect(done.closed).toBe(true); // the stream ended at status: closed, never re-opened
+		await tick0();
+		expect(followSubs().map((p) => p.jobId).sort()).toEqual(['j-done', 'j-live']); // both streaming
+		followEmit('j-done', { type: 'status', job: job('j-done', 'completed', OWNER) });
 		flushSync(); // the status settles the row
+		await tick0();
+		expect(followSubs().map((p) => p.jobId)).toEqual(['j-live']); // the settled attach is RELEASED, never re-opened
+		// structural close-on-status: injecting later frames for the settled job reaches nobody
+		expect(() => followEmit('j-done', { type: 'output', text: 'late tail', nextOffset: 9 })).not.toThrow();
+		flushSync();
 		expect(root.querySelectorAll('[data-testid="terminal-job-row"][data-state="settled"]')).toHaveLength(1); // the row stays, settled
-		expect(live.closed).toBe(false); // the sibling's stream is untouched
+		expect(followSubs().map((p) => p.jobId)).toEqual(['j-live']); // the sibling's attach is untouched
 	});
 });
 
@@ -557,8 +574,8 @@ describe('TerminalDesk — TRAP 3: a click with NO desk mounted launches the pan
 		expect(selectedTabIndex(root)).toBe(0);
 		expect(tabCount(root)).toBe(1); // the default shell tab — nothing appended
 		expect(jobTabButtons(root)).toHaveLength(0);
-		expect(openFollows()).toHaveLength(1);
-		expect(followFor('j9').url).toContain('jobId=j9');
+		await tick0();
+		expect(followSubs()).toEqual([{ jobId: 'j9', owner: OWNER }]);
 		// the next click delivers directly: the launcher is never re-fired
 		openJobTab(OWNER, 'j8', 'other');
 		flushSync();
@@ -578,7 +595,7 @@ describe('TerminalDesk — TRAP 3: a click with NO desk mounted launches the pan
 		const root = mountRaw({ restored: { tabs: [{ sessionIds: ['s1'] }], selectedTab: 0 } });
 		expect(root.querySelector('[data-testid="terminal-desk-restoring"]')).not.toBeNull();
 		expect(rowsOf(root)).toHaveLength(0); // held — nothing can host it yet
-		expect(openFollows()).toHaveLength(0);
+		expect(followSubs()).toEqual([]); // nothing rides the wire for a held row
 		await settle(); // the ladder settles
 		expect(root.querySelector('[data-testid="terminal-desk-restoring"]')).toBeNull();
 		// the replayed click lands: ONE row on the restored tab — never dropped
@@ -589,8 +606,8 @@ describe('TerminalDesk — TRAP 3: a click with NO desk mounted launches the pan
 		expect(selectedTabIndex(root)).toBe(0);
 		expect(tabCount(root)).toBe(1);
 		expect(jobTabButtons(root)).toHaveLength(0);
-		expect(openFollows()).toHaveLength(1);
-		expect(followFor('j9').url).toContain('jobId=j9');
+		await tick0();
+		expect(followSubs()).toEqual([{ jobId: 'j9', owner: OWNER }]);
 		expect(launched).toHaveBeenCalledTimes(1);
 		unregisterLauncher();
 	});
@@ -612,7 +629,8 @@ describe('TerminalDesk — TRAP 3: a click with NO desk mounted launches the pan
 		expect(tabCount(root)).toBe(0); // the orphan window
 		openJobTab(OWNER, 'j2', 'second'); // nothing to host on — held
 		flushSync();
-		expect(openFollows()).toHaveLength(1); // only the first row's stream
+		await tick0();
+		expect(followSubs()).toHaveLength(1); // only the first row's attach
 		openMint();
 		await settle(); // the fresh T1 lands
 		expect(tabCount(root)).toBe(1);
@@ -620,8 +638,8 @@ describe('TerminalDesk — TRAP 3: a click with NO desk mounted launches the pan
 		// the moved row AND the held click's row, both on the fresh T1
 		expect(tabContainer(root, 0).querySelectorAll('[data-testid="terminal-job-row"]')).toHaveLength(2);
 		expect(rowsOf(root).map((r) => r.textContent)).toEqual([expect.stringContaining('first'), expect.stringContaining('second')]);
-		expect(openFollows()).toHaveLength(2);
-		expect(followFor('j2').url).toContain('jobId=j2');
+		await tick0();
+		expect(followSubs().map((p) => p.jobId).sort()).toEqual(['j1', 'j2']);
 		expect(jobTabButtons(root)).toHaveLength(0);
 	});
 });

@@ -19,6 +19,7 @@
  */
 
 import type { DsiJobView } from '$lib/types';
+import { subscribeFloorChannel } from '$lib/services/floor/stream-hub.svelte';
 
 /** One roster frame as the route forwards it (Task 1.3). */
 export interface RosterPushFrame {
@@ -29,8 +30,9 @@ export interface RosterPushFrame {
 /** What a desk registers: `(sessionId, jobs)` per frame. */
 export type RosterPushListener = (sessionId: string, jobs: DsiJobView[]) => void;
 
-/** The route Task 1.3 opened — the browser never reaches the relay itself. */
-const STREAM_URL = '/api/dsh/jobs/stream';
+// ADR-0088 D1: the roster channel rides THE page floor wire — no private
+// EventSource, no STREAM_URL of its own (the /api/dsh/jobs/stream route
+// stays as compat, unused by this client).
 
 /**
  * Registered desks, in subscription order — a plain array, the same shape
@@ -40,8 +42,8 @@ const STREAM_URL = '/api/dsh/jobs/stream';
  */
 const listeners: RosterPushListener[] = [];
 
-/** The one stream — null while no desk is subscribed. */
-let source: EventSource | null = null;
+/** The floor-wire unsubscribe; null while no desk is subscribed. */
+let offFloor: (() => void) | null = null;
 
 /**
  * Parse one SSE `data:` line into a roster frame; null when it is not one
@@ -65,14 +67,10 @@ function parseRosterFrame(data: string): RosterPushFrame | null {
 }
 
 function open(): void {
-	const es = new EventSource(STREAM_URL);
-	source = es;
-	es.onmessage = (m: MessageEvent<string>) => {
-		// A superseded stream is inert: when the last unsubscribe closes it
-		// and a new desk re-opens in the same flush, a frame already queued
-		// on the old connection must not speak for the new one.
-		if (source !== es) return;
-		const frame = parseRosterFrame(m.data);
+	// ADR-0088 D1: join the floor wire's jobs-roster channel — the frame's
+	// data leg is the route's { sessionId, jobs } object verbatim.
+	offFloor = subscribeFloorChannel('jobs-roster', undefined, (data) => {
+		const frame = parseRosterFrame(typeof data === 'string' ? data : JSON.stringify(data));
 		if (frame === null) return;
 		// A snapshot: a listener that unsubscribes mid-frame must not be
 		// visited, and one that subscribes mid-frame waits for the next one.
@@ -83,12 +81,12 @@ function open(): void {
 				// one desk's throw must not break the others or the stream
 			}
 		}
-	};
+	});
 }
 
 function close(): void {
-	source?.close();
-	source = null;
+	offFloor?.();
+	offFloor = null;
 }
 
 /**
@@ -102,7 +100,7 @@ function close(): void {
  */
 export function subscribeRosterPush(listener: RosterPushListener): () => void {
 	if (typeof EventSource === 'undefined') return () => {};
-	if (source === null) open();
+	if (offFloor === null) open();
 	if (!listeners.includes(listener)) listeners.push(listener); // one desk, one entry
 	return () => {
 		const at = listeners.indexOf(listener);

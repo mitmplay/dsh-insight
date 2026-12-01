@@ -1,129 +1,211 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
-import {
-	floorCandidates,
-	resolveDsiBase,
-	isFloorTab,
-	pickSession
-} from '../../.agents/skills/glass-url/scripts/_connect.mjs';
-import { floorCandidates as floorCandidatesDsi, isFloorTab as isFloorTabDsi }
-	from '../../.agents/skills/glass-dsi/scripts/_connect.mjs';
+import * as urlSeam from '../../.agents/skills/glass-url/scripts/_connect.mjs';
+import * as dsiSeam from '../../.agents/skills/glass-dsi/scripts/_connect.mjs';
 
-// Type-only shims: resolveDsiBase's .mjs default params (fetch, identity=undefined)
-// infer non-test-friendly types; cast call-site opts instead of touching the shared script.
-type ResolveOpts = NonNullable<Parameters<typeof resolveDsiBase>[0]>;
+const { floorFromStamp, resolveDsiBase, resolveOrSummon, summonGlass, isFloorTab, pickSession } = urlSeam;
+
+// Type-only shims: the .mjs default params (fetch, identity=undefined) infer
+// non-test-friendly types; cast call-site opts instead of touching the shared script.
+type ResolveOpts = NonNullable<Parameters<typeof resolveOrSummon>[0]>;
 const opts = (o: Record<string, unknown>) => o as unknown as ResolveOpts;
-const registry = (sessions: Array<{ id: string; port: number; ownerSessionId: string | null }>): Response =>
+const registry = (sessions: Array<Record<string, unknown>>): Response =>
 	new Response(JSON.stringify({ sessions }), { headers: { 'content-type': 'application/json' } });
+const jsonRes = (body: unknown): Response => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
 
-const okFetch = (_base: string) => async (): Promise<Response> => registry([{ id: 's1', port: 9400, ownerSessionId: 'me' }]);
-const dead = () => async (): Promise<Response> => { throw new Error('down'); };
-
-// Task 1.1-T / 1.3-T — the Floor Seam decision tree (ADR D1-D3), pinned on
-// the glass-url copy and shape-pinned on the glass-dsi copy.
-describe('floorCandidates', () => {
-	it('DSI_UI env wins verbatim — no probe past it', () => {
-		expect(floorCandidates({ DSI_UI: 'http://127.0.0.1:9000' })).toEqual(['http://127.0.0.1:9000']);
+// ── Task 1.1-T — floorFromStamp: the stamp is the ONLY source (ADR-0089 D2) ──
+describe('floorFromStamp', () => {
+	const die = (m: string) => { throw new Error(m); };
+	it('stamp wins verbatim (trailing slash stripped)', () => {
+		expect(floorFromStamp({ env: { DSI_UI: 'http://127.0.0.1:9000/' }, dieFn: die })).toBe('http://127.0.0.1:9000');
 	});
-	it('defaults to dev first, build second', () => {
-		expect(floorCandidates({})).toEqual(['http://127.0.0.1:5175', 'http://127.0.0.1:5174']);
+	it('unset stamp dies LOUD naming DSI_UI and the fix', () => {
+		const msg = (() => { try { floorFromStamp({ env: {}, dieFn: die }); return ''; } catch (e) { return (e as Error).message; } })();
+		expect(msg).toContain('DSI_UI');
+		expect(msg).toContain('export DSI_UI');
 	});
-	it('ignores a non-http env value', () => {
-		expect(floorCandidates({ DSI_UI: 'nonsense' })).toEqual(['http://127.0.0.1:5175', 'http://127.0.0.1:5174']);
+	it('non-http stamp dies the same way', () => {
+		const msg = (() => { try { floorFromStamp({ env: { DSI_UI: 'garbage' }, dieFn: die }); return ''; } catch (e) { return (e as Error).message; } })();
+		expect(msg).toContain('DSI_UI');
+	});
+	it('unset stamp: NO fetch occurs — die fires before any network call', async () => {
+		const fetched: string[] = [];
+		const fetchImpl = (async (input: RequestInfo | URL) => { fetched.push(String(input)); return registry([]); }) as typeof fetch;
+		const msg = await resolveDsiBase({ env: {}, fetchImpl, dieFn: (m: string) => { throw new Error(m); } } as never).catch((e: Error) => e.message);
+		expect(msg).toContain('DSI_UI');
+		expect(fetched).toEqual([]);
 	});
 });
 
 describe('resolveDsiBase', () => {
-	it('env seam probes ONLY the env base — defaults never touched (D1a)', async () => {
+	it('fetches ONLY the stamped base, exactly once', async () => {
 		const fetched: string[] = [];
-		const fetchImpl: typeof fetch = async (input) => { fetched.push(String(input)); return registry([{ id: 's', port: 9, ownerSessionId: null }]); };
-		const v = await resolveDsiBase(opts({ env: { DSI_UI: 'http://127.0.0.1:9000' }, fetchImpl, identity: undefined, pickSessionFn: pickSession }));
-		expect(v?.base).toBe('http://127.0.0.1:9000');
-		// connect still needs the registry — one fetch to the env base ONLY
+		const fetchImpl = (async (input: RequestInfo | URL) => {
+			fetched.push(String(input));
+			return registry([{ id: 's', port: 9, ownerSessionId: null }]);
+		}) as typeof fetch;
+		const v = await resolveDsiBase({ env: { DSI_UI: 'http://127.0.0.1:9000' }, fetchImpl, dieFn: (m: string) => { throw new Error(m); } } as never);
+		expect(v.base).toBe('http://127.0.0.1:9000');
 		expect(fetched).toEqual(['http://127.0.0.1:9000/api/browser']);
 	});
-
-	it('one answering floor wins — dead one costs nothing', async () => {
-		const fetchImpl: typeof fetch = async (input) => {
-			if (String(input).startsWith('http://127.0.0.1:5174')) return registry([{ id: 's', port: 1, ownerSessionId: null }]);
-			throw new Error('down');
-		};
-		const v = await resolveDsiBase(opts({ env: {}, fetchImpl, identity: undefined, pickSessionFn: pickSession }));
-		expect(v?.base).toBe('http://127.0.0.1:5174');
-		expect(v?.reg?.sessions[0].id).toBe('s');
-	});
-
-	it('both floors alive — the floor holding MY glass wins the tiebreak (D7)', async () => {
-		const fetchImpl: typeof fetch = async (input) => registry(
-			String(input).includes(':5175/')
-				? [{ id: 'other', port: 1, ownerSessionId: 'someone-else' }]
-				: [{ id: 'mine', port: 2, ownerSessionId: 'me' }]
-		);
-		const v = await resolveDsiBase(opts({ env: {}, fetchImpl, identity: 'me', pickSessionFn: pickSession }));
-		expect(v?.base).toBe('http://127.0.0.1:5174');
-	});
-
-	it('both floors claim me — dies LOUD naming both (D7 stands)', async () => {
-		const fetchImpl: typeof fetch = async () => registry([{ id: 'x', port: 1, ownerSessionId: 'me' }]);
-		const msg = await resolveDsiBase(opts({ env: {}, fetchImpl, identity: 'me', pickSessionFn: pickSession,
-			dieFn: (m: string) => { throw new Error(m); } })).catch((e) => e.message);
-		expect(msg).toContain('BOTH floors');
-		expect(msg).toContain('5175');
-		expect(msg).toContain('5174');
-	});
-
-	it('no floor answers — dies naming both ports and both launch commands', async () => {
-		const msg = await resolveDsiBase(opts({ env: {}, fetchImpl: dead(), dieFn: (m: string) => { throw new Error(m); } })).catch((e) => e.message);
-		expect(msg).toContain('http://127.0.0.1:5175');
-		expect(msg).toContain('http://127.0.0.1:5174');
-		expect(msg).toContain('--sync');
+	it('stamped floor down — dies loud naming the stamp, no other base ever dialed', async () => {
+		const fetched: string[] = [];
+		const fetchImpl = (async (input: RequestInfo | URL) => { fetched.push(String(input)); throw new Error('down'); }) as typeof fetch;
+		const msg = await resolveDsiBase({ env: { DSI_UI: 'http://127.0.0.1:9000' }, fetchImpl, dieFn: (m: string) => { throw new Error(m); } } as never).catch((e: Error) => e.message);
 		expect(msg).toContain('DSI_UI');
+		expect(msg).toContain('9000');
+		expect(fetched).toEqual(['http://127.0.0.1:9000/api/browser']);
 	});
 });
 
-describe('isFloorTab (D2 origin compare)', () => {
-	it('same origin (any path) = floor tab', () => {
-		expect(isFloorTab('http://127.0.0.1:5174/some/path?x=1', 'http://127.0.0.1:5174')).toBe(true);
+// ── Task 1.2-T — the self-summon decision tree (ADR-0089 D5) ──
+const ownedListing = () => [{ id: 'mine', port: 9401, ownerSessionId: 'me', createdAt: '2026-12-01T10:00:00Z', panelAttached: true, visibility: 'live' }];
+
+describe('resolveOrSummon', () => {
+	it('owned glass exists — ZERO POSTs, straight adoption', async () => {
+		const calls: Array<{ method: string; url: string }> = [];
+		const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			calls.push({ method: init?.method ?? 'GET', url: String(input) });
+			return registry(ownedListing());
+		}) as typeof fetch;
+		const v = await resolveOrSummon(opts({ env: { DSI_UI: 'http://127.0.0.1:9000' }, fetchImpl, identity: 'me', pickSessionFn: pickSession, settleMs: 0 }));
+		expect(v.session.id).toBe('mine');
+		expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
 	});
-	it('different port = foreign tab — even the dev floor', () => {
-		expect(isFloorTab('http://127.0.0.1:5175/', 'http://127.0.0.1:5174')).toBe(false);
+
+	it('no glass — exactly ONE POST then ONE GET, POST body carries the identity', async () => {
+		const calls: Array<{ method: string; url: string; body?: string }> = [];
+		let posted = false;
+		const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (init?.method === 'POST') {
+				posted = true;
+				calls.push({ method: 'POST', url, body: String(init.body) });
+				return jsonRes({ id: 'new', port: 9402, ownerSessionId: 'me', panelAttached: true, visibility: 'unattached' });
+			}
+			calls.push({ method: 'GET', url });
+			// pre-list: empty; post-birth re-list: the new glass
+			if (posted) return registry([{ id: 'new', port: 9402, ownerSessionId: 'me', createdAt: '2026-12-01T10:01:00Z', panelAttached: true, visibility: 'live' }]);
+			return registry([]);
+		}) as typeof fetch;
+		const v = await resolveOrSummon(opts({ env: { DSI_UI: 'http://127.0.0.1:9000' }, fetchImpl, identity: 'me', pickSessionFn: pickSession, settleMs: 0 }));
+		expect(v.session.id).toBe('new');
+		expect(calls.map((c) => c.method)).toEqual(['GET', 'POST', 'GET']);
+		expect(JSON.parse(calls[1].body ?? '{}')).toEqual({ ownerSessionId: 'me' });
+	});
+
+	it('birth receipt panelAttached:false — dies LOUD naming DSI_UI and panelAttached, no re-list', async () => {
+		const calls: string[] = [];
+		const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			calls.push((init?.method ?? 'GET') + ' ' + String(input));
+			if (init?.method === 'POST') return jsonRes({ id: 'orphan', port: 9403, ownerSessionId: 'me', panelAttached: false, visibility: 'unverified' });
+			return registry([]);
+		}) as typeof fetch;
+		const msg = await resolveOrSummon(opts({ env: { DSI_UI: 'http://127.0.0.1:9000' }, fetchImpl, identity: 'me', pickSessionFn: pickSession, settleMs: 0, dieFn: (m: string) => { throw new Error(m); } })).catch((e: Error) => e.message);
+		expect(msg).toContain('DSI_UI');
+		expect(msg).toContain('panelAttached');
+		expect(calls.filter((c) => c.startsWith('GET')).length).toBe(1); // pre-list only — the receipt already convicted
+	});
+
+	it('re-list visibility:"unverified" — dies LOUD the same way', async () => {
+		let posted = false;
+		const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+			if (init?.method === 'POST') { posted = true; return jsonRes({ id: 'new', panelAttached: true }); }
+			if (posted) return registry([{ id: 'new', port: 9404, ownerSessionId: 'me', createdAt: '2026-12-01T10:02:00Z', panelAttached: false, visibility: 'unverified' }]);
+			return registry([]);
+		}) as typeof fetch;
+		const msg = await resolveOrSummon(opts({ env: { DSI_UI: 'http://127.0.0.1:9000' }, fetchImpl, identity: 'me', pickSessionFn: pickSession, settleMs: 0, dieFn: (m: string) => { throw new Error(m); } })).catch((e: Error) => e.message);
+		expect(msg).toContain('DSI_UI');
+		expect(msg).toContain('panelAttached');
+	});
+
+	it('summonGlass with no identity in the POST body never happens — identity-less empty match dies instead', async () => {
+		const fetchImpl = (async () => registry([])) as typeof fetch;
+		const msg = await resolveOrSummon(opts({ env: { DSI_UI: 'http://127.0.0.1:9000' }, fetchImpl, identity: undefined, pickSessionFn: pickSession, settleMs: 0, dieFn: (m: string) => { throw new Error(m); } })).catch((e: Error) => e.message);
+		expect(msg).toContain('--owner-session');
+	});
+});
+
+describe('isFloorTab (origin compare, unchanged)', () => {
+	it('same origin (any path) = floor tab', () => {
+		expect(isFloorTab('http://127.0.0.1:9000/some/path?x=1', 'http://127.0.0.1:9000')).toBe(true);
+	});
+	it('different port = foreign tab', () => {
+		expect(isFloorTab('http://127.0.0.1:9001/', 'http://127.0.0.1:9000')).toBe(false);
 	});
 	it('junk url is never a floor tab', () => {
-		expect(isFloorTab('about:blank', 'http://127.0.0.1:5174')).toBe(false);
+		expect(isFloorTab('about:blank', 'http://127.0.0.1:9000')).toBe(false);
 	});
 });
 
-// Task 1.3-T — raw-source pins: the glass-dsi copy carries the same seam
-// (D3: shape-identical, import-free across dirs), and no port literal
-// survives in tab filtering anywhere.
-describe('glass-dsi copy + literal ban', () => {
-	const dsiConnect = readFileSync('.agents/skills/glass-dsi/scripts/_connect.mjs', 'utf-8');
-	const dsiGlass = readFileSync('.agents/skills/glass-dsi/scripts/glass.mjs', 'utf-8');
-	const urlConnect = readFileSync('.agents/skills/glass-url/scripts/_connect.mjs', 'utf-8');
-	const urlScript = readFileSync('.agents/skills/glass-url/scripts/glass-url.mjs', 'utf-8');
-
-	it('glass-dsi _connect exports the same seam names', () => {
-		expect(dsiConnect).toContain('export function floorCandidates');
-		expect(dsiConnect).toContain('export async function resolveDsiBase');
-		expect(dsiConnect).toContain('export function isFloorTab');
+// ── Task 1.3-T — shape parity: the glass-dsi copy decides identically ──
+describe('glass-dsi shape parity (Floor Seam D3)', () => {
+	it('both copies export the SAME named seam', () => {
+		expect(Object.keys(dsiSeam).sort()).toEqual(Object.keys(urlSeam).sort());
 	});
-
-	it('glass.mjs finds the DSI tab by isFloorTab, not a 5175 substring', () => {
-		expect(dsiGlass).toContain('isFloorTab(p.url(), base)');
-		expect(dsiGlass).not.toMatch(/includes\('5175'\)/);
+	it('floorFromStamp decides identically on identical inputs', () => {
+		const die = (m: string) => { throw new Error(m); };
+		expect(dsiSeam.floorFromStamp({ env: { DSI_UI: 'http://127.0.0.1:9000' }, dieFn: die }))
+			.toBe(urlSeam.floorFromStamp({ env: { DSI_UI: 'http://127.0.0.1:9000' }, dieFn: die }));
+		const dieMsg = (fn: () => unknown) => { try { fn(); return ''; } catch (e) { return (e as Error).message; } };
+		expect(dieMsg(() => dsiSeam.floorFromStamp({ env: {}, dieFn: die }))).toBe(dieMsg(() => urlSeam.floorFromStamp({ env: {}, dieFn: die })));
 	});
-
-	it('no tab filter keeps a port literal — the only 5175s are candidate defaults or comments', () => {
-		for (const [name, src] of [['url-connect', urlConnect], ['url-script', urlScript], ['dsi-connect', dsiConnect], ['dsi-glass', dsiGlass]]) {
-			const codeLines = src.split('\n').filter((l) => !l.trim().startsWith('*') && !l.trim().startsWith('//') && !l.trim().startsWith('/*'));
-			const offenders = codeLines.filter((l) => l.includes(':5175') || l.includes("'5175'")).filter((l) => !l.includes('DEFAULT_FLOOR_BASES'));
-			expect(offenders, name).toEqual([]);
+	it('resolveOrSummon decides identically: one POST then one GET on both copies', async () => {
+		for (const seam of [urlSeam, dsiSeam]) {
+			const calls: string[] = [];
+			let posted = false;
+			const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+				if (init?.method === 'POST') { posted = true; calls.push('POST'); return jsonRes({ id: 'new', panelAttached: true }); }
+				calls.push('GET');
+				if (posted) return registry([{ id: 'new', port: 9405, ownerSessionId: 'me', createdAt: '2026-12-01T10:03:00Z', panelAttached: true, visibility: 'live' }]);
+				return registry([]);
+			}) as typeof fetch;
+			const v = await seam.resolveOrSummon(opts({ env: { DSI_UI: 'http://127.0.0.1:9000' }, fetchImpl, identity: 'me', pickSessionFn: seam.pickSession, settleMs: 0 }));
+			expect(v.session.id).toBe('new');
+			expect(calls).toEqual(['GET', 'POST', 'GET']);
 		}
 	});
+	it('unheld receipt dies identically on both copies', async () => {
+		const dieMsg = async (seam: typeof urlSeam) => {
+			const fetchImpl = (async (_i: RequestInfo | URL, init?: RequestInit) =>
+				init?.method === 'POST' ? jsonRes({ panelAttached: false, visibility: 'unverified' }) : registry([])
+			) as typeof fetch;
+			return seam.resolveOrSummon(opts({ env: { DSI_UI: 'http://127.0.0.1:9000' }, fetchImpl, identity: 'me', pickSessionFn: seam.pickSession, settleMs: 0, dieFn: (m: string) => { throw new Error(m); } })).catch((e: Error) => e.message);
+		};
+		expect(await dieMsg(dsiSeam)).toBe(await dieMsg(urlSeam));
+	});
+});
 
+// ── Task 1.4-C pins — the literal ban, now comments included (no literals at all) ──
+describe('literal ban across glass-url + glass-dsi scripts', () => {
+	const files = [
+		'.agents/skills/glass-url/scripts/_connect.mjs',
+		'.agents/skills/glass-url/scripts/glass-url.mjs',
+		'.agents/skills/glass-dsi/scripts/_connect.mjs',
+		'.agents/skills/glass-dsi/scripts/glass.mjs',
+	];
+	const banned = /\b(5174|5175|5210|5274|52\d\d)\b/;
+	it('no floor-port literal survives anywhere — code, comment, or recipe', () => {
+		for (const f of files) {
+			const src = readFileSync(f, 'utf-8');
+			const offenders = src.split('\n').map((l, i) => ({ l, i })).filter((x) => banned.test(x.l));
+			expect(offenders.map((x) => f + ':' + (x.i + 1) + ' ' + x.l.trim()), f).toEqual([]);
+		}
+	});
+	it('the summon lives in the driver, not in prose: no wire recipe text remains in the connectors', () => {
+		for (const f of ['.agents/skills/glass-url/scripts/_connect.mjs', '.agents/skills/glass-dsi/scripts/_connect.mjs']) {
+			const src = readFileSync(f, 'utf-8');
+			expect(src).not.toContain('two-call');
+			expect(src).not.toContain('DEFAULT_FLOOR_BASES');
+			expect(src).not.toContain('discoveredFloorPorts');
+			expect(src).toContain('export async function summonGlass');
+			expect(src).toContain('export function floorFromStamp');
+		}
+	});
 	it('connect returns base in both copies', () => {
-		expect(urlConnect).toContain('ctx: browser.contexts()[0], base }');
-		expect(dsiConnect).toContain('ctx: browser.contexts()[0], base }');
+		for (const f of ['.agents/skills/glass-url/scripts/_connect.mjs', '.agents/skills/glass-dsi/scripts/_connect.mjs']) {
+			expect(readFileSync(f, 'utf-8')).toContain('ctx: browser.contexts()[0], base }');
+		}
 	});
 });

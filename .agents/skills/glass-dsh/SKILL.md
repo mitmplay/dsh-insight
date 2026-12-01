@@ -51,9 +51,12 @@ Order: explicit argument > environment > default.
    tab; state which source resolved the base in the report.
 3. Default `http://127.0.0.1:3080/`.
 
-The floor registry (glass sessions) is resolved separately: `DSI_UI` env when
-set, else probe `5175` then `5174` (`/api/browser`). A floor stamps its own
-addresses at boot — agents in a floor's conversations drive that floor's glass.
+The floor registry (glass sessions) is resolved from the `DSI_UI` stamp ALONE
+(ADR-0089 D2 — The Slot Ledger): the floor stamps its own address into every
+session it spawns, and the driver reads it verbatim or dies loud naming the
+stamp and its fix. No probe, no scan, no fallback — guessing dialled a
+stranger's floor on 2026-12-01. Agents in a floor's conversations drive that
+floor's glass.
 
 ## Environment contract (D6, amended by D16 2026-11-09)
 

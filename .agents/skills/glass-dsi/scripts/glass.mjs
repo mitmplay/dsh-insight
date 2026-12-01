@@ -2,7 +2,7 @@
 /**
  * glass.mjs — the dsi-glass fast path (2026-10-29).
  *
- * ONE command replaces the discovery dance: port resolve (:5175 health →
+ * ONE command replaces the discovery dance: stamp resolve ($DSI_UI →
  * GET /api/browser → session port → /json/list → playwright-core
  * connectOverCDP → reuse-or-create the DSI tab). The browser-session
  * registry stays the ONLY source of truth — this script caches nothing
