@@ -1,0 +1,37 @@
+/**
+ * commands — THE command list (ADR-0092 D2). One owner, four readers, zero
+ * typists: the Telegram menu (pushed at boot by index.ts pushCommandMenu),
+ * the `unknown command` hint, the README table (pinned by tests/commands.test.ts)
+ * and the router's `switch` (pinned: every entry is routed). Pure — no grammy
+ * runtime, no side effects; nothing here knows Telegram's API beyond BotCommand's shape.
+ */
+import type { BotCommand } from 'grammy/types';
+
+export interface CommandRow {
+	command: string;
+	description: string;
+}
+
+/** README order. `/1` stands for the /N pattern (D3) — the hint and README keep the `/N` spelling. */
+export const COMMANDS: readonly CommandRow[] = [
+	{ command: '/id', description: 'print the chat id and your user id' },
+	{ command: '/new', description: "fresh session in the chat's current cwd" },
+	{ command: '/ws', description: 'set the cwd for the next /new (never moves a live session)' },
+	{ command: '/status', description: 'is the agent running?' },
+	{ command: '/cancel', description: 'stop the running turn' },
+	{ command: '/1', description: 'answer the pending question with option 1 (/2, /3 …)' },
+	{ command: '/skills', description: "list the host's skills for this chat's session, or run one: /skills <name> [args] (ADR-0092)" }
+];
+
+export const PATTERN_COMMAND = '/N';
+
+/** The rows as Telegram's setMyCommands takes them: the command without its slash (D1). */
+export function menuCommands(): BotCommand[] {
+	return COMMANDS.map((c) => ({ command: c.command.slice(1), description: c.description }));
+}
+
+/** `unknown command — /id /new … /N /skills` — derived, never typed (D2). */
+export function unknownCommandHint(): string {
+	const names = COMMANDS.map((c) => c.command).filter((c) => c !== '/1');
+	return `unknown command — ${[...names.slice(0, -1), PATTERN_COMMAND, names[names.length - 1]].join(' ')}`;
+}

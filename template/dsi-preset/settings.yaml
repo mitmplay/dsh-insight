@@ -43,3 +43,10 @@ browser:
   screencastMaxFps: 15
 jobs:
   autoClose: false
+telegram:
+  # Telegram Bridge (ADR-0090). Empty values fail CLOSED: the two guarded routes answer 401
+  # and the bot exits 1 with a clear line. botToken: from @BotFather. allowUserIds: your Telegram
+  # user id (message @userinfobot, or /id once allowed). token: `openssl rand -hex 24`.
+  botToken: ""
+  allowUserIds: []
+  token: ""

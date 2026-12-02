@@ -48,7 +48,11 @@ const serverOnlyTestFiles = [
 	'tests/unit/subagents-route.test.ts',
 	'tests/unit/attachment-route-ref-gate.test.ts',
 	'tests/unit/attachment-route-rpc.test.ts',
-	'tests/unit/attachment-route-ref-shapes.test.ts'
+	'tests/unit/attachment-route-ref-shapes.test.ts',
+	// Telegram Bridge (ADR-0090) W1: bridge guard + the two guarded routes.
+	'tests/unit/telegram-config.test.ts',
+	'tests/unit/bridge-guard.test.ts',
+	'tests/unit/bridge-routes.test.ts'
 ];
 
 // Vitest 4 inline test.projects entries do NOT inherit the root vite

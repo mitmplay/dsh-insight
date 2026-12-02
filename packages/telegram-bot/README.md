@@ -1,0 +1,80 @@
+# @deepseek-insight/telegram-bot
+
+Telegram as a simple chat client for DeepSeek Harness agents — text, photos, documents — bridged **through DSI** (ADR-0090, *The Side Door*). The bot is an ordinary HTTP client of the routes the browser already uses (`/api/dsh/*`) plus two guarded additions (`POST /api/dsh/session/:id/file`, `GET /api/dsh/session/:id/turn`). It never talks to the DSH host itself.
+
+- Node-only ESM package, run as its own process beside DSI (ADR-0090 D7). DSI's Vite build does not bundle it; nothing under `src/` imports it.
+- One session per Telegram chat, persisted in `~/.dsi/telegram-chats.json` (D4).
+- Replies stream into **one edited message** (≈1 edit/s); long replies split at 4 096 chars; reasoning text is never forwarded (D6).
+- The bot is a *declared citizen of its floor* (ADR-0091, *The Bot Slot*): floor k's bot answers its identity on `GET 127.0.0.1:4k90/`, is started detached by the `dsi-telegram` skill, and is found — never remembered.
+
+## Setup
+
+### 1. Create the bot with @BotFather
+
+In Telegram, message [@BotFather](https://t.me/BotFather) → `/newbot` → copy the token it prints (shape `1234567890:AA...`).
+
+### 2. Add the `telegram:` section to `~/.dsi/settings.yaml`
+
+```yaml
+telegram:
+  botToken: "1234567890:AA..."      # from @BotFather
+  allowUserIds: [123456789]        # your Telegram USER id (not the chat id)
+  token: "<random 48-hex secret>"  # bearer for the two guarded DSI routes
+```
+
+Generate the bridge token with `openssl rand -hex 24`. The same file is read by DSI's two guarded routes (`src/lib/server/telegram-config.ts`) — no second config.
+
+### 3. Find your Telegram user id
+
+Message [@userinfobot](https://t.me/userinfobot) in Telegram; it replies with your `Id`. Put that number in `allowUserIds`. (Once you are allowed, the bot's `/id` also prints it.)
+
+### 4. Run — the sanctioned way is the `dsi-telegram` skill
+
+Ask any session on the floor `/dsi-telegram`: bare shows the status table (every floor's bot: running, pid, uptime, upstream), `--on` starts this floor's bot, `--off` stops it. Behind the skill is ONE command (ADR-0091):
+
+```bash
+pnpm --dir packages/telegram-bot floor <status|on|off> [--slot k]
+```
+
+`--on` reads the floor's own `DSI_UI` stamp (every session `bin/dsi.mjs` spawns carries one), derives the slot from it, and spawns the bot **detached** — it outlives the terminal or agent session that started it — logging to `~/.dsi/logs/telegram-bot-<k>.log`. The bot answers its identity on the floor's Telegram port (`GET 127.0.0.1:4k90/` → `{ok, slot, pid, upstream, startedAt, allowCount}`); `--off` reads the pid from there and verifies the process before stopping it. Nothing is typed, remembered or scanned — which is why the skill is preferred over a manual run.
+
+#### Manual run (debugging only)
+
+```bash
+cd packages/telegram-bot
+DSI_URL=<your DSI_UI stamp> DSI_TELEGRAM_PORT=<4k90> DSI_SLOT=k pnpm start
+```
+
+There is **no default DSI_URL**: without it the bot prints one line naming `DSI_UI` and exits 1. The stamp's last digit says which mode runs (`…75` dev, `…74` build), so the bot dials exactly the port the stamp names. Without `DSI_TELEGRAM_PORT` no status listener runs — a manual bot is invisible to the skill's table, so stop it yourself.
+
+On start it prints one line: `[telegram-bot] bridging Telegram → <DSI_URL> (…; status: http://127.0.0.1:<4k90>/)` then `[telegram-bot] long-polling — send /id to any chat to see your id`. If the `telegram:` section is missing or half-configured it prints **one** clear line naming the missing keys and exits 1 — never a crash loop.
+
+On start the bot declares this command list to Telegram (setMyCommands), so the client's `/` menu matches this table after the first boot (ADR-0092 D1).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/id` | print the chat id and your user id |
+| `/new` | fresh session in the chat's current cwd |
+| `/ws <path>` | set the cwd for the next /new (never moves a live session) |
+| `/status` | is the agent running? |
+| `/cancel` | stop the running turn |
+| `/N` | answer the pending question with option 1 (/2, /3 …) |
+| `/skills` | list the host's skills for this chat's session, or run one: /skills <name> [args] (ADR-0092) |
+| anything else | a prompt — text, photo, or document |
+
+The table is **pinned by test** to `src/commands.ts` (`COMMANDS`), the one list the menu, the `unknown command` hint and this README all read; `/N` is one menu row (`/1`). Bare `/skill-name` is not a skill invocation here — the door is `/skills <name> (ADR-0092 D4)`.
+
+Photos ride inline as `prompt.images[]` (the agent sees them). Any other document is landed by DSI under `<workspace>/.telegram-inbox/<ts>/<name>` and its path is prepended to the prompt as `Attached files:` — the agent reads it with its own tools (D5). Telegram's 20 MB download cap applies.
+
+## Tests
+
+```bash
+pnpm test        # vitest, node environment — one suite per module
+pnpm typecheck   # tsc --noEmit, NodeNext + strict
+```
+
+Module map: `slot.ts` (the ONLY home of the port arithmetic — imported by `index.ts` and `floor-cli.ts`), `status-listener.ts` (the identity endpoint), `index.ts` (the bot), `floor-cli.ts` (the one command behind the skill).
+
+Companion docs: ADR-0090 (the bot) and ADR-0091 (the slot) under `dev/architectural-decission/2026-12/`; KB `dev/kb/telegram-bridge.md`.

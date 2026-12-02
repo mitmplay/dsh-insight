@@ -1,0 +1,141 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+import { API_ROOT, createDsiClient, DsiClientError, type FetchLike } from '../src/dsi-client.ts';
+
+interface Call {
+	url: string;
+	init: RequestInit | undefined;
+}
+
+/** Records every call; answers from a canned body/status; never touches the network. */
+function fetchDouble(body: unknown = { ok: true }, status = 200) {
+	const calls: Call[] = [];
+	const fetch: FetchLike = async (input, init) => {
+		calls.push({ url: String(input), init });
+		return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+	};
+	return { calls, fetch };
+}
+
+const HEADER = 'Authorization';
+
+describe('createDsiClient — the one DSI door (ADR-0090 D1)', () => {
+	it('sets the bearer on every call and uses only /api/dsh/* paths', async () => {
+		const { calls, fetch } = fetchDouble({ ok: true, accepted: true, sessionId: 's1', path: '/x', running: false, entries: [], lastSeq: -1, pendingAnswers: [] });
+		const c = createDsiClient({ baseUrl: 'http://127.0.0.1:5201', token: 'sekret', fetch });
+		await c.createSession('/ws');
+		await c.prompt('s1', { text: 'hi' });
+		await c.events('s1', 0);
+		await c.respond('s1', 'r1', { answers: [] });
+		await c.cancel('s1');
+		await c.file('s1', { name: 'a.txt', mediaType: 'text/plain', data: 'aGk=' });
+		await c.turn('s1');
+		expect(calls).toHaveLength(7);
+		for (const call of calls) {
+			const url = new URL(call.url);
+			expect(url.origin).toBe('http://127.0.0.1:5201');
+			expect(url.pathname.startsWith('/api/dsh/')).toBe(true);
+			expect(new Headers(call.init?.headers).get(HEADER)).toBe('Bearer sekret');
+		}
+	});
+
+	it('D1 source gate: every /api/ literal in src/ lives in dsi-client.ts and starts with /api/dsh/', () => {
+		const src = join(import.meta.dirname, '..', 'src');
+		for (const file of readdirSync(src)) {
+			const text = readFileSync(join(src, file), 'utf-8');
+			for (const m of text.matchAll(/['"`](\/api\/[a-z]+)/g)) {
+				expect(file, `${file} mentions ${m[1]}`).toBe('dsi-client.ts');
+				expect(m[1]!.startsWith(API_ROOT)).toBe(true);
+			}
+		}
+	});
+
+	it('D1 fetch gate: only dsi-client.ts, index.ts (Telegram download) and floor-cli.ts (the bot status probe) mention fetch(', () => {
+		const src = join(import.meta.dirname, '..', 'src');
+		const offenders: string[] = [];
+		for (const file of readdirSync(src)) {
+			const text = readFileSync(join(src, file), 'utf-8');
+			if (!/\bfetch\(/.test(text)) continue;
+			if (file === 'dsi-client.ts') continue;
+			if (file === 'index.ts' && text.includes('api.telegram.org')) continue;
+			// ADR-0091 D2: floor-cli asks the bot's OWN loopback status port (statusUrl from slot.ts) — never DSI.
+			if (file === 'floor-cli.ts' && text.includes('statusUrl(slot)') && !text.includes('/api/dsh/')) continue;
+			offenders.push(file);
+		}
+		expect(offenders).toEqual([]);
+	});
+
+	it('non-2xx → DsiClientError{status, code} (401 unauthorized from the guard)', async () => {
+		const { fetch } = fetchDouble({ ok: false, error: { code: 'unauthorized', message: 'nope' } }, 401);
+		const c = createDsiClient({ baseUrl: 'http://dsi', token: 'bad', fetch });
+		await expect(c.turn('s1')).rejects.toMatchObject({ name: 'DsiClientError', status: 401, code: 'unauthorized' });
+	});
+
+	it('a non-JSON error body yields an http-<status> code', async () => {
+		const fetch: FetchLike = async () => new Response('nope', { status: 503 });
+		const c = createDsiClient({ baseUrl: 'http://dsi', token: 't', fetch });
+		await expect(c.cancel('s1')).rejects.toMatchObject({ status: 503, code: 'http-503' });
+	});
+
+	it('prompt body is {text, images} and targets …/prompt', async () => {
+		const { calls, fetch } = fetchDouble({ ok: true, accepted: true });
+		const c = createDsiClient({ baseUrl: 'http://dsi', token: 't', fetch });
+		const images = [{ mediaType: 'image/jpeg' as const, data: 'aGk=', name: 'p.jpg' }];
+		await c.prompt('s 1', { text: 'why?', images });
+		expect(calls[0]?.url).toBe('http://dsi/api/dsh/session/s%201/prompt');
+		expect(calls[0]?.init?.method).toBe('POST');
+		expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ text: 'why?', images });
+		await c.prompt('s1', { text: 'plain' });
+		expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({ text: 'plain' });
+	});
+
+	it('file body is {name, mediaType, data} and returns {ok, path}', async () => {
+		const { calls, fetch } = fetchDouble({ ok: true, path: '/ws/.telegram-inbox/t/a.txt' });
+		const c = createDsiClient({ baseUrl: 'http://dsi/', token: 't', fetch });
+		const out = await c.file('s1', { name: 'a.txt', mediaType: 'text/plain', data: 'aGk=' });
+		expect(calls[0]?.url).toBe('http://dsi/api/dsh/session/s1/file'); // trailing slash trimmed
+		expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ name: 'a.txt', mediaType: 'text/plain', data: 'aGk=' });
+		expect(out).toEqual({ ok: true, path: '/ws/.telegram-inbox/t/a.txt' });
+	});
+
+	it('events is a GET with ?since= and carries no body; turn is a GET long-poll', async () => {
+		const { calls, fetch } = fetchDouble({ ok: true, entries: [], lastSeq: 3, running: false, pendingAnswers: [] });
+		const c = createDsiClient({ baseUrl: 'http://dsi', token: 't', fetch });
+		await c.events('s1', 3);
+		await c.turn('s1');
+		expect(calls[0]?.url).toBe('http://dsi/api/dsh/session/s1/events?since=3');
+		expect(calls[0]?.init?.method).toBe('GET');
+		expect(calls[0]?.init?.body).toBeUndefined();
+		expect(calls[1]?.url).toBe('http://dsi/api/dsh/session/s1/turn');
+	});
+});
+
+describe('createDsiClient — catalog (ADR-0092 D5)', () => {
+	const body = { ok: true, commands: [{ name: 'compact' }], skills: [{ name: 'dsi-sync', description: 'mirror', modelInvocable: true }] };
+
+	it('catalog(s1) is a GET …/api/dsh/session/s1/catalog with the bearer and no body; resolves the body', async () => {
+		const { calls, fetch } = fetchDouble(body);
+		const c = createDsiClient({ baseUrl: 'http://dsi', token: 'sekret', fetch });
+		await expect(c.catalog('s1')).resolves.toEqual(body);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.url).toBe('http://dsi/api/dsh/session/s1/catalog');
+		expect(calls[0]?.init?.method).toBe('GET');
+		expect(calls[0]?.init?.body).toBeUndefined();
+		expect(new Headers(calls[0]?.init?.headers).get(HEADER)).toBe('Bearer sekret');
+	});
+
+	it('a 503 {error:{code:host-down}} rejects with DsiClientError status 503 code host-down', async () => {
+		const { fetch } = fetchDouble({ error: { code: 'host-down', message: 'nope' } }, 503);
+		const c = createDsiClient({ baseUrl: 'http://dsi', token: 't', fetch });
+		await expect(c.catalog('s1')).rejects.toMatchObject({ name: 'DsiClientError', status: 503, code: 'host-down' });
+	});
+
+	it('the sessionId is URL-encoded (a/b → a%2Fb) — one path segment, never two', async () => {
+		const { calls, fetch } = fetchDouble(body);
+		const c = createDsiClient({ baseUrl: 'http://dsi', token: 't', fetch });
+		await c.catalog('a/b');
+		expect(calls[0]?.url).toBe('http://dsi/api/dsh/session/a%2Fb/catalog');
+	});
+});
