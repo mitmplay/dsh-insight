@@ -17,7 +17,7 @@ import {
 describe('config', () => {
 	it('defaults DSH base URL to the loopback host', () => {
 		delete process.env.DSH_BASE_URL;
-		expect(dshBaseUrl()).toBe('http://127.0.0.1:3080');
+	expect(dshBaseUrl()).toBe('http://127.0.0.1:3180');
 	});
 
 	it('DSH_BASE_URL env overrides the default', () => {

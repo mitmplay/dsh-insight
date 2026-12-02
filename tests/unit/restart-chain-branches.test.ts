@@ -93,9 +93,9 @@ describe('delayedRestart timing (DSI_DELAYED_RESTART_SECONDS)', () => {
 });
 
 describe('delayedRestart port guard (idempotence branch)', () => {
-	it('the script skips when port 3080 already listens, else cds + re-serves', () => {
+	it('the script skips when port 3180 already listens, else cds + re-serves', () => {
 		const script = armScript();
-		expect(script).toContain('if lsof -ti tcp:3080 -sTCP:LISTEN | grep -q .; then echo "[delayed] port 3080 already up — skip";');
+		expect(script).toContain('if lsof -ti tcp:3180 -sTCP:LISTEN | grep -q .; then echo "[delayed] port 3180 already up — skip";');
 		expect(script).toContain('else cd ');
 		expect(script.endsWith('; fi')).toBe(true);
 	});

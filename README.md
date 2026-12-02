@@ -120,14 +120,14 @@ When it is up, your browser opens the page by itself (default `http://127.0.0.1:
 
 | Slot | DSH host | UI build | UI dev |
 |---|---|---|---|
-| DSI-1 | **3180** (3080 until the pending migration) | 5174 | 5175 |
+| DSI-1 | **3180** | 5174 | 5175 |
 | DSI-2 | 3280 | 5274 | 5275 |
 | DSI-3 | 3380 | 5374 | 5375 |
 
 **Stamp-first boot:** a floor writes `DSI_UI` (and `GLASS_BRAIN_URL`) into every session it spawns — that stamp, not a guessed port, is how drivers and agents find the floor (ADR-0089 D2: a driver reads `DSI_UI` or dies loud; there is no probe and no scan). Slot examples:
 
 ```bash
-# DSI-1 (defaults — pending migration of the host to 3180)
+# DSI-1 (defaults)
 npx @deepseek-insight/dsi@latest dsh --sync --zai
 DSI_PORT=5175 DSH_PORT=3180 GLASS_PORT=9515 npx @deepseek-insight/dsi@latest dsh --sync --zai
 # DSI-2 — the next floor, its stamps carry its own address
@@ -140,7 +140,7 @@ A bare `dsh web` boot (no floor launcher) writes no stamp: that session's glass 
 <table>
 <tr><th>What</th><th>Default</th><th>How to move it</th><th>Plain meaning</th></tr>
 <tr><td>DSI page</td><td><code>5174</code> <em>(DSI-1 build; dev pair 5175)</em></td><td><code>DSI_PORT=&lt;n&gt;</code> env var</td><td>the page you open in the browser — slot pair 5x74/5x75</td></tr>
-<tr><td>DSH host</td><td><code>3080</code> <em>(DSI-1; migrates to 3180)</em></td><td><code>--port &lt;n&gt;</code> or <code>DSH_PORT=&lt;n&gt;</code> env var (flag wins)</td><td>the harness brain of the floor — slot host 3x80</td></tr>
+<tr><td>DSH host</td><td><code>3180</code> <em>(DSI-1)</em></td><td><code>--port &lt;n&gt;</code> or <code>DSH_PORT=&lt;n&gt;</code> env var (flag wins)</td><td>the harness brain of the floor — slot host 3x80</td></tr>
 <tr><td>Browser brain</td><td><code>9515</code></td><td><code>GLASS_PORT=&lt;n&gt;</code> env var</td><td>the MCP endpoint agents use to drive the glass browser</td></tr>
 <tr><td>Glass chassis</td><td><em>(this machine)</em></td><td><code>GLASS_CHASSIS_URL=&lt;url&gt;</code> env var</td><td>where Shift+click births its visible window — unset means right here</td></tr>
 </table>

@@ -122,7 +122,7 @@ export async function hostBounceDecision({ mode, post, sweep, sleep = (ms) => ne
  * @param {{ port?: number|string, token?: string, host?: string }} p
  * @returns {string} the launch URL ('' when the token is unknown)
  */
-export function launchUrl({ port = 3080, token = '', host = '127.0.0.1' } = {}) {
+export function launchUrl({ port = 3180, token = '', host = '127.0.0.1' } = {}) {
 	if (!token) return '';
 	return 'http://' + host + ':' + port + '/?token=' + encodeURIComponent(token);
 }

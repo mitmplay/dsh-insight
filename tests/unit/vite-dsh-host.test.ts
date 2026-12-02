@@ -87,7 +87,7 @@ describe('vite-dsh-host status matrix', () => {
     }
   });
 
-  it('surface port: DSH_HOST_PORT env is honored, default is 3080', () => {
+  it('surface port: DSH_HOST_PORT env is honored, default is 3180 (ADR-0089 slot DSI-1)', () => {
     delete process.env.DSI_DEV_IN_PROCESS;
     const before = process.env.DSH_HOST_PORT;
     process.env.DSH_HOST_PORT = '3477';
@@ -96,7 +96,7 @@ describe('vite-dsh-host status matrix', () => {
     if (before === undefined) delete process.env.DSH_HOST_PORT;
     else process.env.DSH_HOST_PORT = before;
     const s2 = surfaceOf({ dsiRoot });
-    expect(s2.port).toBe(3080);
+	expect(s2.port).toBe(3180);
   });
 
   it('tandem contract: plugin never boots a host when the env marker is absent — even with a perfect checkout available', () => {

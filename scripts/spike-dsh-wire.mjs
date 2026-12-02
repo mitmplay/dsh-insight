@@ -17,7 +17,7 @@ const env = { ...process.env, DSH_LIVE: '1' };
 if (checkOnly) {
 	// Quick reachability probe without vitest
 	try {
-		const base = env.DSH_BASE_URL ?? 'http://127.0.0.1:3080';
+const base = env.DSH_BASE_URL ?? 'http://127.0.0.1:3180';
 		const res = await fetch(`${base}/api/session.list`, {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },

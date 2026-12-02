@@ -117,7 +117,7 @@ describe('setChainSpawner', () => {
 		expect(sh).toBe('/bin/sh');
 		expect(shArgs[0]).toBe('-c');
 		expect(shArgs[1]).toContain('sleep 5');
-		expect(shArgs[1]).toContain('lsof -ti tcp:3080');
+	expect(shArgs[1]).toContain('lsof -ti tcp:3180');
 		// Faithful Bounce (ADR 2026-10-13): no dev stamps in this test's env →
 		// the delayed re-serve restores BUILD (never the old hardcoded in-process).
 		expect(shArgs[1]).toContain('"dsh" "--sync" >> ');

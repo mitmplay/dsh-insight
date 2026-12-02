@@ -83,6 +83,6 @@ describe('dsi.mjs bounce wiring (source pins)', () => {
   it('freeFloorPorts still runs (build/pair floors keep the listener sweep)', () => {
     expect(src.includes('await freeFloorPorts(floorPortSet())')).toBe(true);
     // default contract: the production DSI ports (DSI_FLOOR_PORTS overrides for test floors)
-    expect(src.includes('if (!raw) return [3080, 5174, 5175];')).toBe(true);
+	expect(src.includes('if (!raw) return [3180, 5174, 5175];')).toBe(true);
   });
 });

@@ -232,7 +232,7 @@ describe('dsh-connection — downlinks + frame dispatch', () => {
 	it('ensureDownlinks opens the single remote.mux carrier', () => {
 		const conn = makeConn();
 		conn.ensureDownlinks();
-		expect(FakeWebSocket.instances.map((s) => s.url)).toEqual(['ws://127.0.0.1:3080/api/remote.mux']);
+		expect(FakeWebSocket.instances.map((s) => s.url)).toEqual(['ws://127.0.0.1:3180/api/remote.mux']);
 	});
 
 	it('a follow snapshot seeds the baseline (cursor) with its records', () => {

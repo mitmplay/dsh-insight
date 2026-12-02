@@ -201,8 +201,8 @@ describe('dsh-rpc builder + mapping fallback arms', () => {
 	});
 
 	it('respondUrl/rpcUrl fall back to dshBaseUrl when the base is omitted', () => {
-		expect(respondUrl(undefined)).toBe('http://127.0.0.1:3080/api/respond');
-		expect(rpcUrl(undefined, 'session/list')).toBe('http://127.0.0.1:3080/api/session/list');
+	expect(respondUrl(undefined)).toBe('http://127.0.0.1:3180/api/respond');
+	expect(rpcUrl(undefined, 'session/list')).toBe('http://127.0.0.1:3180/api/session/list');
 	});
 
 	it('statusFor + isSubagentRejection split the two error families', () => {

@@ -23,7 +23,7 @@ time the host re-announces its URL). Exchange token → cookie:
 
 ```bash
 TOK=$(grep -A2 '^dsh:' ~/.dsi/settings.yaml | grep authToken | sed 's/.*authToken: *//')
-C=$(curl -s -i --max-time 5 "http://127.0.0.1:3080/?token=$TOK" -D - -o /dev/null \
+C=$(curl -s -i --max-time 5 "http://127.0.0.1:3180/?token=$TOK" -D - -o /dev/null \
   | grep -i '^set-cookie' | head -1 | sed 's/^[Ss]et-[Cc]ookie: //' | cut -d';' -f1)
 ```
 
@@ -39,7 +39,7 @@ payload wraps ONE plain-object `args` field (gateway rejects otherwise):
 curl -s --max-time 20 -X POST \
   -H "Cookie: $C" -H 'content-type: application/json' \
   -d '{"type":"client-request","rpcId":"r1","method":"agentPresets/list","payload":{"args":{}}}' \
-  http://127.0.0.1:3080/api/agentPresets/list
+http://127.0.0.1:3180/api/agentPresets/list
 ```
 
 PASS: `result.ok: true` and every preset lacks a `broken` key.

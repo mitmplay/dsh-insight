@@ -152,7 +152,7 @@ describe('dsh-connection — constructor fallback arms', () => {
 		// everything else (WS factory, auth, base URL) exercises the defaults.
 		const conn = new DshConnection({ fetchFn: fakeFetch({}) });
 		conn.ensureDownlinks();
-		expect(FakeWebSocket.instances.map((s) => s.url)).toEqual(['ws://127.0.0.1:3080/api/remote.mux']);
+	expect(FakeWebSocket.instances.map((s) => s.url)).toEqual(['ws://127.0.0.1:3180/api/remote.mux']);
 		conn.dispose();
 	});
 

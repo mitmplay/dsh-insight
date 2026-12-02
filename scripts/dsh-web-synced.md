@@ -28,13 +28,13 @@ Use it **instead of** `pnpm dsh web`. Every `dsh web` flag passes through:
 ```sh
 scripts/dsh-web-synced.sh                    # opens the browser, like dsh web
 scripts/dsh-web-synced.sh --no-open          # headless terminal
-scripts/dsh-web-synced.sh --port 3080        # explicit port
+scripts/dsh-web-synced.sh --port 3180        # explicit port (DSI-1 default, ADR-0089)
 ```
 
 On each token line you will see:
 
 ```
-dsh web: http://127.0.0.1:3080/?token=…
+dsh web: http://127.0.0.1:3180/?token=…
 dsh-web-synced: authToken updated in /Users/<you>/.dsi/settings.yaml
 ```
 

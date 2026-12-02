@@ -310,6 +310,16 @@ export async function fetchColdFromWire(sessionId: string): Promise<ColdLoad | n
 		if (data.requestId !== requestId) return; // a stale/foreign reply — ignored
 		settle?.(data.load ?? null);
 	});
+	// RCA 2026-12-02 (the first cold load on a fresh page loses the wire
+	// race): subscribe alone does NOT put the reply sink on the server —
+	// THE EventSource is still handshaking when the POST below lands, the
+	// server pushes the reply into a sink set that does not hold us, and
+	// the 8 s backstop then declares a live session "reaped". The gate was
+	// built for this (whenFloorWireOpen, "the cold request's gate") and
+	// imported here without ever being awaited — await it before the POST.
+	// A bounded wait: a dead wire still settles through the backstop below
+	// rather than hanging the loader.
+	await whenFloorWireOpen(2000);
 	// The timeout backstop starts BEFORE the request: a POST that hangs in
 	// a starved socket pool (the freeze this ADR kills) must still settle
 	// null — a backstop created after an await can never fire. A

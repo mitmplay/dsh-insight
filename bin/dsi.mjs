@@ -79,7 +79,7 @@ const USAGE = [
 	'               server process; --playwright-mcp (with --dev) embeds the',
 	'               glass browser\'s MCP brain in-process too (ADR-0029 D7).',
 	'               server process (one process, one Ctrl-C; host still on',
-	'               port 3080; token via in-process intercept). Bare --dev',
+	'               port 3180; token via in-process intercept). Bare --dev',
 	'               keeps the two-port pair; --dev pair is the same spelled out.',
 	'      --sync-kills',
 	'               kill orphaned dsh/dsi processes left by an earlier run',
@@ -94,7 +94,7 @@ const USAGE = [
 	'  Ports: `dsi dsh --sync` serves the DSI page on 5174 and opens your',
 	'  browser there. With --dev the Vite dev server takes 5175 instead',
 	'  and the browser follows. Override with DSI_PORT=<n>. The HOST half',
-	'  takes 3080 by default; when that port is held by a dsh web you',
+	'  takes 3180 by default; when that port is held by a dsh web you',
 	'  must keep running (another conversation floor), forward',
 	'  --port <n> (or DSH_PORT=<n>; the flag wins) — it goes to `dsh web`',
 	'  and DSI follows it automatically. GLASS_PORT=<n> moves the brain',
@@ -324,7 +324,7 @@ if (command === 'dsh') {
 			// settings.yaml; hand the operator a URL that works on first click.
 			await new Promise((r) => setTimeout(r, 1500));
 			const fresh = tokenFromSettings(readFileSync(dsiConfigPath(), 'utf-8'));
-			const url = launchUrl({ port: process.env.DSH_HOST_PORT ?? 3080, token: fresh });
+			const url = launchUrl({ port: process.env.DSH_HOST_PORT ?? 3180, token: fresh });
 			if (url) console.log('dsi dsh: fresh launch URL after the bounce (loaded pages keep working — durable cookie):\n\t  ' + url);
 		} else {
 			console.log('dsi dsh: host bounce unavailable — whole-floor sweep fallback (ADR-0025 D3)');
@@ -590,7 +590,8 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 	// a stale 3080 from a foreign floor is that floor's business (the
 	// embedded boot fails loud in the plugin, killing nothing).
 	const firstRun = warnIfFirstRunDownload();
-	// IN-PROCESS: the plugin reads its port from DSH_HOST_PORT (default 3080)
+	// IN-PROCESS: the plugin reads its port from DSH_HOST_PORT (default 3180,
+	// ADR-0089 D1 slot DSI-1)
 	// — the UI half MUST dial the same port, so DSH_HOST_PORT participates in
 	// the dshBase derivation exactly like a forwarded --port flag. (Smoke
 	// bug 2026-10-11: DSH_HOST_PORT=3477 booted the host there while the
@@ -600,13 +601,19 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 	// the CLI flag wins when both are set (explicit intent beats ambient env).
 	const envHostPort = /^\d+$/.test(process.env.DSH_PORT ?? '') ? Number(process.env.DSH_PORT) : undefined;
 	const flaggedHostPort = hostPortFromArgs(extraArgs);
-	const hostPort = flaggedHostPort ?? pluginPort ?? envHostPort ?? 3080;
+	const hostPort = flaggedHostPort ?? pluginPort ?? envHostPort ?? 3180;
 	// No forwarded flag but DSH_PORT set: forward it to `dsh web` as the flag
 	// it already understands — the host never learns the env name.
-	const hostSpawnArgs = !inProcess && flaggedHostPort === null && envHostPort !== undefined
-		? [...extraArgs, '--port', String(envHostPort)]
+	// ADR-0089 D1 regression fix (2026-12-02): the default slot moved to 3180
+	// but only an explicit flag/DSH_PORT was ever forwarded, so a plain
+	// `dsi dsh --dev` spawned the host on the published package's own default
+	// (3080) while the UI dialed 3180 — "fetch failed" with the host up, or
+	// EADDRINUSE when 3080 was held. Forward the resolved slot unless the
+	// operator already put a --port flag in extraArgs.
+	const hostSpawnArgs = !inProcess && flaggedHostPort === null
+		? [...extraArgs, '--port', String(hostPort)]
 		: extraArgs;
-	const dshBase = hostPort === 3080 ? undefined : `http://127.0.0.1:${hostPort}`;
+	const dshBase = hostPort === 3180 ? undefined : `http://127.0.0.1:${hostPort}`;
 	if (inProcess) {
 		await preflightPort(uiPort, 'DSI page');
 	} else {
@@ -681,9 +688,9 @@ async function killOrphans({ takeover = false } = {}) {
  *  touches the production ports. */
 function floorPortSet() {
 	const raw = process.env.DSI_FLOOR_PORTS;
-	if (!raw) return [3080, 5174, 5175];
+	if (!raw) return [3180, 5174, 5175];
 	const ports = raw.split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0);
-	return ports.length ? ports : [3080, 5174, 5175];
+	return ports.length ? ports : [3180, 5174, 5175];
 }
 
 /** The pids LISTENING on 127.0.0.1:port, via lsof — [] when lsof is missing

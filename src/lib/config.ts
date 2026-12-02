@@ -12,7 +12,9 @@
  */
 
 /** Default DSH Host base URL (dsh web loopback). */
-export const DSH_DEFAULT_BASE_URL = 'http://127.0.0.1:3080';
+// ADR-0089 D1: DSI-1's host slot is 3180 (the hundreds digit IS the slot
+// number; migrated off the accidental 3080 on 2026-12-01).
+export const DSH_DEFAULT_BASE_URL = 'http://127.0.0.1:3180';
 
 /** DSH Host base URL; override with DSH_BASE_URL (tests, alternate hosts). */
 export function dshBaseUrl(): string {

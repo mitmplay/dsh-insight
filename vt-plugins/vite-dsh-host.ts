@@ -47,7 +47,8 @@ export interface DshHostSurface {
   bounce?: () => Promise<DshHostBounceResult>;
 }
 
-export const DSH_HOST_PORT_DEFAULT = 3080;
+// ADR-0089 D1: DSI-1 host slot = 3180 (migrated from 3080, 2026-12-01).
+export const DSH_HOST_PORT_DEFAULT = 3180;
 
 /** Stop handle for the CURRENTLY embedded host, owned by whichever server
  *  instance booted it. Vite RESTARTS (a config/plugin file change) close the
