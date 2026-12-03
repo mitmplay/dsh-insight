@@ -23,27 +23,67 @@ Screenshot: Sidebar, Workspace-explorer, Agent, Glass-browser, Subagent
 > [!NOTE]
 > ["in a nutshell" - DSI](https://github.com/mitmplay/dsh-insight) makes `Harness` present multiple conversations (**Agent** or **Sub-agent**), **keys** and **management** panels **side-by-side** `INSIDE Container` that can be **re-size** or **scale**.
 
-# Quick Start
+# TL;DR
+
+**DSI is a web desk for [DeepSeek Harness](https://github.com/mitmplay/dsh-insight):** every conversation (agents and sub-agents) side by side in panels you can resize, with a file explorer, terminals, a browser you can watch agents work in, and managers for prompts, skills and plugins — all in one page.
+
+- **Nothing to configure to start.** One command fetches DSI, starts the Harness host and the page together, and opens your browser. Stop both with one Ctrl-C.
+- **Two optional flags.** `--zai` wires in the GLM (Z.AI) provider if you have an account — leave it off otherwise. `--tg` opens the Telegram door — *after* a one-time setup only you can do (your bot token and user id), see below.
+- **Several floors on one machine?** `DSI_SLOT=2` gives the second floor its own ports with one digit; the [Ports](#ports--the-browser-brain-in-plain-words) section explains the setups.
+
+# Quick start
 
 ```bash
-npx @deepseek-insight/dsi@latest dsh --sync --zai # open http://localhost:5174
+npx @deepseek-insight/dsi@latest dsh --sync --zai      # opens http://127.0.0.1:5174 by itself
 ```
+
+Need a different Harness version? Pin it in front:
+
 ```bash
-DSH_VERSION=0.2.2-rc.3 npx @deepseek-insight/dsi@latest dsh --sync # downgrade
+DSH_VERSION=0.2.2-rc.3 npx @deepseek-insight/dsi@latest dsh --sync
 ```
-When it is up, your browser opens the page by itself (default `http://127.0.0.1:5174`).
+
+Every flag means the same thing on any command that accepts it:
 
 <details>
 <summary><strong>CLI Params</strong></summary>
 <table>
 <tr><th>Argument</th><th>What it does</th></tr>
 <tr><td><code>dsh</code></td><td>starts <strong>DSH</strong> (<code>dsh web</code>) and <strong>DSI</strong> together, as one pair and runs it</td></tr>
-<tr><td><code>--sync</code></td><td>copies DSH token to DSI config — <strong>one window, one Ctrl-C stops both</strong></td></tr>
-<tr><td><code>--zai</code></td><td><strong>optional.</strong> It bootstraps the GLM (Z.AI) provider into the harness settings (<code>~/.dsh/settings.yaml</code>). <strong>If you do not have a GLM account, simply leave it off</strong> — DSI will use whatever provider your harness is already configured with</td></tr>
+<tr><td><code>--sync</code></td><td>copies the DSH token into DSI's config — <strong>one window, one Ctrl-C stops both</strong></td></tr>
+<tr><td><code>--zai</code></td><td><strong>optional.</strong> Bootstraps the GLM (Z.AI) provider into the harness settings (<code>~/.dsh/settings.yaml</code>). <strong>No GLM account? Leave it off</strong> — DSI uses whatever provider your harness already has</td></tr>
+<tr><td><code>--tg</code></td><td><strong>optional, needs a one-time setup.</strong> Installs the Telegram bot package (<code>@deepseek-insight/telegram-bot</code>, once) and starts this floor's bot once the page is up. Reads <code>telegram:</code> in <code>~/.dsi/settings.yaml</code>; if it is missing, one warning and the floor boots without the bot</td></tr>
+<tr><td><code>DSI_SLOT=2</code> <em>(env)</em></td><td>a second floor on this machine with one digit — fills the page, host and browser-brain ports from the slot table. See <em>Ports</em> below</td></tr>
 </table>
 </details>
 
-## Surfaces you can work on:
+## Optional: talk to your agents from Telegram (`--tg`)
+
+The Telegram bot is **not zero-config, and cannot be** — two of the three things it needs exist only after *you* make them: a bot token from [@BotFather](https://t.me/BotFather), and your own Telegram user id (so nobody else can drive your agents). Do this **once**, then `--tg` does the rest every time you start a floor:
+
+1. In Telegram, message **@BotFather** → `/newbot` → copy the token.
+2. Message [@userinfobot](https://t.me/userinfobot) → it replies with your `Id`.
+3. Add this to `~/.dsi/settings.yaml` (the file exists after your first run; create the `telegram:` block if it is not there). The bridge `token` is any random secret — `openssl rand -hex 24`:
+
+```yaml
+telegram:
+  botToken: "1234567890:AA..."      # from @BotFather
+  allowUserIds: [123456789]        # your Telegram USER id
+  token: "<random 48-hex secret>"  # bearer for two guarded DSI routes
+```
+
+4. Start the floor with `--tg`:
+
+```bash
+npx @deepseek-insight/dsi@latest dsh --sync --zai --tg
+```
+
+What `--tg` automates: it installs `@deepseek-insight/telegram-bot` globally the first time (you watch it run), checks the three keys, and starts the bot for this floor once the page answers — it follows `DSI_PORT` / `DSI_SLOT` automatically, so a second floor gets its own bot slot. Incomplete settings → **one warning naming the missing keys**, and the floor boots without the bot. The bot is detached on purpose: Ctrl-C on the window leaves it running; stop it with `dsi-telegram off`, check it with `dsi-telegram` (bare = status). Full details, the command list (`/new`, `/skills`, …) and the manual way: the `@deepseek-insight/telegram-bot` README on npm.
+
+
+# What you get
+
+Each surface below is a panel you can open, resize and combine with the others:
 
 <details>
 <summary><strong>Sidebar</strong></summary>
@@ -109,28 +149,42 @@ When it is up, your browser opens the page by itself (default `http://127.0.0.1:
 <p><strong>Which browser gets used? You don't have to choose — the skills do it for you.</strong> Each way of driving a browser has a skill with its own intent cues: say "on the glass", "in a glass panel" or nothing at all about Chrome and <code>glass-url</code>/<code>glass-dsi</code> take the clean Glass browser; say "in my Chrome", "logged in as me" or name one of your Chrome profiles and <code>browse-url</code> takes the real one via <code>@opencode/browse</code>. A profile name picks <em>which</em> Chrome person is driven (each paired profile is a separate identity, recorded in a small local registry); when both browsers would fit and the prompt is silent about anything irreversible, the agent asks you once which one it should be — it never guesses with your real Chrome.</p>
 </details>
 
-## Included skills for:
+# Included skills
+Skills ship with DSI and are ready in every session:
+
 - Coding agents: `/dsi-adr`, `/dsi-spec`, `/dsi-task`
 - Browsers: `/glass-url`, `/glass-dsi`, `/glass-dsh` (the clean Glass browser) and `/browse-url` (your real Chrome)
 - Integration helper for [OpenViking](https://openviking.ai/): `/dsi-ov-setup` 
 
 # Ports & the browser brain, in plain words
 
-**Floor** is a pair: **DSI** (the page you watch), **DSH** (the harness host). Each sits on its own port, and ports come from the **slot table** (ADR-0089 D1): floor *k* owns DSH host **3x80** and UI **5x74** (build) / **5x75** (dev) — the hundreds digit IS the floor number. Test floors are anonymous in the 4xxx band (hosts 4080+100n, UIs 4074/4075+100n); glass CDP ports are dynamic 94xx.
+**One floor = three things that talk to each other:** the **DSI page** you watch, the **DSH host** (the harness brain behind it), and the **glass brain** (the helper that lets an agent click and type in a browser). Each has its own port. On one machine they follow the **slot table** (ADR-0089 D1) — the digit *k* in the middle of each port IS the floor number:
 
-| Slot | DSH host | UI build | UI dev |
+| Floor | DSH host | DSI page (build / dev) | Glass brain |
 |---|---|---|---|
-| DSI-1 | **3180** | 5174 | 5175 |
-| DSI-2 | 3280 | 5274 | 5275 |
-| DSI-3 | 3380 | 5374 | 5375 |
+| DSI-1 | **3180** | 5174 / 5175 | 9515 |
+| DSI-2 | **3280** | 5274 / 5275 | 19515 |
+| DSI-3 | **3380** | 5374 / 5375 | 29515 |
 
-**Stamp-first boot:** a floor writes `DSI_UI` (and `GLASS_BRAIN_URL`) into every session it spawns — that stamp, not a guessed port, is how drivers and agents find the floor (ADR-0089 D2: a driver reads `DSI_UI` or dies loud; there is no probe and no scan). Slot examples:
+### Which setup am I? Pick by *what you want to keep apart*
+
+| Your situation | What you run | What it gives you |
+|---|---|---|
+| **One big, trusted machine** — just me, everything local | `DSI_SLOT=2 npx @deepseek-insight/dsi@latest dsh --sync --zai --tg` | a second, fully independent floor (own host, own page, own brain, own Telegram bot) beside a live one — nothing on the other floor is touched. `DSI_SLOT` fills all three ports from one digit so they cannot disagree |
+| **Two pages, one brain** — I want two windows but one harness (less memory, one set of plugins) | `DSI_SLOT=2 DSH_PORT=3180 npx … dsh --sync` | the second page dials the FIRST floor's host. You set `DSH_PORT` on purpose — the slot pattern is broken *legally*, the launcher never argues |
+| **Paranoia: the host is not trusted** — agents run code I did not read | DSI/DSH inside a VM (OrbStack…), the glass brain on the Mac: `DSI_PORT=5171 DSH_PORT=3081 GLASS_BRAIN_URL=http://host.internal:9515/sse npx … dsh --sync` (inside the VM) | the harness is sandboxed; the visible browser window is born where your screen is. Only the host display can show a headed glass, so the brain stays on the Mac |
+| **Paranoia + little RAM** — a VM per floor, but one browser helper for all of them | each VM floor sets its own `DSI_PORT`/`DSH_PORT` and the **same** `GLASS_BRAIN_URL` | every floor boots its own host in its sandbox; they share one brain on the Mac (one Chromium instead of *n*) |
+
+**The rule underneath (stamp-first boot, ADR-0089 D2):** a floor writes its own addresses (`DSI_UI`, `GLASS_BRAIN_URL`) into every session it spawns. Drivers and agents — and the Telegram bot — follow that **stamp**, never a guessed port. That is why a legal break of the pattern (a shared host, a brain on another machine) simply works: the stamp carries the truth.
 
 ```bash
-# DSI-1 (defaults)
-npx @deepseek-insight/dsi@latest dsh --sync --zai
-DSI_PORT=5175 DSH_PORT=3180 GLASS_PORT=9515 npx @deepseek-insight/dsi@latest dsh --sync --zai
-# DSI-2 — the next floor, its stamps carry its own address
+# DSI-1 — the defaults, nothing to type
+npx @deepseek-insight/dsi@latest dsh --sync --zai --tg
+# DSI-2 — one digit does it: page 5274 · host 3280 · brain 19515 · bot on 4290
+DSI_SLOT=2 npx @deepseek-insight/dsi@latest dsh --sync --zai --tg
+# DSI-2 sharing DSI-1's harness — you name the host, the page still follows the slot
+DSI_SLOT=2 DSH_PORT=3180 npx @deepseek-insight/dsi@latest dsh --sync --zai
+# the long spelling of DSI-2 (what DSI_SLOT=2 fills in for you)
 DSI_PORT=5275 DSH_PORT=3280 GLASS_PORT=19515 npx @deepseek-insight/dsi@latest dsh --sync --zai
 ```
 
@@ -139,9 +193,10 @@ A bare `dsh web` boot (no floor launcher) writes no stamp: that session's glass 
 <summary><strong>Env vars</strong></summary>
 <table>
 <tr><th>What</th><th>Default</th><th>How to move it</th><th>Plain meaning</th></tr>
-<tr><td>DSI page</td><td><code>5174</code> <em>(DSI-1 build; dev pair 5175)</em></td><td><code>DSI_PORT=&lt;n&gt;</code> env var</td><td>the page you open in the browser — slot pair 5x74/5x75</td></tr>
-<tr><td>DSH host</td><td><code>3180</code> <em>(DSI-1)</em></td><td><code>--port &lt;n&gt;</code> or <code>DSH_PORT=&lt;n&gt;</code> env var (flag wins)</td><td>the harness brain of the floor — slot host 3x80</td></tr>
-<tr><td>Browser brain</td><td><code>9515</code></td><td><code>GLASS_PORT=&lt;n&gt;</code> env var</td><td>the MCP endpoint agents use to drive the glass browser</td></tr>
+<tr><td><b>The whole floor</b></td><td><em>(DSI-1)</em></td><td><code>DSI_SLOT=&lt;k&gt;</code> (1–9)</td><td>one digit for a floor on this machine: fills the three ports below from the slot table. Anything you set yourself wins (ADR-0094 D1)</td></tr>
+<tr><td>DSI page</td><td><code>5174</code> <em>(DSI-1 build; dev pair 5175)</em></td><td><code>DSI_PORT=&lt;n&gt;</code> env var</td><td>the page you open in the browser — slot pair 5k74/5k75. The Telegram bot (<code>--tg</code>) follows this port automatically</td></tr>
+<tr><td>DSH host</td><td><code>3180</code> <em>(DSI-1)</em></td><td><code>--port &lt;n&gt;</code> or <code>DSH_PORT=&lt;n&gt;</code> env var (flag wins)</td><td>the harness brain of the floor — slot host 3k80. Point it at ANOTHER floor's host to share that harness</td></tr>
+<tr><td>Browser brain</td><td><code>9515</code></td><td><code>GLASS_PORT=&lt;n&gt;</code> env var, or a full <code>GLASS_BRAIN_URL=&lt;url&gt;</code> when the brain lives on another machine</td><td>the MCP endpoint agents use to drive the glass browser</td></tr>
 <tr><td>Glass chassis</td><td><em>(this machine)</em></td><td><code>GLASS_CHASSIS_URL=&lt;url&gt;</code> env var</td><td>where Shift+click births its visible window — unset means right here</td></tr>
 </table>
 </details>
@@ -193,9 +248,9 @@ DSI_PORT=5171 DSH_PORT=3081 GLASS_CHASSIS_URL=http://192.168.1.9:9525 pnpm dsi d
 <p>The host-side <strong>companion</strong> (<code>dsi-chassis</code>) births each Shift+click glass on a fresh disposable profile — never your real Chrome profile — enforces the same one-conversation-one-glass rule on its side, binds only the address you name (never all interfaces), and bridges CDP back to the floor. When the stamp is set and the companion is down, the panel says so honestly instead of silently falling back to a screenless local launch; unset the stamp and every floor behaves exactly as before.</p>
 </details>
 
-## License
+# License
 
 [Apache-2.0](LICENSE) — Copyright © 2026 [Widi Harsojo](https://www.linkedin.com/in/wharsojo/)
-> OPEN TO WORK
+> OPEN TO WORK (SG_PR)
 
 **Your language.** The interface speaks English, Chinese, Indonesian & Spanish.

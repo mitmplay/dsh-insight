@@ -132,7 +132,9 @@ describe('dsi.mjs source contract (wiring pins)', () => {
     // VERDICT (2026-10-20): source is authoritative — 0bc5949 (Wave 3) threads
     // the --playwright-mcp flag into runSyncedPair as opts; W3.6 inspector-strip
     // contract (extractInspectArgs on the mcp-stripped rest) is unchanged.
-    expect(src.includes('runSyncedPair(hostArgs, mode, inspectExecArgv, { playwrightMcp: withPlaywrightMcp })')).toBe(true);
+    // VERDICT (2026-12-03, ADR-0093 D7): --tg rides the same opts (telegram: withTg);
+    // the mcp contract itself is unchanged.
+    expect(src.includes('runSyncedPair(hostArgs, mode, inspectExecArgv, { playwrightMcp: withPlaywrightMcp, telegram: withTg })')).toBe(true);
   });
 
   it('teardown tolerates a null host (in-process: vite close hook owns the host)', () => {

@@ -2,7 +2,7 @@
 
 Telegram as a simple chat client for DeepSeek Harness agents — text, photos, documents — bridged **through DSI** (ADR-0090, *The Side Door*). The bot is an ordinary HTTP client of the routes the browser already uses (`/api/dsh/*`) plus two guarded additions (`POST /api/dsh/session/:id/file`, `GET /api/dsh/session/:id/turn`). It never talks to the DSH host itself.
 
-- Node-only ESM package, run as its own process beside DSI (ADR-0090 D7). DSI's Vite build does not bundle it; nothing under `src/` imports it.
+- Node-only ESM package, run as its own process beside DSI (ADR-0090 D7). DSI's Vite build does not bundle it; nothing under `src/` imports it. It ships as its **own npm package** — `@deepseek-insight/telegram-bot`, installed on its own (ADR-0093, *The Bot Ships Alone*).
 - One session per Telegram chat, persisted in `~/.dsi/telegram-chats.json` (D4).
 - Replies stream into **one edited message** (≈1 edit/s); long replies split at 4 096 chars; reasoning text is never forwarded (D6).
 - The bot is a *declared citizen of its floor* (ADR-0091, *The Bot Slot*): floor k's bot answers its identity on `GET 127.0.0.1:4k90/`, is started detached by the `dsi-telegram` skill, and is found — never remembered.
@@ -33,12 +33,17 @@ Message [@userinfobot](https://t.me/userinfobot) in Telegram; it replies with yo
 Ask any session on the floor `/dsi-telegram`: bare shows the status table (every floor's bot: running, pid, uptime, upstream), `--on` starts this floor's bot, `--off` stops it. Behind the skill is ONE command (ADR-0091):
 
 ```bash
-pnpm --dir packages/telegram-bot floor <status|on|off> [--slot k]
+dsi-telegram <status|on|off> [--slot k]   # installed (npm i -g) — bare = status
+# in a checkout: pnpm --dir packages/telegram-bot floor <status|on|off> [--slot k]
 ```
+
+There is no `dsi-telegram floor …`: `floor` is only the checkout's pnpm script name — installed, the verb comes first. Both spellings run the same `src/floor-cli.ts` (ADR-0093 D3).
 
 `--on` reads the floor's own `DSI_UI` stamp (every session `bin/dsi.mjs` spawns carries one), derives the slot from it, and spawns the bot **detached** — it outlives the terminal or agent session that started it — logging to `~/.dsi/logs/telegram-bot-<k>.log`. The bot answers its identity on the floor's Telegram port (`GET 127.0.0.1:4k90/` → `{ok, slot, pid, upstream, startedAt, allowCount}`); `--off` reads the pid from there and verifies the process before stopping it. Nothing is typed, remembered or scanned — which is why the skill is preferred over a manual run.
 
 #### Manual run (debugging only)
+
+`pnpm start` runs `node src/index.ts` — plain node, no loader.
 
 ```bash
 cd packages/telegram-bot
@@ -50,6 +55,17 @@ There is **no default DSI_URL**: without it the bot prints one line naming `DSI_
 On start it prints one line: `[telegram-bot] bridging Telegram → <DSI_URL> (…; status: http://127.0.0.1:<4k90>/)` then `[telegram-bot] long-polling — send /id to any chat to see your id`. If the `telegram:` section is missing or half-configured it prints **one** clear line naming the missing keys and exits 1 — never a crash loop.
 
 On start the bot declares this command list to Telegram (setMyCommands), so the client's `/` menu matches this table after the first boot (ADR-0092 D1).
+
+### 5. Install the bot (outside a checkout)
+
+The bot is its own npm package (ADR-0093) — it does **not** come with `@deepseek-insight/dsi`. Install it on its own, then drive it with the same command the skill uses:
+
+```bash
+npm i -g @deepseek-insight/telegram-bot
+dsi-telegram <status|on|off> [--slot k]
+```
+
+In a repo checkout nothing is installed: `pnpm --dir packages/telegram-bot floor <status|on|off> [--slot k]` runs the same `src/floor-cli.ts`. Both spellings need Node >= 22.19 and have **no build step and no `dist/`** — Node strips the TypeScript types itself, so the tarball *is* the source tree (ADR-0093 D2). `--on` works from anywhere on the machine; the slot still comes from the session's `DSI_UI` stamp (or `--slot k`), never from a guess.
 
 ## Commands
 
@@ -77,4 +93,4 @@ pnpm typecheck   # tsc --noEmit, NodeNext + strict
 
 Module map: `slot.ts` (the ONLY home of the port arithmetic — imported by `index.ts` and `floor-cli.ts`), `status-listener.ts` (the identity endpoint), `index.ts` (the bot), `floor-cli.ts` (the one command behind the skill).
 
-Companion docs: ADR-0090 (the bot) and ADR-0091 (the slot) under `dev/architectural-decission/2026-12/`; KB `dev/kb/telegram-bridge.md`.
+Companion docs: ADR-0090 (the bot), ADR-0091 (the slot) and ADR-0093 (the second npm package) under `dev/architectural-decission/2026-12/`; KB `dev/kb/telegram-bridge.md`; `RELEASE.md` for the version history.

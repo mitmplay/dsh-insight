@@ -1,17 +1,25 @@
 {
   "name": "@deepseek-insight/telegram-bot",
   "version": "0.1.0",
-  "private": true,
   "description": "Telegram bridge for DeepSeek Insight — an HTTP client of the existing /api/dsh/* routes plus the two guarded bridge routes (ADR-0090). Node-only; never bundled by DSI's Vite build.",
   "type": "module",
   "engines": {
     "node": ">=22.19"
   },
+  "bin": {
+    "dsi-telegram": "bin/dsi-telegram.mjs"
+  },
+  "files": [
+    "src",
+    "bin",
+    "README.md"
+  ],
   "scripts": {
-    "start": "tsx src/index.ts",
-    "floor": "tsx src/floor-cli.ts",
+    "start": "node src/index.ts",
+    "floor": "node src/floor-cli.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint:package": "publint"
   },
   "dependencies": {
     "grammy": "^1.38.0",
@@ -19,7 +27,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "tsx": "^4.20.0",
+    "publint": "^0.3.25",
     "typescript": "^6.0.3",
     "vitest": "^4.1.9"
   }

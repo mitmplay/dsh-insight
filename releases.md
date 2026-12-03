@@ -1,3 +1,36 @@
+## 0.15.0
+
+Bumped from 0.14.4 — the phone door and the desk that opens itself: Telegram becomes a first-class bridge (`/skills` reaches the host), the bot ships as its own npm package with a launcher flag, the terminal desk is born and opens by itself, the glass gains a third door and learns to be watched, and a floor's ports collapse into one digit.
+
+### Features
+- **Telegram bridge (ADR-0090, aa67e5b5 → 704a46f0)** — a Node bot beside DSI bridges Telegram through the existing `/api/dsh/*` routes plus two bearer-guarded additions (`POST …/file`, `GET …/turn`); one edited message per reply, attachments landed under `.telegram-inbox/`; the template ships the `telegram:` section with empty secrets (15ca7589). Fix in-wave: `+server.ts` must export only handlers — helper exports 500'd both routes live (71e26f0a).
+- **The bot slot (ADR-0091, 46f2099e → 1e3c237e)** — floor *k*'s bot answers its identity on `4k90`, is started detached by the ONE `floor` command behind the `/dsi-telegram` skill (stamp-derived slot, verified `--off`), never scanned, never remembered; 4190 is a WHATWG-blocked port for `fetch()` (amendment).
+- **Declared menu + skill door (ADR-0092, f4ae7b9c → f56d0480)** — `commands.ts` is the one list (menu push at boot, unknown-command hint, README pinned by test); `/skills` lists the host catalog or forwards `/skills <name> [args]` as a prompt; operator-confirmed live.
+- **The bot ships alone (ADR-0093, dcd065c7 → 09adfbb6)** — `@deepseek-insight/telegram-bot` is a second npm package: tarball = source tree (Node ≥ 22.19 strips types, no `tsx`, no `dist`), bin `dsi-telegram <status|on|off>`, `floor on` spawns plain `node src/index.ts` (legacy `--import tsx` lines still verified for `--off`); publish gates `npm pack --dry-run` + publint + bin dry run; live DoD: tarball run, slot-1 restart, `getMyCommands` 7 rows, operator `/skills`.
+- **`--tg` opens the door from the launcher (ADR-0093 D7, 7b9ba191)** — `dsi dsh --sync --tg` / `web --tg` installs the bot package when missing, checks `~/.dsi/settings.yaml → telegram:` (incomplete → one warning, no bot), starts this floor's bot once the page answers; `--tg` never reaches the host. 14 tests.
+- **`DSI_SLOT=k` (ADR-0094, a90da316)** — one digit fills a floor's three ports (`5k74/5k75 · 3k80 · 9515+10000·(k−1)`); explicit `DSI_PORT/DSH_PORT/GLASS_PORT` always win (shared host, VM brain are legal breaks); a bad slot exits 64 before boot. 8 tests.
+- **The desk that opens itself (654a6cb2 → 8e70cbe8)** — the page hears terminal births (`/api/browser/events`) and opens the desk itself; headless split (D5) lets a session be minted with a desk intent (`new-tab`/`split-down`); born-only SSE refcount.
+- **The glass's third door (ba51493a → 4ccb372a)** — a command route + owner lookup so a glass panel can be born from a prompt (`glass-url` two-call recipe, D5); e2e born-panel 3/3.
+- **The glass must be watchable (ADR-0087, 222bf572)** — birth translation + visibility receipt: a born panel is visible where the owner looks, with a receipt.
+- **The floor that starves its own sockets (ADR-0088, 8130965b, 330a837e)** — one wire, one glass, honest visibility; resolver negative-cache TTL so a brand-new session is no longer cached as ownerless.
+- **Slot ledger (ADR-0089, bdc1ed77, ca35cc94)** — stamp-only glass seam (`DSI_UI`/`GLASS_BRAIN_URL`), driver self-summon; DSI-1 host default 3080 → 3180 across config, launcher, in-process plugin, bounce guard, Port Ledger.
+
+### Bug fixes
+- **Launcher forwarded no host slot (968a14ac)** — ADR-0089 D1 moved the UI's dial port but never told the spawned `dsh web` child where to stand ("fetch failed" with the host up, EADDRINUSE with 3080 held); the resolved slot is forwarded unless the operator passed `--port`. RCA: diagnosis regression-first.
+- **Cold-wire gate never awaited (fcbf0e5b)** — `whenFloorWireOpen` existed and was imported but not awaited; a gate-less first cold load lost the reply to the wire re-open gap and rendered a live session as reaped (A/B: gated fixes both). Process RCA filed.
+- **`defaultSh` dropped the env of `dsi-telegram on` (7b9ba191)** — caught by svelte-check's JSDoc pass on the new `--tg` module, fixed in the same commit.
+
+### Sub-packages
+- telegram-bot 0.1.0 — first release (ADR-0093; unpublished until now, so the version absorbs its own post-spec commits). Installed by `--tg`, unpinned; published separately.
+- container-base 0.3.4 — unchanged this release (no commits under `packages/container-base/`); the root range `^0.3.4` already covers it.
+
+### Docs & skills
+- README rewritten as one document for a newcomer: TL;DR, honest Telegram setup (`--tg` is not zero-config), *Ports & the browser brain* as a four-setup guide (12f81e59, b800b963).
+- `dsi-bump-up` releases the three independent packages in one ritual, with the caret-range check for container-base MINORs and the operator-gated publish order (dd910dc5).
+- `dsi-telegram` skill names both spellings (`dsi-telegram …` installed, `pnpm floor` in a checkout) and is mirrored to `~/.agents/skills` (45e25d18).
+
+**Operator-gated publishes, in order:** `packages/telegram-bot` → `packages/container-base` (unchanged — skip) → root.
+
 ## 0.14.4
 
 Bumped from 0.14.3 — the local-model era closes and the browser lane hardens: the strata-local provider retires from the bootstrap, the `.dsi` preset becomes `dsi-preset` with a `local-chat-preset` sibling, DSH tracks 0.2.3-alpha.3, the GLM-5.4 thinking effort gets a cap, three a11y ink fixes land, and the browser-driver dispatch is written down.

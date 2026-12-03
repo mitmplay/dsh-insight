@@ -359,9 +359,10 @@ export function defaultEffects(env: NodeJS.ProcessEnv = process.env): FloorEffec
 			mkdirSync(dirname(plan.logPath), { recursive: true });
 			const fd = openSync(plan.logPath, 'a');
 			writeSync(fd, `\n--- floor on ${new Date().toISOString()} (slot ${plan.slot}, upstream ${plan.upstream}) ---\n`);
-			// One node process, no wrapper: its pid IS the bot process.pid, and the absolute
-			// entry path puts "telegram-bot" and "src/index.ts" on its command line for --off.
-			const child = spawn(process.execPath, ['--import', 'tsx', join(PKG_ROOT, 'src', 'index.ts')], {
+			// One node process, no wrapper — plain node, Node >= 22.19 strips types (ADR-0093 D2/D4):
+			// its pid IS the bot process.pid, and the absolute entry path puts "telegram-bot" and
+			// "src/index.ts" on its command line for --off, in a checkout and in an installed package alike.
+			const child = spawn(process.execPath, [join(PKG_ROOT, 'src', 'index.ts')], {
 				cwd: PKG_ROOT,
 				detached: true, // ppid 1: the bot outlives this session (D4)
 				stdio: ['ignore', fd, fd],

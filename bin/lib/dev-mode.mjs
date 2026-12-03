@@ -28,7 +28,7 @@ export function parseDevArg(rest) {
 	let mode = 'build';
 	for (let i = 0; i < rest.length; i++) {
 		const arg = rest[i];
-		if (arg === '--zai' || arg === '--ov') continue; // dsi-side, stripped (pre-existing contract)
+		if (arg === '--zai' || arg === '--ov' || arg === '--tg') continue; // dsi-side, stripped (pre-existing contract)
 		if (arg === '--dev') {
 			const next = rest[i + 1];
 			if (next && DEV_VALUES.has(next)) {

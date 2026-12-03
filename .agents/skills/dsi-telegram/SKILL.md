@@ -5,15 +5,15 @@ description: The floor's Telegram bot as a declared citizen (ADR-0091 The Bot Sl
 
 # dsi-telegram — status · on · off
 
-Companions: ADR-0091 (`dev/architectural-decission/2026-12/`) for WHY the bot has a slot; ADR-0090 for the bot itself; KB `dev/kb/telegram-bridge.md` for day to day. This skill is the DO-path: one command, read its output verbatim.
+Companions: ADR-0091 (`dev/architectural-decission/2026-12/`) for WHY the bot has a slot; ADR-0090 for the bot itself; ADR-0093 for the bot as its own npm package (two spellings, one command); KB `dev/kb/telegram-bridge.md` for day to day. This skill is the DO-path: one command, read its output verbatim.
 
 ## The one recipe
 
 ```bash
-pnpm --dir packages/telegram-bot floor <status|on|off> [--slot k]
+dsi-telegram <status|on|off> [--slot k]
 ```
 
-Run it from the repo root (any session the floor spawned is already in it — `deepseek-insight/`). Bare `floor` = `status`.
+Installed (npm): `dsi-telegram …` from anywhere. Inside the DSI repo checkout: `pnpm --dir packages/telegram-bot floor …` from the repo root. Both spellings run the same `floor-cli.ts` (ADR-0093 D3). If neither is on this machine, the operator installs the package: `npm i -g @deepseek-insight/telegram-bot`. Bare = `status`. The table below writes `floor …` — read it as whichever spelling this machine has; never detect the layout in a command line, just run the one that is installed and read its output.
 
 | The operator says | You run |
 |---|---|

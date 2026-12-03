@@ -108,6 +108,24 @@ describe('isBotCommand / parseStatusBody — what counts as the bot (D5)', () =>
 		expect(isBotCommand(null)).toBe(false);
 	});
 
+	// ADR-0093 D4: the bot is spawned by plain node in both layouts, so --off must
+	// recognise both; a bot started BEFORE the swap (legacy loader line) still counts (1.2-T c).
+	it('the loader-free spawn line counts in the installed layout and the checkout layout; the floor-cli line does not (ADR-0093 D4)', () => {
+		const installed = 'node /Users/x/.nvm/versions/node/v26.12.1/lib/node_modules/@deepseek-insight/telegram-bot/src/index.ts';
+		const checkout = 'node /Users/x/agentic-ai/deepseek-insight/packages/telegram-bot/src/index.ts';
+		expect(isBotCommand(installed)).toBe(true);
+		expect(isBotCommand(checkout)).toBe(true);
+		expect(isBotCommand(`node ${installed.replace('/src/index.ts', '/src/floor-cli.ts')} off`)).toBe(false);
+		expect(isBotCommand(BOT_CMD)).toBe(true); // legacy loader line from a pre-swap bot
+	});
+
+	it('source gate — floor-cli.ts spawns the bot without a loader (ADR-0093 D2/D4)', () => {
+		const src = readFileSync(join(import.meta.dirname, '..', 'src', 'floor-cli.ts'), 'utf8');
+		expect(src).not.toMatch(/--import/);
+		expect(src).not.toMatch(/\btsx\b/);
+		expect(src).toMatch(/spawn\(process\.execPath, \[join\(PKG_ROOT, 'src', 'index\.ts'\)\]/);
+	});
+
 	it('only the exact identity body is a status; anything else is foreign', () => {
 		expect(parseStatusBody(JSON.stringify(body(4242)))).toEqual(body(4242));
 		expect(parseStatusBody(JSON.stringify(body(4242, { slot: null })))).toMatchObject({ slot: null });

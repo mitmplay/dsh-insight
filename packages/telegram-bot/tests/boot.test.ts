@@ -12,11 +12,11 @@ import { pushCommandMenu } from '../src/index.ts';
 
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** Boot the real entry (tsx, child process) against a tmp settings file; never reaches Telegram. */
+/** Boot the real entry (node, child process — native type stripping, ADR-0093 D2) against a tmp settings file; never reaches Telegram. */
 function boot(env: Record<string, string | undefined>): { code: number | null; stdout: string; stderr: string } {
 	const settingsPath = join(mkdtempSync(join(tmpdir(), 'tg-boot-')), 'settings.yaml');
 	writeFileSync(settingsPath, 'telegram:\n  botToken: "1:abc"\n  allowUserIds: [42]\n  token: deadbeef\n');
-	const r = spawnSync(join(pkgRoot, 'node_modules', '.bin', 'tsx'), ['src/index.ts'], {
+	const r = spawnSync(process.execPath, ['src/index.ts'], {
 		cwd: pkgRoot,
 		env: { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? '', DSI_CONFIG_PATH: settingsPath, ...env },
 		encoding: 'utf8',

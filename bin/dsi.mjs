@@ -46,6 +46,8 @@ import { ensureGlassBrowser } from './lib/glass-browser-bootstrap.mjs';
 import { acquireFloorLock, releaseFloorLock } from './lib/floor-lock.mjs';
 import { wireFloorTeardown } from './lib/floor-teardown.mjs';
 import { sweepOrphans } from './lib/floor-sweep.mjs';
+import { ensureTelegramBot, startTelegramBot } from './lib/telegram-door.mjs';
+import { applySlotSugar } from './lib/slot-sugar.mjs';
 
 // Layman-facing help: wrapped near 76 columns, continuation lines indented,
 // the recommended one-liner first. --zai is optional on purpose — no GLM
@@ -70,6 +72,11 @@ const USAGE = [
 	'',
 	'      npx @deepseek-insight/dsi@latest dsh --sync',
 	'',
+	'      DSI_SLOT=<k>  one digit for the whole floor (ADR-0094 D1): fills',
+	'              DSI_PORT=5k74/5k75, DSH_PORT=3k80, GLASS_PORT=9515+10000·(k-1).',
+	'              Any port you set yourself wins — a shared host or a brain',
+	'              on another machine is a legal break of the pattern.',
+	'',
 	'      --token <token>',
 	'               store the dsh launch token as dsh.authToken in',
 	'               ~/.dsi/settings.yaml, then serve',
@@ -86,6 +93,10 @@ const USAGE = [
 	'      --ov    install the OpenViking memory plugin into the active dsh',
 	'              profile (dsh plugin ... add). Client only — the memory',
 	'              server itself is set up separately (dsi-ov-setup skill)',
+	'      --tg    install the Telegram bot package (@deepseek-insight/telegram-bot)',
+	'              when it is missing, then start this floor\'s bot once the page',
+	'              answers (ADR-0093 D7). Needs the telegram: section in',
+	'              ~/.dsi/settings.yaml — incomplete → one warning, no bot',
 	'      --plugin <add|remove> <pkg> [--profile <p>]',
 	'              run the dsh plugin command, then bounce the floor:',
 	'              killOrphans + token re-sync + re-serve (The Plugin Rack',
@@ -199,6 +210,9 @@ if (command === 'dsh') {
 		const rest = process.argv.slice(4);
 		const withZai = rest.includes('--zai');
 		const withOv = rest.includes('--ov');
+		// ADR-0093 D7 (--tg): install the bot package before anything boots (so
+		// the operator watches the install), start the bot after the page answers.
+		const withTg = rest.includes('--tg');
 		// The Glass Browser (ADR-0029 D7, amendment A6 D7c): --playwright-mcp
 		// opts ANY floor into the in-process MCP brain — a dsi-side flag,
 		// stripped before the host spawn (dsh web would refuse it) and carried
@@ -213,6 +227,7 @@ if (command === 'dsh') {
 		}
 		if (withZai) addZaiProvider();
 		if (withOv) runOvPlugin();
+		if (withTg) ensureTelegramBot();
 		runSkillsMirror();
 		applyDshPathSugar();
 		applyDshVersionSugar();
@@ -232,7 +247,10 @@ if (command === 'dsh') {
 		const { mode, rest: hostArgs0 } = parseDevArg(restNoMcp);
 		// D7: inspector flags ride the vite child's execArgv, never the host.
 		const { rest: hostArgs, execArgv: inspectExecArgv } = extractInspectArgs(hostArgs0);
-		runSyncedPair(hostArgs, mode, inspectExecArgv, { playwrightMcp: withPlaywrightMcp });
+		// DSI_SLOT (ADR-0094 D1): fill the floor's three ports from one digit —
+		// after the mode is known (build → 5k74, dev → 5k75), before the pair reads them.
+		if (!applySlotSugar(mode)) process.exit(64);
+		runSyncedPair(hostArgs, mode, inspectExecArgv, { playwrightMcp: withPlaywrightMcp, telegram: withTg });
 	} else if (flag === '--plugin' || flag === '--plugin-restart') {
 		// The Plugin Rack ADR (2026-09-27, D3/D5): the dsh CLI is the writer,
 		// dsi owns the bounce. Install/remove delegates to the launcher rule
@@ -640,6 +658,11 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 		if (!up) console.log(`dsi dsh: host port ${hostPort} not listening after the wait — opening the page anyway; refresh once the host prints its URL`);
 		openBrowser(`http://localhost:${uiPort}/`, 0);
 	});
+	// ADR-0093 D7 (--tg): the bot dials the page, so it starts only after the
+	// page answers — the stamp names this floor (5174 build / 5175 dev → slot 1).
+	if (opts.telegram === true) {
+		void waitPortListening(uiPort, 60_000).then((up) => startTelegramBot({ uiPort, pageUp: up }));
+	}
 	// ADR-0082 D1 (The Loud Floor): every child exit SPEAKS — role, pid,
 	// exit code or signal — before the sibling dies; our own signal forward
 	// speaks too. The lock releases via the process 'exit' handler above.
@@ -1005,6 +1028,7 @@ if (command === 'web') {
 	const withZai = rest.includes('--zai');
 	const withDev = rest.includes('--dev');
 	const withOv = rest.includes('--ov');
+	const withTg = rest.includes('--tg');
 	const tokenIdx = rest.indexOf('--token');
 	let token;
 	if (tokenIdx !== -1) {
@@ -1015,7 +1039,7 @@ if (command === 'web') {
 		}
 	}
 	const unknown = rest.filter((arg, i) =>
-		arg !== '--zai' && arg !== '--ov' && arg !== '--dev'
+		arg !== '--zai' && arg !== '--ov' && arg !== '--dev' && arg !== '--tg'
 		&& arg !== '--token' && !(tokenIdx !== -1 && i === tokenIdx + 1)
 	);
 	if (unknown.length > 0) {
@@ -1025,9 +1049,16 @@ if (command === 'web') {
 	}
 	if (withZai) addZaiProvider();
 	if (withOv) runOvPlugin();
+	if (withTg) ensureTelegramBot();
+	if (!applySlotSugar(withDev ? 'pair' : 'build')) process.exit(64);
 	if (token !== undefined) setDshAuthToken(token);
 	runSkillsMirror();
 	const child = withDev ? startDsiDevServer() : startDsiServer();
+	// ADR-0093 D7 (--tg): same contract as the pair — the bot follows the page.
+	if (withTg) {
+		const uiPort = process.env.DSI_PORT ?? (withDev ? '5175' : '5174');
+		void waitPortListening(Number(uiPort), 60_000).then((up) => startTelegramBot({ uiPort, pageUp: up }));
+	}
 	// Same browser-follows-the-UI contract as the pair (runSyncedPair): open
 	// the default browser at the serving port — --dev's Vite server takes
 	// 5175, the built server 5174; PORT/HOST overrides apply.
