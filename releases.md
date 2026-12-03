@@ -1,3 +1,14 @@
+## 0.15.1
+
+Bumped from 0.15.0 — the patch writer learns the house dialect: `--zai` no longer prints `YAMLWarning: Unresolved tag` on every launch and no longer strips the browse bridge's `!!js` tag when it has to write (The Packaged Insight, amendment 2026-12-03, D11–D13; RCA `dev/kb/rca/2026-12-03 - RCA — The Guest Writer That Forgot the House Dialect`).
+
+### Bug fixes
+- **One dialect module (D11)** — `bin/lib/cordis-dialect.mjs` mirrors DSH Include's `yamlOptions` (core schema + the `tag:yaml.org,2002:js` custom tag) and is the only `bin/` file that spells the tag; `addZaiProvider` imports `parsePatchDocument` from it. The warning is gone because the tag is *taught*, not muted. Pinned by `tests/unit/dsi-cordis-dialect.test.ts` (6) and the structural pins in `tests/unit/dsi-cli.test.ts` ("the patch dialect lives in one module (D11)", +4).
+- **Edit the document, never re-print the values (D12)** — `addZaiProvider` moved from `parse` → mutate → `stringify` to `parseDocument` → in-place `add`/`setIn` on the nodes DSI owns → `doc.toString()`. Untouched lines (tags, quotes, comments, foreign tags like `!!weird`) come out byte-for-byte; the no-write path leaves the file's bytes untouched. Pinned by the D13 text-proof fixture in `tests/unit/dsi-zai-patch.test.ts` ("dialect-faithful write (D12/D13)", 13 → 14) — asserted on the written TEXT, never a `yaml.parse` read-back.
+
+### Sub-packages
+- container-base — unchanged this release; telegram-bot — unchanged this release.
+
 ## 0.15.0
 
 Bumped from 0.14.4 — the phone door and the desk that opens itself: Telegram becomes a first-class bridge (`/skills` reaches the host), the bot ships as its own npm package with a launcher flag, the terminal desk is born and opens by itself, the glass gains a third door and learns to be watched, and a floor's ports collapse into one digit.

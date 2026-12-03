@@ -4,7 +4,7 @@
  * wiring is pinned structurally (source order + syntax) plus a help smoke.
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
@@ -79,6 +79,46 @@ describe('dsi.mjs — --zai writes the profile patch, not legacy settings.yaml (
 		const zaiHelp = cli.indexOf('--zai    bootstrap the GLM');
 		const helpSlice = cli.slice(zaiHelp, zaiHelp + 200);
 		expect(helpSlice).toContain('cordis.patch.yml');
+	});
+});
+
+describe('the patch dialect lives in one module (D11)', () => {
+	// Structural pins on file TEXT — bin/dsi.mjs executes at import and the
+	// proof of "no bare yaml parse of the patch" is a property of the source.
+	const zaiPatch = readFileSync(join(repoRoot, 'bin', 'lib', 'zai-patch.mjs'), 'utf-8');
+	const dialect = readFileSync(join(repoRoot, 'bin', 'lib', 'cordis-dialect.mjs'), 'utf-8');
+
+	it('(a) zai-patch.mjs imports parsePatchDocument from the dialect module and calls it', () => {
+		expect(zaiPatch).toContain("from './cordis-dialect.mjs'");
+		expect(zaiPatch).toContain('parsePatchDocument(');
+	});
+
+	it('(b) zai-patch.mjs has no value re-print and no muted warning (D11 rejected / D12)', () => {
+		expect(zaiPatch).not.toMatch(/\bstringify\(/);
+		expect(zaiPatch).not.toContain('logLevel');
+		expect(zaiPatch).not.toContain('logWarn');
+		expect(zaiPatch).not.toContain("removeAllListeners('warning')");
+	});
+
+	it('(c) cordis-dialect.mjs carries the tag and the core schema, mirroring Include', () => {
+		expect(dialect).toContain('tag:yaml.org,2002:js');
+		expect(dialect).toContain("schema: 'core'");
+	});
+
+	it('(d) no file under bin/ but cordis-dialect.mjs spells 2002:js', () => {
+		const binRoot = join(repoRoot, 'bin');
+		const offenders = readdirSync(binRoot, { recursive: true, encoding: 'utf-8' })
+			.filter((rel) => typeof rel === 'string' && !rel.split(/[\\/]/).includes('node_modules'))
+			.map((rel) => join(binRoot, rel))
+			.filter((abs) => {
+				try {
+					return readFileSync(abs, 'utf-8').includes('2002:js');
+				} catch {
+					return false; // a directory or non-text entry
+				}
+			})
+			.filter((abs) => !abs.endsWith('cordis-dialect.mjs'));
+		expect(offenders).toEqual([]);
 	});
 });
 

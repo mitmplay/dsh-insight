@@ -12,7 +12,10 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { parse, stringify } from 'yaml';
+import Y from 'yaml';
+import { parsePatchDocument } from './cordis-dialect.mjs';
+
+const { YAMLSeq, YAMLMap } = Y;
 
 export class ZaiPatchError extends Error {}
 
@@ -88,38 +91,52 @@ function isRecord(value) {
  *  Returns { added, path } — added lists the dotted keys newly written.
  *  @param {string | undefined} target explicit patch path (tests); default zaiPatchPath() */
 export function addZaiProvider(target = zaiPatchPath()) {
-	let entries = [];
+	// Read the file as a DOCUMENT in Include's dialect (D11/D12): the tree keeps
+	// every tag, quote and comment the operator wrote — including tags DSI has
+	// not met — and only the nodes DSI owns are edited in place. Never re-print
+	// the values: the value path normalises the whole file on every write.
+	let doc;
 	if (existsSync(target)) {
-		let parsed;
-		try {
-			parsed = parse(readFileSync(target, 'utf-8'));
-		} catch (error) {
-			const message = /** @type {any} */ (error)?.message ?? error;
+		doc = parsePatchDocument(readFileSync(target, 'utf-8'));
+		if (doc.errors.length > 0) {
+			const message = /** @type {any} */ (doc.errors[0])?.message ?? doc.errors[0];
 			throw new ZaiPatchError(`cannot parse ${target}: ${message}`);
 		}
-		if (!Array.isArray(parsed) || parsed.some((row) => !isRecord(row))) {
+		// An empty file or one holding only comments parses to null contents:
+		// treat it as an empty sequence and add both entries.
+		if (doc.contents === null) doc.contents = new YAMLSeq();
+		if (!(doc.contents instanceof YAMLSeq) || doc.contents.items.some((row) => !(row instanceof YAMLMap))) {
 			throw new ZaiPatchError(`${target} is not a Cordis patch array of entries`);
 		}
-		entries = parsed;
+	} else {
+		doc = parsePatchDocument('');
+		doc.contents = new YAMLSeq();
 	}
+	// Narrowed above at runtime: a YAMLSeq whose every item is a YAMLMap.
+	const seq = /** @type {InstanceType<typeof YAMLSeq<InstanceType<typeof YAMLMap>>>} */ (doc.contents);
 
 	const added = [];
 
+	// Idempotence reads (D10) are value-level: the operator's entry wins.
+	const entries = /** @type {{ id?: unknown; config?: unknown }[]} */ (doc.toJS());
+
 	// llm-pi-ai — create the entry when absent, merge zai when its provider map lacks it.
-	let llm = entries.find((row) => row.id === 'llm-pi-ai');
-	if (!isRecord(llm)) {
-		llm = { id: 'llm-pi-ai', name: LLM_ENTRY_NAME, config: {} };
-		entries.push(llm);
+	let llmNode = seq.items.find((row) => row.get('id') === 'llm-pi-ai');
+	if (!llmNode) {
+		// createNode per add: a fresh node each time, so a shared value object
+		// never prints an anchor/alias, and the item is a real YAMLMap for setIn.
+		seq.add(doc.createNode({ id: 'llm-pi-ai', name: LLM_ENTRY_NAME, config: {} }));
+		llmNode = seq.items[seq.items.length - 1];
 	}
-	if (!isRecord(llm.config)) llm.config = {};
-	if (!isRecord(llm.config.providers)) llm.config.providers = {};
-	if (!isRecord(llm.config.providers.zai)) {
-		llm.config.providers.zai = ZAI_PROVIDER.providers.zai;
+	const llm = entries.find((row) => row.id === 'llm-pi-ai');
+	const zaiPresent = isRecord(llm) && isRecord(llm.config) && isRecord(llm.config.providers) && isRecord(llm.config.providers.zai);
+	if (!zaiPresent) {
+		llmNode.setIn(['config', 'providers', 'zai'], ZAI_PROVIDER.providers.zai);
 		added.push('llm-pi-ai.providers.zai');
 	}
 	// agent-default-model — the entry IS the setting; absent means unset.
 	if (!entries.some((row) => row.id === 'agent-default-model')) {
-		entries.push({ id: 'agent-default-model', name: MODEL_ENTRY_NAME, config: ZAI_DEFAULT_MODEL });
+		seq.add(doc.createNode({ id: 'agent-default-model', name: MODEL_ENTRY_NAME, config: ZAI_DEFAULT_MODEL }));
 		added.push('agent-default-model');
 	}
 
@@ -129,7 +146,7 @@ export function addZaiProvider(target = zaiPatchPath()) {
 
 	mkdirSync(path.dirname(target), { recursive: true });
 	const temp = `${target}.${process.pid}.tmp`;
-	writeFileSync(temp, stringify(entries), 'utf-8');
+	writeFileSync(temp, doc.toString().replace(/\n*$/, '\n'), 'utf-8');
 	renameSync(temp, target);
 	return { added, path: target };
 }
