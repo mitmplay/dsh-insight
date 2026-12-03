@@ -57,6 +57,7 @@ Bumped from {prev-vrelease} — <one-line theme>.
 - telegram-bot 0.1.0 → 0.1.1 — <one line> (installed by `--tg`, unpinned)
 ```
 
+- PREPEND with a patch/edit anchored on the current first `## ` heading — never read the file and write it back whole (2026-12-03: a partial read truncated 926 lines of history in 635601ec; repaired in 03a1093b). After writing: `grep -c '^## '` must be old count + 1, and `git diff --stat` must show insertions only.
 - Drop a heading with no entries. Bullets cover EVERYTHING after {prev-vrelease}: commits, uncommitted work, and user-visible release edits (the version bump itself is not a bullet).
 - Name regression tests added with the work; the tests are the proof.
 - The *Sub-packages* heading lists only the packages this run bumps (step 2.5).
