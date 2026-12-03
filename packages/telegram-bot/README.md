@@ -37,13 +37,13 @@ dsi-telegram <status|on|off> [--slot k]   # installed (npm i -g) — bare = stat
 # in a checkout: pnpm --dir packages/telegram-bot floor <status|on|off> [--slot k]
 ```
 
-There is no `dsi-telegram floor …`: `floor` is only the checkout's pnpm script name — installed, the verb comes first. Both spellings run the same `src/floor-cli.ts` (ADR-0093 D3).
+There is no `dsi-telegram floor …`: `floor` is only the checkout's pnpm script name — installed, the verb comes first. Both spellings run the same `floor-cli`, compiled to `dist/` (ADR-0093 D3).
 
 `--on` reads the floor's own `DSI_UI` stamp (every session `bin/dsi.mjs` spawns carries one), derives the slot from it, and spawns the bot **detached** — it outlives the terminal or agent session that started it — logging to `~/.dsi/logs/telegram-bot-<k>.log`. The bot answers its identity on the floor's Telegram port (`GET 127.0.0.1:4k90/` → `{ok, slot, pid, upstream, startedAt, allowCount}`); `--off` reads the pid from there and verifies the process before stopping it. Nothing is typed, remembered or scanned — which is why the skill is preferred over a manual run.
 
 #### Manual run (debugging only)
 
-`pnpm start` runs `node src/index.ts` — plain node, no loader.
+`pnpm start` runs `node dist/index.js` (after `pnpm build`) — plain node, no loader.
 
 ```bash
 cd packages/telegram-bot
@@ -65,7 +65,7 @@ npm i -g @deepseek-insight/telegram-bot
 dsi-telegram <status|on|off> [--slot k]
 ```
 
-In a repo checkout nothing is installed: `pnpm --dir packages/telegram-bot floor <status|on|off> [--slot k]` runs the same `src/floor-cli.ts`. Both spellings need Node >= 22.19 and have **no build step and no `dist/`** — Node strips the TypeScript types itself, so the tarball *is* the source tree (ADR-0093 D2). `--on` works from anywhere on the machine; the slot still comes from the session's `DSI_UI` stamp (or `--slot k`), never from a guess.
+In a repo checkout nothing is installed: `pnpm --dir packages/telegram-bot floor <status|on|off> [--slot k]` builds `dist/` (tsc, about a second) and runs the same `floor-cli`. The npm tarball ships **compiled JavaScript in `dist/`** — Node strips TypeScript types itself inside the checkout, but **refuses to do so for any file under `node_modules`** (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`), which is why 0.1.0 could not start from a global install and 0.1.1 ships `dist/` (ADR-0093 D2 as amended). `pnpm publish` runs the whole ritual by itself: `prepack` builds, `prepublishOnly` = typecheck → test → publint. `--on` works from anywhere on the machine; the slot still comes from the session's `DSI_UI` stamp (or `--slot k`), never from a guess.
 
 ## Commands
 

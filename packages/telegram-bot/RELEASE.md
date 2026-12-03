@@ -1,5 +1,14 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.1.1
+
+Patch (2026-12-03): **the 0.1.0 tarball could not start from an npm install.** `npx @deepseek-insight/dsi@latest dsh --sync --tg` installed the bot globally, then `dsi-telegram on` died with `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING` — Node strips TypeScript types itself, but **refuses for any file under `node_modules`**, unconditionally, on every Node version. 0.1.0's D2 ("the tarball is the source tree") and D4 ("spawns src/index.ts, works from an npm install") were both false for an installed package; they held only in the checkout, where the path has no `node_modules`. The floor itself booted (the `--tg` door never blocks on the bot), so the symptom was a silent no-bot floor. Publish stays **operator-gated**.
+
+- **D2 (amended)** — the tarball ships **compiled JavaScript in `dist/`**, built by `tsc -p tsconfig.build.json` (`rewriteRelativeImportExtensions` turns the source's `.ts` imports into `.js`; the checkout keeps running `src/*.ts` on Node's own stripping for tests and typecheck). `files` = `dist`, `bin`, `README.md` — `src/` stays out.
+- **D4 (amended)** — `floor on` spawns `process.execPath <PKG_ROOT>/dist/index.js`; the `--off` pid check accepts `dist/index.js` **or** `src/index.ts`, so a 0.1.0 bot still running from a source tree can be retired by the 0.1.1 CLI.
+- **D7 (new) — package.json owns the publish ritual**, so no release can forget the build: `prepack` = `pnpm run build`; `prepublishOnly` = `pnpm typecheck && pnpm test && pnpm lint:package`; `test` builds first; the checkout spelling `pnpm floor` builds then runs `dist/floor-cli.js`. Both spellings (`dsi-telegram` bin and `pnpm floor`) now run the same compiled file.
+- Pinned by tests: `tests/publish/manifest.test.ts` (dist in the pack list, src out, the ritual scripts) and the new `tests/publish/install.test.ts` — unpacks the real tarball under a `node_modules` path and runs its bin on plain node (the exact 0.1.0 failure, zero network).
+
 ## 0.1.0
 
 First publish, created for ADR-0093 (*The Bot Ships Alone*, 2026-12-03). Publish is **operator-gated** — never run from an agent turn. The agent's gates are `npm pack --dry-run --json`, `publint` (`pnpm lint:package`) and the bin dry run, all pinned by `tests/publish/`.
@@ -10,4 +19,3 @@ First publish, created for ADR-0093 (*The Bot Ships Alone*, 2026-12-03). Publish
 - D4 — `floor on` spawns `process.execPath <PKG_ROOT>/src/index.ts` with no loader flags, so it works from an npm install as well as a checkout; `--off`'s pid verification is untouched.
 - D5 — own semver from 0.1.0, recorded in this file; the first `## ` heading is pinned to `package.json` by test (the container-base 0.3.3 lesson).
 - D6 — the `dsi-telegram` skill names both spellings in prose; there is no layout detection in a command line.
-

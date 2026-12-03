@@ -140,12 +140,17 @@ export function parseStatusBody(text: string): StatusBody | null {
 
 /**
  * D5 — the only pid we may signal: `ps -o command= -p <pid>` must contain
- * "telegram-bot" AND "src/index.ts" (the entry is spawned by absolute path, so it does).
+ * "telegram-bot" AND the entry path "dist/index.js" (spawned by absolute path, so it does;
+ * "src/index.ts" also qualifies — a 0.1.0 bot still running from the source tree, 0.1.1 RELEASE D4).
  * floor-cli itself is excluded so the CLI can never qualify as the bot.
  */
 export function isBotCommand(command: string | null | undefined): boolean {
 	if (!command) return false;
-	return command.includes('telegram-bot') && command.includes('src/index.ts') && !command.includes('floor-cli');
+	return (
+		command.includes('telegram-bot') &&
+		(command.includes('dist/index.js') || command.includes('src/index.ts')) &&
+		!command.includes('floor-cli')
+	);
 }
 
 export interface FloorEffects {
@@ -359,10 +364,11 @@ export function defaultEffects(env: NodeJS.ProcessEnv = process.env): FloorEffec
 			mkdirSync(dirname(plan.logPath), { recursive: true });
 			const fd = openSync(plan.logPath, 'a');
 			writeSync(fd, `\n--- floor on ${new Date().toISOString()} (slot ${plan.slot}, upstream ${plan.upstream}) ---\n`);
-			// One node process, no wrapper — plain node, Node >= 22.19 strips types (ADR-0093 D2/D4):
+			// One node process, no wrapper — plain node on the COMPILED entry (0.1.1 RELEASE D4; Node
+			// refuses to strip types under node_modules, so an installed package cannot run src/*.ts):
 			// its pid IS the bot process.pid, and the absolute entry path puts "telegram-bot" and
-			// "src/index.ts" on its command line for --off, in a checkout and in an installed package alike.
-			const child = spawn(process.execPath, [join(PKG_ROOT, 'src', 'index.ts')], {
+			// "dist/index.js" on its command line for --off, in a checkout and in an installed package alike.
+			const child = spawn(process.execPath, [join(PKG_ROOT, 'dist', 'index.js')], {
 				cwd: PKG_ROOT,
 				detached: true, // ppid 1: the bot outlives this session (D4)
 				stdio: ['ignore', fd, fd],

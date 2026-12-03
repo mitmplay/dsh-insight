@@ -6,22 +6,22 @@ import { describe, expect, it } from 'vitest';
 
 const PKG_DIR = join(import.meta.dirname, '../..');
 
-// Task 1.1-T (ADR-0093 D1/D2/D3/D5): the publish contract is machine-checked —
-// the tarball IS the source tree (Node >= 22.19 strips types), the bin is the shim,
-// and nothing under tests/ or node_modules/ rides along.
+// Task 1.1-T (ADR-0093 D1/D2/D3/D5, amended by 0.1.1): the publish contract is machine-checked —
+// the tarball ships COMPILED dist/ (Node refuses to strip types under node_modules), the bin is the
+// shim, package.json owns the publish ritual, and nothing under tests/ or node_modules/ rides along.
 describe('publish manifest (W1 1.1-T)', () => {
 	const pkg = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8'));
 
-	it('is public, versioned 0.1.0, with exactly grammy + yaml as runtime deps (D1/D5)', () => {
+	it('is public, versioned 0.1.1, with exactly grammy + yaml as runtime deps (D1/D5)', () => {
 		expect(pkg).not.toHaveProperty('private');
-		expect(pkg.version).toBe('0.1.0');
+		expect(pkg.version).toBe('0.1.1');
 		expect(pkg.type).toBe('module');
 		expect(Object.keys(pkg.dependencies).sort()).toEqual(['grammy', 'yaml']);
 	});
 
-	it('bin is the shim, files is exactly src + bin + README.md, engines >= 22.19 (D2/D3)', () => {
+	it('bin is the shim, files is exactly dist + bin + README.md (no src), engines >= 22.19 (D2 amended/D3)', () => {
 		expect(pkg.bin).toEqual({ 'dsi-telegram': 'bin/dsi-telegram.mjs' });
-		expect(pkg.files).toEqual(['src', 'bin', 'README.md']);
+		expect(pkg.files).toEqual(['dist', 'bin', 'README.md']);
 		expect(pkg.engines.node).toBe('>=22.19');
 	});
 
@@ -29,11 +29,20 @@ describe('publish manifest (W1 1.1-T)', () => {
 		expect(JSON.stringify(pkg.dependencies)).not.toMatch(/\btsx\b/);
 		expect(JSON.stringify(pkg.devDependencies)).not.toMatch(/\btsx\b/);
 		expect(JSON.stringify(pkg.scripts)).not.toMatch(/\btsx\b/);
-		expect(pkg.scripts.start).toBe('node src/index.ts');
-		expect(pkg.scripts.floor).toBe('node src/floor-cli.ts');
+		// both spellings run the COMPILED floor-cli; the checkout spelling builds it first
+		expect(pkg.scripts.build).toBe('tsc -p tsconfig.build.json');
+		expect(pkg.scripts.start).toBe('node dist/index.js');
+		expect(pkg.scripts.floor).toContain('node dist/floor-cli.js');
 	});
 
-	it('pack gate: the dry-run tarball lists bin/ + every src/*.ts + README.md and nothing from tests/ or node_modules/', () => {
+	// 0.1.1 — package.json carries the publish ritual itself, so no release can forget the build.
+	it('publish ritual lives in package.json: prepack builds, prepublishOnly = typecheck → test → publint (0.1.1 D2)', () => {
+		expect(pkg.scripts.prepack).toBe('pnpm run build');
+		expect(pkg.scripts.prepublishOnly).toBe('pnpm typecheck && pnpm test && pnpm lint:package');
+		expect(pkg.scripts.test).toContain('pnpm run build');
+	});
+
+	it('pack gate: the dry-run tarball lists bin/ + every dist/*.js + README.md, no src/*.ts, nothing from tests/ or node_modules/', () => {
 		const out = JSON.parse(
 			execFileSync('npm', ['pack', '--dry-run', '--json'], {
 				cwd: PKG_DIR,
@@ -46,12 +55,13 @@ describe('publish manifest (W1 1.1-T)', () => {
 		expect(paths).toContain('bin/dsi-telegram.mjs');
 		expect(paths).toContain('README.md');
 		expect(paths).toContain('package.json');
-		const sources = readdirSync(join(PKG_DIR, 'src')).filter((f) => f.endsWith('.ts'));
-		expect(sources.length).toBeGreaterThanOrEqual(8);
-		for (const f of sources) expect(paths, `pack list must contain src/${f}`).toContain(`src/${f}`);
+		const compiled = readdirSync(join(PKG_DIR, 'dist')).filter((f) => f.endsWith('.js'));
+		expect(compiled.length).toBeGreaterThanOrEqual(8);
+		for (const f of compiled) expect(paths, `pack list must contain dist/${f}`).toContain(`dist/${f}`);
+		expect(paths.filter((p) => p.startsWith('src/'))).toEqual([]); // the source tree stays out of the tarball
 		const stowaways = paths.filter((p) => p.startsWith('tests/') || p.startsWith('node_modules/'));
 		expect(stowaways).toEqual([]);
-		expect(paths.filter((p) => p.startsWith('bin/') || p.startsWith('dist/'))).toEqual(['bin/dsi-telegram.mjs']);
+		expect(paths.filter((p) => p.startsWith('bin/'))).toEqual(['bin/dsi-telegram.mjs']);
 	});
 
 	it('publint gate: the package-local publint exits 0 with no error line', () => {
