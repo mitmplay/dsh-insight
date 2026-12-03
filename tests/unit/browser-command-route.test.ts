@@ -17,6 +17,9 @@ const mocks = vi.hoisted(() => ({
 	openTab: vi.fn(),
 	closeTab: vi.fn(),
 	pageInfo: vi.fn(),
+	// ADR-0088 D4: the route's receipt is recomputed by the registry per call
+	// (the owner lookup moved behind glassReceipt — never a route-side resolve)
+	glassReceipt: vi.fn(),
 	list: vi.fn()
 }));
 
@@ -57,26 +60,37 @@ beforeEach(() => {
 	mocks.pageInfo.mockResolvedValue(INFO);
 	mocks.peek.mockReturnValue(entry());
 	resolver.resolveConversationId.mockResolvedValue(null);
+	mocks.glassReceipt.mockResolvedValue({ panelAttached: false, visibility: 'unverified' });
 });
 
 describe('POST /api/browser/[id]/command — dispatch per grammar kind', () => {
-	it('the success response carries the ADR-0087 receipt — live when the owner resolves', async () => {
-		mocks.peek.mockReturnValue({ ...entry(), ownerSessionId: 'session-agent-9' });
-		resolver.resolveConversationId.mockResolvedValue('session-conv-9');
+	it('the success response carries the ADR-0087/0088 receipt — recomputed by the registry per call, merged into the payload', async () => {
+		mocks.glassReceipt.mockResolvedValue({ panelAttached: true, visibility: 'live', rehomed: true });
 		mocks.activate.mockResolvedValue({ targetId: 't1', seq: 1, jpeg: null, url: '', title: '' });
 		const res = await post('focus https://google.com');
 		const body = await res.json();
-		expect(resolver.resolveConversationId).toHaveBeenCalledWith('session-agent-9');
-		expect(body).toMatchObject({ panelAttached: true, visibility: 'live' });
+		expect(mocks.glassReceipt).toHaveBeenCalledTimes(1);
+		expect(mocks.glassReceipt).toHaveBeenCalledWith('b1');
+		expect(res.status).toBe(200);
+		// the pageInfo payload and the receipt share ONE response body
+		expect(body).toMatchObject({ panelAttached: true, visibility: 'live', rehomed: true, url: INFO.url });
 	});
 
-	it('an unresolvable owner confesses visibility:"unverified" and the command still succeeds', async () => {
-		mocks.peek.mockReturnValue({ ...entry(), ownerSessionId: 'session-ghost' });
-		resolver.resolveConversationId.mockResolvedValue(null);
+	it('a registry receipt of "unverified" is carried verbatim and the command still succeeds', async () => {
+		mocks.glassReceipt.mockResolvedValue({ panelAttached: false, visibility: 'unverified' });
 		const res = await post('query-active');
 		const body = await res.json();
 		expect(res.status).toBe(200);
 		expect(body).toMatchObject({ panelAttached: false, visibility: 'unverified' });
+	});
+
+	it('a receipt that THROWS (dead id) degrades to unverified — the command is never gated by honesty', async () => {
+		mocks.glassReceipt.mockRejectedValue(new BrowserRegistryRefusal('NO_SESSION', 'no such browser session'));
+		mocks.peek.mockReturnValue(entry());
+		mocks.pageInfo.mockResolvedValue(INFO);
+		const res = await post('active');
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ panelAttached: false, visibility: 'unverified', url: INFO.url });
 	});
 
 	it('reuse tab:2 <url> resolves ordinal 2 registry-side and activate+navigates THAT tab', async () => {

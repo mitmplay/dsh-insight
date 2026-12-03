@@ -30,12 +30,45 @@ import { __resetRosterPushForTests } from '$lib/services/jobs/roster-push-client
 import { jobsRoster } from '$lib/services/jobs/roster-store.svelte';
 import { appConfig, resetAppConfigForTests } from '$lib/services/config/app-config.svelte';
 import { resetStreamHubForTests } from '../../src/lib/services/terminal/stream-hub.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
 import { refreshSpineFeed, resetSpineFeedForTests } from '../../src/lib/services/conversation/spine-feed.svelte';
 import type { DsiJobView } from '$lib/types';
 
 vi.mock('$lib/components/terminal/TerminalPanel.svelte', async () =>
 	await import('./TerminalPanelStub.svelte')
 );
+
+// ADR-0088 D1 (8130965b): the roster push AND the per-row follows ride THE page
+// floor wire — one EventSource on /api/floor/stream?subs=[…], frames are
+// `{ channel, data }` envelopes routed by the hub. The private
+// /api/dsh/jobs/stream and /api/dsh/jobs/follow sources are retired, so a follow is
+// a floor ATTACH now: count them through the hub's subscribeFloorChannel seam — the
+// record flips to closed when the attach is released, by the row's closer OR by
+// the follow's own status frame.
+interface AttachRec {
+	channel: string;
+	payload: Record<string, string> | undefined;
+	owner: string;
+	jobId: string;
+	closed: boolean;
+}
+const attachLog = vi.hoisted(() => [] as AttachRec[]);
+vi.mock('$lib/services/floor/stream-hub.svelte', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('$lib/services/floor/stream-hub.svelte')>();
+	return {
+		...actual,
+		subscribeFloorChannel: (channel: string, payload: unknown, onData: (data: unknown) => void) => {
+			const p = payload as Record<string, string> | undefined;
+			const rec: AttachRec = { channel, payload: p, owner: p?.owner ?? '', jobId: p?.jobId ?? '', closed: false };
+			attachLog.push(rec);
+			const off = actual.subscribeFloorChannel(channel, payload, onData);
+			return () => {
+				rec.closed = true;
+				off();
+			};
+		}
+	};
+});
 
 class FakeEventSource {
 	static instances: FakeEventSource[] = [];
@@ -69,16 +102,22 @@ const job = (id: string, status: DsiJobView['status'] = 'running', owner?: strin
 	output: { total: 0, earliest: 0 }
 });
 
-const frame = (sessionId: string, jobs: DsiJobView[]): string => JSON.stringify({ sessionId, jobs });
+/** One roster PUSH as the floor server forwards it: the jobs-roster channel's
+ *  data leg is the route's `{ sessionId, jobs }` object verbatim. */
+const frame = (sessionId: string, jobs: DsiJobView[]): string =>
+	JSON.stringify({ channel: 'jobs-roster', data: { sessionId, jobs } });
 
+const FLOOR_WIRE = '/api/floor/stream';
+
+/** The hub's wire — the LATEST one it opened (a live-wire subs change closes the
+ *  previous; every hub-built instance's onmessage routes the same either way). */
 function pushSource(): FakeEventSource {
-	const es = FakeEventSource.instances.find((i) => i.url === '/api/dsh/jobs/stream');
-	if (!es) throw new Error('no roster push stream open');
+	const es = [...FakeEventSource.instances].reverse().find((i) => i.url.startsWith(FLOOR_WIRE));
+	if (!es) throw new Error('no floor wire open');
 	return es;
 }
 
-const openFollows = (): FakeEventSource[] =>
-	FakeEventSource.instances.filter((i) => i.url.includes('/api/dsh/jobs/follow') && !i.closed);
+const openFollows = (): AttachRec[] => attachLog.filter((a) => a.channel === 'jobs-follow' && !a.closed);
 
 /** A fetch double's Response — `ok`/`status`/`json()` only, microtask-bound: everything
  *  the desk awaits settles inside settle(), under real AND fake timers (happy-dom's real
@@ -174,6 +213,7 @@ function tabContainer(root: HTMLElement, index: number): HTMLElement {
 }
 
 beforeEach(() => {
+	attachLog.length = 0;
 	snapshotJobs = null;
 	configBody = {};
 	spineSessions = null;
@@ -191,6 +231,7 @@ afterEach(() => {
 	__resetFollowClientForTests();
 	__resetRosterPushForTests();
 	resetStreamHubForTests();
+	resetFloorStreamHubForTests();
 	resetAppConfigForTests();
 	resetSpineFeedForTests();
 	jobsRoster.unwatch(OWNER);
@@ -289,8 +330,7 @@ describe('TerminalDesk — job row adoption: what the predicate vetoes', () => {
 		flushSync();
 		expect(rowsOf(root)).toHaveLength(1);
 		const follow = openFollows()[0];
-		expect(follow.url).toContain('/api/dsh/jobs/follow?jobId=u1');
-		expect(follow.url.includes('sessionId')).toBe(false);
+		expect(follow).toMatchObject({ jobId: 'u1', owner: '' }); // key `|id`: no owner to watch
 	});
 });
 

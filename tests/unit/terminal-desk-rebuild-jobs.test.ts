@@ -36,6 +36,7 @@ import { __resetRosterPushForTests } from '$lib/services/jobs/roster-push-client
 import { jobsRoster } from '$lib/services/jobs/roster-store.svelte';
 import { appConfig, resetAppConfigForTests } from '$lib/services/config/app-config.svelte';
 import { resetStreamHubForTests } from '../../src/lib/services/terminal/stream-hub.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
 import { clampDeskMirror } from '../../src/lib/utils/panel-prefs';
 import type { DsiJobView } from '$lib/types';
 
@@ -43,7 +44,35 @@ vi.mock('$lib/components/terminal/TerminalPanel.svelte', async () =>
 	await import('./TerminalPanelStub.svelte')
 );
 
-let failFollows = false;
+// ADR-0088 D1 (8130965b): the roster push AND the per-row follow ride THE page
+// floor wire — one EventSource on /api/floor/stream?subs=[…], frames are
+// `{ channel, data }` envelopes routed by the hub. The private
+// /api/dsh/jobs/stream and /api/dsh/jobs/follow sources are retired, so a follow
+// is a floor ATTACH now, observed through the hub's subscribeFloorChannel seam
+// (closed when the row releases it, or at the follow's own status frame).
+interface AttachRec {
+	channel: string;
+	owner: string;
+	jobId: string;
+	closed: boolean;
+}
+const attachLog = vi.hoisted(() => [] as AttachRec[]);
+vi.mock('$lib/services/floor/stream-hub.svelte', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('$lib/services/floor/stream-hub.svelte')>();
+	return {
+		...actual,
+		subscribeFloorChannel: (channel: string, payload: unknown, onData: (data: unknown) => void) => {
+			const p = payload as Record<string, string> | undefined;
+			const rec: AttachRec = { channel, owner: p?.owner ?? '', jobId: p?.jobId ?? '', closed: false };
+			attachLog.push(rec);
+			const off = actual.subscribeFloorChannel(channel, payload, onData);
+			return () => {
+				rec.closed = true;
+				off();
+			};
+		}
+	};
+});
 
 class FakeEventSource {
 	static instances: FakeEventSource[] = [];
@@ -55,8 +84,6 @@ class FakeEventSource {
 	closed = false;
 	onmessage: ((e: { data: string }) => void) | null = null;
 	constructor(public url: string) {
-		// a follow stream that REFUSES TO OPEN (the ladder must never wedge on it)
-		if (failFollows && url.includes('/api/dsh/jobs/follow')) throw new Error('stream refused');
 		FakeEventSource.instances.push(this);
 	}
 	close(): void {
@@ -79,7 +106,10 @@ const job = (id: string, status: DsiJobView['status'] = 'running', owner?: strin
 	output: { total: 0, earliest: 0 }
 });
 
-const frame = (sessionId: string, jobs: DsiJobView[]): string => JSON.stringify({ sessionId, jobs });
+/** One roster PUSH as the floor server forwards it: the jobs-roster channel's
+ *  data leg is the route's `{ sessionId, jobs }` object verbatim. */
+const frame = (sessionId: string, jobs: DsiJobView[]): string =>
+	JSON.stringify({ channel: 'jobs-roster', data: { sessionId, jobs } });
 
 interface Mirror {
 	tabs: Array<{ sessionIds: string[] }>;
@@ -87,14 +117,17 @@ interface Mirror {
 	jobs?: Array<{ owner: string; jobId: string }>;
 }
 
+const FLOOR_WIRE = '/api/floor/stream';
+
+/** The hub's wire — the LATEST one it opened (every hub-built instance's
+ *  onmessage routes the same either way). */
 function pushSource(): FakeEventSource {
-	const es = FakeEventSource.instances.find((i) => i.url === '/api/dsh/jobs/stream');
-	if (!es) throw new Error('no roster push stream open');
+	const es = [...FakeEventSource.instances].reverse().find((i) => i.url.startsWith(FLOOR_WIRE));
+	if (!es) throw new Error('no floor wire open');
 	return es;
 }
 
-const openFollows = (): FakeEventSource[] =>
-	FakeEventSource.instances.filter((i) => i.url.includes('/api/dsh/jobs/follow') && !i.closed);
+const openFollows = (): AttachRec[] => attachLog.filter((a) => a.channel === 'jobs-follow' && !a.closed);
 
 /** A fetch double Response — ok/status/json() only, microtask-bound: everything the
  *  desk awaits settles inside settle(), under real AND fake timers. */
@@ -230,6 +263,7 @@ function lastMirror(mirrors: Mirror[]): Mirror {
 }
 
 beforeEach(() => {
+	attachLog.length = 0;
 	snapshotJobs = null;
 	snapshotDark = false;
 	configBody = {};
@@ -239,7 +273,6 @@ beforeEach(() => {
 		{ id: 's2', exited: false }
 	];
 	fetchCalls.length = 0;
-	failFollows = false;
 	installFetch();
 	vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 });
@@ -251,6 +284,7 @@ afterEach(() => {
 	__resetFollowClientForTests();
 	__resetRosterPushForTests();
 	resetStreamHubForTests();
+	resetFloorStreamHubForTests();
 	resetAppConfigForTests();
 	FakeEventSource.instances = [];
 	vi.restoreAllMocks();
@@ -345,8 +379,7 @@ describe('TerminalDesk — the rebuild ladder restores job rows (The Job Bridge 
 		expect(row.textContent).toContain('coverage j1'); // the ROSTER label, never the bare id
 		expect(row.getAttribute('data-state')).toBe('live');
 		expect(openFollows()).toHaveLength(1);
-		expect(openFollows()[0].url).toContain('jobId=j1');
-		expect(openFollows()[0].url).toContain('sessionId=' + OWNER);
+		expect(openFollows()[0]).toMatchObject({ jobId: 'j1', owner: OWNER });
 		expect(jobTabButtons(root)).toHaveLength(0);
 	});
 
@@ -471,8 +504,7 @@ describe('TerminalDesk — the rebuild ladder restores job rows (The Job Bridge 
 		pushSource().emit(frame(OWNER, [job('u1')])); // still live: it rides a frame
 		flushSync();
 		expect(rowsOf(root)).toHaveLength(1);
-		expect(openFollows()[0].url).toContain('/api/dsh/jobs/follow?jobId=u1');
-		expect(openFollows()[0].url.includes('sessionId')).toBe(false);
+		expect(openFollows()[0]).toMatchObject({ jobId: 'u1', owner: '' }); // key `|id`: no owner
 	});
 
 	it('an unowned remembered job that FINISHED stays closed — the frame shows it settled, so nothing attaches', async () => {
@@ -522,13 +554,18 @@ describe('TerminalDesk — the rebuild ladder restores job rows (The Job Bridge 
 		expect(openFollows()).toHaveLength(2);
 	});
 
-	it('a follow stream that REFUSES TO OPEN during the probe degrades to closed — the ladder still settles, the shells restore', async () => {
-		failFollows = true;
+	it('on the one wire a follow attach cannot REFUSE (ADR-0088 D1): the remembered live job attaches its row + follow and the ladder still settles, the shells restore', async () => {
+		// The old pin (a per-job EventSource whose constructor throws → the row
+		// degrades to closed) is structurally dead: connectJobFollow registers a
+		// floor ATTACH locally — nothing opens per job, so nothing can refuse per
+		// job. The wire's own re-open is the hub's ladder, never the desk's.
 		snapshotJobs = [job('j1', 'running', OWNER)];
 		const root = mountRaw({ restored: remembered });
 		await settle();
 		expect(isRestoring(root)).toBe(false); // never wedged on the placeholder
 		expect(tabCount(root)).toBe(2);
-		expect(rowsOf(root)).toHaveLength(0);
+		expect(rowsOf(root)).toHaveLength(1);
+		expect(rowsOf(root)[0].textContent).toContain('coverage j1');
+		expect(openFollows()).toMatchObject([{ jobId: 'j1', owner: OWNER, closed: false }]);
 	});
 });

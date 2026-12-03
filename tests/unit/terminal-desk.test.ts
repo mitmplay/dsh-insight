@@ -9,6 +9,7 @@
 import { mount, unmount, flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetStreamHubForTests } from '../../src/lib/services/terminal/stream-hub.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
 import { readFileSync } from 'node:fs';
 
 // The first test in this file pays the one-time Svelte compile of
@@ -51,6 +52,7 @@ vi.mock('@xterm/addon-fit', () => ({
 
 interface FakeES {
 	url: string;
+	closed: boolean;
 	close(): void;
 	addEventListener(kind: string, fn: (e: MessageEvent) => void): void;
 	emit(kind: string, data?: string): void;
@@ -58,45 +60,67 @@ interface FakeES {
 
 const eventSources: FakeES[] = [];
 
+const FLOOR_WIRE = '/api/floor/stream';
+
+/** The subs body a floor wire opened with — every live attach, one { channel, payload } each. */
+function openedSubs(es: FakeES): Array<{ channel: string; payload?: { ids?: string[] } }> {
+	const marker = 'subs=';
+	const raw = es.url.slice(es.url.indexOf(marker) + marker.length);
+	return JSON.parse(decodeURIComponent(raw)) as Array<{ channel: string; payload?: { ids?: string[] } }>;
+}
+
+/** The wire's terminal attach id set (the rows it carries); [] when none. */
+function terminalIds(es: FakeES): string[] {
+	return openedSubs(es).find((s) => s.channel === 'terminal')?.payload?.ids ?? [];
+}
+
 class FakeEventSource implements FakeES {
 	url: string;
+	closed = false;
+	onmessage: ((e: { data: string }) => void) | null = null;
+	onerror: ((e: unknown) => void) | null = null;
 	listeners = new Map<string, Array<(e: MessageEvent) => void>>();
 	constructor(url: string) {
 		this.url = url;
-		// The Job Bridge (ADR-0081): the desk opens one roster-push stream on mount — out
-		// of this registry's scope, which pins the terminal hub sources (ADR-0053).
-		if (!url.includes('/api/dsh/jobs/stream')) eventSources.push(this);
+		// ADR-0088 D1: THE page floor wire — the terminal hub, the roster push and
+		// the follows all ride it as attaches (one EventSource per subs body).
+		if (url.startsWith(FLOOR_WIRE)) eventSources.push(this);
 	}
-	close() {}
+	close() {
+		this.closed = true;
+	}
 	addEventListener(kind: string, fn: (e: MessageEvent) => void) {
-		const arr = this.listeners.get(kind) ?? [];
-		arr.push(fn);
-		this.listeners.set(kind, arr);
+		void kind;
+		void fn; // the floor hub reads `onmessage` only (ADR-0088 D1)
 	}
 	emit(kind: string, data?: string) {
-		// the hub wire ALWAYS tags frames with sessionId (ADR-0053); the fake
-		// injects this source's first id so test literals stay terse
-		let payload = data ?? '';
+		// the floor wire carries `{ channel, data }` envelopes; the terminal
+		// channel's data leg is `{ event, sessionId, … }` (stream-hub.server
+		// attachTerminal). The hub ALWAYS tags frames with sessionId (ADR-0053);
+		// the fake injects the wire's first row id so test literals stay terse.
+		let frame: Record<string, unknown> = {};
 		try {
-			const o = JSON.parse(payload) as Record<string, unknown>;
-			if (o && typeof o === 'object' && !('sessionId' in o)) {
-				const ids = JSON.parse(new URL('http://x' + this.url).searchParams.get('ids') ?? '[]') as string[];
-				o.sessionId = ids[0];
-				payload = JSON.stringify(o);
-			}
+			const o = JSON.parse(data ?? '{}') as Record<string, unknown>;
+			if (o && typeof o === 'object') frame = o;
 		} catch { /* torn frame stays torn */ }
-		for (const fn of this.listeners.get(kind) ?? []) fn({ data: payload } as MessageEvent);
+		if (!('sessionId' in frame)) frame.sessionId = terminalIds(this)[0];
+		frame.event = kind;
+		this.onmessage?.({ data: JSON.stringify({ channel: 'terminal', data: frame }) });
 	}
 }
 
-/** Hub sources that carry ROW ids. The desk's born listener opens a
- *  births-only source at mount (ADR 2026-11-29 D2) — the "N rows ride ONE
- *  hub source" pins below count row sources, never that one. */
+/** The floor wires that carry ROW ids (a births-only attach has ids=[]). The
+ *  hub swaps the attach on a set change, so older wires sit closed behind the
+ *  live one. */
 function rowSources(): FakeES[] {
-	return eventSources.filter((s) => {
-		const ids = JSON.parse(new URL('http://x' + s.url).searchParams.get('ids') ?? '[]') as string[];
-		return ids.length > 0;
-	});
+	return eventSources.filter((s) => terminalIds(s).length > 0);
+}
+
+/** The LIVE floor wire — the latest one the hub opened. */
+function liveWire(): FakeES {
+	const es = [...eventSources].reverse().find((s) => !s.closed);
+	if (!es) throw new Error('no floor wire open');
+	return es;
 }
 
 class FakeResizeObserver {
@@ -162,6 +186,7 @@ function route(): FetchRoute {
 
 beforeEach(() => {
 	resetStreamHubForTests();
+	resetFloorStreamHubForTests();
 	postOpens = 0;
 	closeCalls.length = 0;
 	eventSources.length = 0;
@@ -245,11 +270,14 @@ describe('TerminalDesk — D5 close cascades', () => {
 		const h = await mountDesk();
 		await tick();
 		deskRef!.applyAction('new-tab');
+		await tick(320); // the hub's 300 ms set-diff debounce swaps the row set in, then its wire refresh lands
 		await tick();
 		flushSync();
-		// ADR-0053: both rows ride ONE hub source (the old per-row pair is the wound this fixes)
-		const before = rowSources().length;
-		expect(before).toBe(1);
+		// ADR-0053 (on the ADR-0088 one wire): both rows ride ONE wire — a single
+		// live floor EventSource whose terminal attach names both row ids (the
+		// old per-row pair is the wound this fixes)
+		expect(rowSources().filter((s) => !s.closed)).toHaveLength(1);
+		expect(terminalIds(liveWire()).sort()).toEqual(['desk-1', 'desk-2']);
 		(h.target.querySelector('[data-testid="terminal-tab-close-1"]') as HTMLElement).click();
 		flushSync();
 		expect(closeCalls.filter((c) => c.endsWith('close')).length).toBeGreaterThanOrEqual(1);
@@ -353,13 +381,13 @@ describe('TerminalDesk — 3.2-T reload rebuild ladder (Terminal Desk ADR D3)', 
 		expect(c1.getAttribute('data-visible')).toBe('true'); // selection RESTORED to tab 1
 		expect(c0.querySelectorAll('[data-testid="terminal-panel"]').length).toBe(1);
 		expect(c1.querySelectorAll('[data-testid="terminal-panel"]').length).toBe(1);
-		// survivors RE-ATTACH through the HUB: one source whose id set settles
-		// to both remembered sessions (replay resumes from byte 0 per row)
+		// survivors RE-ATTACH through the HUB: on the one wire, the terminal
+		// attach's id set settles to both remembered sessions (replay resumes
+		// from byte 0 per row) — after the 300 ms set-diff debounce + the hub's refresh
 		await tick(320); // the 300ms set-diff debounce settles the second row in
-		expect(rowSources().length).toBe(2);
-		const lastUrl = eventSources[eventSources.length - 1].url;
-		const ids = JSON.parse(new URL('http://x' + lastUrl).searchParams.get('ids') ?? '[]') as string[];
-		expect(ids.sort()).toEqual(['sess-a', 'sess-c']);
+		await tick();
+		expect(rowSources().filter((s) => !s.closed)).toHaveLength(1);
+		expect(terminalIds(liveWire()).sort()).toEqual(['sess-a', 'sess-c']);
 		expect(postOpens).toBe(0);
 		h.cleanup();
 	});
@@ -416,11 +444,11 @@ describe('TerminalDesk — 4.1-T full cascade matrix (Terminal Desk ADR D5)', ()
 		});
 		flushSync();
 		await tick();
+		await tick(320); // the row set lands on the wire after the hub's set-diff debounce
 		// the shell runs to its end: the row's stream settles with session_exit
-		// (the desk's born listener opens a births-only hub source first — ADR
-		// 2026-11-29 D2 — so the ROW source is the latest, never the first)
-		const es = eventSources[eventSources.length - 1] as unknown as { emit(kind: string, data?: string): void };
-		es.emit('settled', JSON.stringify({ reason: 'session_exit' }));
+		// (on the ADR-0088 one wire the row frames ride the live floor wire; the
+		// fake tags the frame with its first row id — the desk's one self-open row)
+		liveWire().emit('settled', JSON.stringify({ reason: 'session_exit' }));
 		// the panel holds the badge readable for 1500 ms before auto-closing
 		await new Promise((r2) => setTimeout(r2, 1700));
 		flushSync();
@@ -602,8 +630,7 @@ describe('TerminalDesk — adoption of wire-born sessions (Wave 3)', () => {
 	}
 
 	function bornFrom(payload: Record<string, unknown>): void {
-		const es = eventSources[eventSources.length - 1];
-		if (!es) throw new Error('no hub EventSource open');
+		const es = liveWire();
 		es.emit('session-born', JSON.stringify(payload));
 	}
 

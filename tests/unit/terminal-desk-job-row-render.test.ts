@@ -25,11 +25,42 @@ import { clearJobTab, __resetFollowClientForTests } from '$lib/services/jobs/fol
 import { __resetRosterPushForTests } from '$lib/services/jobs/roster-push-client.svelte';
 import { resetAppConfigForTests } from '$lib/services/config/app-config.svelte';
 import { resetStreamHubForTests } from '../../src/lib/services/terminal/stream-hub.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
 import type { DsiJobView } from '$lib/types';
 
 vi.mock('$lib/components/terminal/TerminalPanel.svelte', async () =>
 	await import('./TerminalPanelStub.svelte')
 );
+
+// ADR-0088 D1 (8130965b): the roster push AND the per-row follow ride THE page
+// floor wire — one EventSource on /api/floor/stream?subs=[…], frames are
+// `{ channel, data }` envelopes routed by the hub. The private
+// /api/dsh/jobs/stream and /api/dsh/jobs/follow sources are retired, so a follow
+// is a floor ATTACH now, observed through the hub's subscribeFloorChannel seam
+// (closed when the row releases it, or at the follow's own status frame).
+interface AttachRec {
+	channel: string;
+	owner: string;
+	jobId: string;
+	closed: boolean;
+}
+const attachLog = vi.hoisted(() => [] as AttachRec[]);
+vi.mock('$lib/services/floor/stream-hub.svelte', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('$lib/services/floor/stream-hub.svelte')>();
+	return {
+		...actual,
+		subscribeFloorChannel: (channel: string, payload: unknown, onData: (data: unknown) => void) => {
+			const p = payload as Record<string, string> | undefined;
+			const rec: AttachRec = { channel, owner: p?.owner ?? '', jobId: p?.jobId ?? '', closed: false };
+			attachLog.push(rec);
+			const off = actual.subscribeFloorChannel(channel, payload, onData);
+			return () => {
+				rec.closed = true;
+				off();
+			};
+		}
+	};
+});
 
 class FakeEventSource {
 	static instances: FakeEventSource[] = [];
@@ -63,18 +94,31 @@ const job = (id: string, status: DsiJobView['status'] = 'running', owner?: strin
 	output: { total: 0, earliest: 0 }
 });
 
-const frame = (sessionId: string, jobs: DsiJobView[]): string => JSON.stringify({ sessionId, jobs });
+/** One roster PUSH as the floor server forwards it: the jobs-roster channel's
+ *  data leg is the route's `{ sessionId, jobs }` object verbatim. */
+const frame = (sessionId: string, jobs: DsiJobView[]): string =>
+	JSON.stringify({ channel: 'jobs-roster', data: { sessionId, jobs } });
 
+const FLOOR_WIRE = '/api/floor/stream';
+
+/** The hub's wire — the LATEST one it opened (every hub-built instance's
+ *  onmessage routes the same either way). */
 function pushSource(): FakeEventSource {
-	const es = FakeEventSource.instances.find((i) => i.url === '/api/dsh/jobs/stream');
-	if (!es) throw new Error('no roster push stream open');
+	const es = [...FakeEventSource.instances].reverse().find((i) => i.url.startsWith(FLOOR_WIRE));
+	if (!es) throw new Error('no floor wire open');
 	return es;
 }
 
-function followFor(jobId: string): FakeEventSource {
-	const es = FakeEventSource.instances.find((i) => i.url.includes('/api/dsh/jobs/follow') && i.url.includes('jobId=' + jobId));
-	if (!es) throw new Error('no follow stream open for ' + jobId);
-	return es;
+function followFor(jobId: string): AttachRec {
+	const rec = attachLog.find((a) => a.channel === 'jobs-follow' && a.jobId === jobId);
+	if (!rec) throw new Error('no follow stream open for ' + jobId);
+	return rec;
+}
+
+/** One follow event off the host, as the floor server forwards it (stream-hub.server
+ *  jobs-follow arm: `data` is the relay event verbatim). */
+function emitFollow(event: Record<string, unknown>): void {
+	pushSource().emit(JSON.stringify({ channel: 'jobs-follow', data: event }));
 }
 
 /** A fetch double's Response — `ok`/`status`/`json()` only, microtask-bound (see the
@@ -143,6 +187,7 @@ const focusable = (node: Element): Element[] =>
 	Array.from(node.querySelectorAll('button, a[href], input, select, textarea, [tabindex]'));
 
 beforeEach(() => {
+	attachLog.length = 0;
 	fetchCalls.length = 0;
 	installFetch();
 	vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
@@ -158,6 +203,7 @@ afterEach(() => {
 	__resetFollowClientForTests();
 	__resetRosterPushForTests();
 	resetStreamHubForTests();
+	resetFloorStreamHubForTests();
 	resetAppConfigForTests();
 	FakeEventSource.instances = [];
 	vi.restoreAllMocks();
@@ -218,11 +264,12 @@ describe('TerminalDesk — job row render (The Job Bridge 3.3-T)', () => {
 	it('follow events paint into the row\'s tail; a status event flips the indicator to settled', async () => {
 		const root = await mountWithJobRow();
 		const follow = followFor('j1');
-		follow.emit(JSON.stringify({ type: 'output', text: 'RUN src/a.test.ts\n', next: 18 }));
+		expect(follow).toMatchObject({ jobId: 'j1', owner: OWNER, closed: false });
+		emitFollow({ type: 'output', text: 'RUN src/a.test.ts\n', next: 18 });
 		flushSync();
 		const row = rowsOf(root)[0];
 		expect(row.querySelector('[data-testid="job-tail"]')?.textContent).toContain('RUN src/a.test.ts');
-		follow.emit(JSON.stringify({ type: 'status', job: job('j1', 'completed', OWNER) }));
+		emitFollow({ type: 'status', job: job('j1', 'completed', OWNER) });
 		flushSync();
 		expect(rowsOf(root)[0].getAttribute('data-state')).toBe('settled');
 		expect(rowsOf(root)[0].querySelector('[data-testid="terminal-job-row-state"]')?.textContent).toBe('settled');

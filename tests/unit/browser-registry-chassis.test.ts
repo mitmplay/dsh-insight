@@ -30,6 +30,16 @@ vi.mock('playwright-core', () => ({
 	chromium: { launchPersistentContext: h.launchPersistentContext, connectOverCDP: h.connectOverCDP }
 }));
 
+// ADR-0087 D1: open() translates the owner session → conversation id, which
+// reads the LIVE DSH session listing over the relay. Under the companion pin
+// fetch is the chassis mock and must stay exactly ONE POST (/open) — so the
+// owner lookup is mocked here (same idiom as browser-registry-visibility-receipt).
+const resolver = vi.hoisted(() => ({ resolveConversationId: vi.fn() }));
+vi.mock('$lib/server/browser/conversation-resolver.js', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('$lib/server/browser/conversation-resolver.js')>();
+	return { ...actual, resolveConversationId: resolver.resolveConversationId };
+});
+
 // The UNSET pin exercises the real local branch, which mkdirs the disposable
 // profile root (~/.dsi) — off-limits in sandboxed runners. Branch selection
 // (launch vs companion) is the pin's subject, so the two fs writes are no-ops
@@ -79,6 +89,8 @@ const companionPayload = {
 beforeEach(() => {
 	h.launchPersistentContext.mockReset();
 	h.connectOverCDP.mockReset();
+	resolver.resolveConversationId.mockReset();
+	resolver.resolveConversationId.mockResolvedValue(null);
 	delete process.env.GLASS_CHASSIS_URL;
 });
 
@@ -121,14 +133,20 @@ describe('registry chassis branch (ADR-0054 D2)', () => {
 		process.env.GLASS_CHASSIS_URL = CHASSIS;
 		vi.stubGlobal('fetch', mockChassisResponse(companionPayload));
 		mockRemoteBrowser();
+		resolver.resolveConversationId.mockResolvedValue('session-conv-2');
 		const remote = await browserRegistry.open({ ownerSessionId: 'session-2', spawnMcp: false });
 		const remoteKeys = Object.keys(remote).sort();
-		// the local contract's exact key set (the panel consumes all of these)
-		expect(remoteKeys).toEqual(['createdAt', 'headedOpen', 'id', 'mcp', 'mcpError', 'mcpHealth', 'ownerSessionId', 'pid', 'port', 'profileDir'].sort());
+		// the local contract's exact key set (the panel consumes all of these) —
+		// plus the ADR-0087/0088 glass receipt (panelAttached + visibility),
+		// stamped on BOTH branches since d0d61a3b/8130965b (parity risk register).
+		expect(remoteKeys).toEqual(['createdAt', 'headedOpen', 'id', 'mcp', 'mcpError', 'mcpHealth', 'ownerSessionId', 'panelAttached', 'pid', 'port', 'profileDir', 'visibility'].sort());
 		expect(remote.headedOpen).toBe(true);
 		expect(remote.ownerSessionId).toBe('session-2');
 		expect(remote.pid).toBe(companionPayload.pid);
 		expect(remote.profileDir).toBe(companionPayload.profileDir);
+		// the owner resolved → the chassis glass confesses an attached, live panel
+		expect(resolver.resolveConversationId).toHaveBeenCalledWith('session-2');
+		expect(remote).toMatchObject({ panelAttached: true });
 	});
 
 	it('UNSET: byte-for-byte today — local launch, the companion is never asked (D5)', async () => {

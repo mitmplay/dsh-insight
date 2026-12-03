@@ -29,6 +29,7 @@ import { clearJobTab, openJobTab, __resetFollowClientForTests } from '$lib/servi
 import { __resetRosterPushForTests } from '$lib/services/jobs/roster-push-client.svelte';
 import { appConfig, resetAppConfigForTests } from '$lib/services/config/app-config.svelte';
 import { resetStreamHubForTests } from '../../src/lib/services/terminal/stream-hub.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
 import type { DsiJobView } from '$lib/types';
 
 /** Every mounted stub panel's exports (the shared stub exposes `exitShell`), in
@@ -47,6 +48,38 @@ vi.mock('$lib/components/terminal/TerminalPanel.svelte', async () => {
 				return instance;
 			}
 		})
+	};
+});
+
+// ADR-0088 D1 (8130965b): the roster push AND the per-row follows ride THE page
+// floor wire — one EventSource on /api/floor/stream?subs=[…], frames are
+// `{ channel, data }` envelopes routed by the hub. The private
+// /api/dsh/jobs/stream and /api/dsh/jobs/follow sources are retired, so a follow is
+// a floor ATTACH now: count them through the hub's subscribeFloorChannel seam — the
+// record flips to closed when the attach is released, by the row's closer OR by
+// the follow's own status frame. Same follow after a relocation = the SAME record.
+interface AttachRec {
+	channel: string;
+	payload: Record<string, string> | undefined;
+	owner: string;
+	jobId: string;
+	closed: boolean;
+}
+const attachLog = vi.hoisted(() => [] as AttachRec[]);
+vi.mock('$lib/services/floor/stream-hub.svelte', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('$lib/services/floor/stream-hub.svelte')>();
+	return {
+		...actual,
+		subscribeFloorChannel: (channel: string, payload: unknown, onData: (data: unknown) => void) => {
+			const p = payload as Record<string, string> | undefined;
+			const rec: AttachRec = { channel, payload: p, owner: p?.owner ?? '', jobId: p?.jobId ?? '', closed: false };
+			attachLog.push(rec);
+			const off = actual.subscribeFloorChannel(channel, payload, onData);
+			return () => {
+				rec.closed = true;
+				off();
+			};
+		}
 	};
 });
 
@@ -83,28 +116,48 @@ const job = (id: string, status: DsiJobView['status'] = 'running', owner?: strin
 	output: { total: 0, earliest: 0 }
 });
 
-const frame = (sessionId: string, jobs: DsiJobView[]): string => JSON.stringify({ sessionId, jobs });
+/** One roster PUSH as the floor server forwards it: the jobs-roster channel's
+ *  data leg is the route's `{ sessionId, jobs }` object verbatim. */
+const frame = (sessionId: string, jobs: DsiJobView[]): string =>
+	JSON.stringify({ channel: 'jobs-roster', data: { sessionId, jobs } });
 
-/** The desk's ONE roster-push stream (opened on mount). */
+const FLOOR_WIRE = '/api/floor/stream';
+
+/** The hub's wire — the LATEST one it opened (a live-wire subs change closes the
+ *  previous; every hub-built instance's onmessage routes the same either way). */
 function pushSource(): FakeEventSource {
-	const es = FakeEventSource.instances.find((i) => i.url === '/api/dsh/jobs/stream');
-	if (!es) throw new Error('no roster push stream open');
+	const es = [...FakeEventSource.instances].reverse().find((i) => i.url.startsWith(FLOOR_WIRE));
+	if (!es) throw new Error('no floor wire open');
 	return es;
 }
 
-function followSources(): FakeEventSource[] {
-	return FakeEventSource.instances.filter((i) => i.url.includes('/api/dsh/jobs/follow'));
+/** Every follow the desk opened (open and closed): the jobs-follow attaches. */
+function followSources(): AttachRec[] {
+	return attachLog.filter((a) => a.channel === 'jobs-follow');
 }
 
-/** The follow streams still OPEN — a closed one stays in the registry with closed=true. */
-function openFollows(): FakeEventSource[] {
+/** The follows still OPEN — a closed one stays in the log with closed=true. */
+function openFollows() {
 	return followSources().filter((i) => !i.closed);
 }
 
-function followFor(jobId: string): FakeEventSource {
-	const es = followSources().find((i) => i.url.includes('jobId=' + jobId));
-	if (!es) throw new Error('no follow stream open for ' + jobId);
-	return es;
+function followFor(jobId: string) {
+	const rec = followSources().find((i) => i.jobId === jobId);
+	if (!rec) throw new Error('no follow stream for ' + jobId);
+	return rec;
+}
+
+/** One follow event off the host, as the floor server forwards it (stream-hub.server
+ *  jobs-follow arm: `data` is the relay event verbatim). */
+function emitFollow(event: Record<string, unknown>): void {
+	pushSource().emit(JSON.stringify({ channel: 'jobs-follow', data: event }));
+}
+
+/** The subs body the given wire opened with — every live attach, one { channel, payload } each. */
+function openedSubs(es: FakeEventSource): Array<{ channel: string; payload?: unknown }> {
+	const marker = 'subs=';
+	const raw = es.url.slice(es.url.indexOf(marker) + marker.length);
+	return JSON.parse(decodeURIComponent(raw)) as Array<{ channel: string; payload?: unknown }>;
 }
 
 /** A fetch double's Response — `ok`/`status`/`json()` only, with a
@@ -202,6 +255,7 @@ async function clearVerb(root: HTMLElement, scope: 'all' | 'jobs' | 'terminals')
 }
 
 beforeEach(() => {
+	attachLog.length = 0;
 	stubPanels.length = 0;
 	snapshotJobs = null;
 	installFetch();
@@ -218,6 +272,7 @@ afterEach(() => {
 	__resetFollowClientForTests();
 	__resetRosterPushForTests();
 	resetStreamHubForTests();
+	resetFloorStreamHubForTests();
 	resetAppConfigForTests();
 	FakeEventSource.instances = [];
 	vi.useRealTimers();
@@ -240,11 +295,18 @@ describe('TerminalDesk — job rows: attach (The Job Bridge 3.1-T)', () => {
 		// exactly one follow, keyed on the job
 		const follows = openFollows();
 		expect(follows).toHaveLength(1);
-		expect(follows[0].url).toContain('/api/dsh/jobs/follow?');
-		expect(follows[0].url).toContain('jobId=j1');
-		expect(follows[0].url).toContain('sessionId=' + OWNER);
-		// one roster-push stream serves the desk
-		expect(FakeEventSource.instances.filter((i) => i.url === '/api/dsh/jobs/stream')).toHaveLength(1);
+		expect(follows[0]).toMatchObject({ jobId: 'j1', owner: OWNER, closed: false });
+		// ONE floor wire serves the desk: the roster push and the follow ride it as
+		// attaches — after the hub's deferred refresh the wire body names both
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		const wires = FakeEventSource.instances.filter((i) => i.url.startsWith(FLOOR_WIRE));
+		expect(wires.filter((i) => !i.closed)).toHaveLength(1);
+		expect(openedSubs(pushSource())).toEqual(
+			expect.arrayContaining([
+				{ channel: 'jobs-roster' },
+				{ channel: 'jobs-follow', payload: { jobId: 'j1', owner: OWNER } }
+			])
+		);
 	});
 
 	it('a birth lands on the SELECTED tab and never steals the selection', async () => {
@@ -289,8 +351,7 @@ describe('TerminalDesk — job rows: attach (The Job Bridge 3.1-T)', () => {
 		flushSync();
 		expect(rowsOf(root)).toHaveLength(2);
 		expect(openFollows()).toHaveLength(2);
-		expect(followFor('u1').url).toContain('/api/dsh/jobs/follow?jobId=u1');
-		expect(followFor('u1').url.includes('sessionId')).toBe(false);
+		expect(followFor('u1')).toMatchObject({ jobId: 'u1', owner: '' }); // key `|id`: no owner
 	});
 
 	it('a `status` follow event settles the row (live → settled); the tail stays readable', async () => {
@@ -300,8 +361,8 @@ describe('TerminalDesk — job rows: attach (The Job Bridge 3.1-T)', () => {
 		expect(rowsOf(root)[0].getAttribute('data-state')).toBe('live');
 		expect(rowsOf(root)[0].querySelector('[data-testid="terminal-job-row-state"]')?.textContent).toBe('live');
 		const follow = followFor('j1');
-		follow.emit(JSON.stringify({ type: 'output', text: 'line 1\n', next: 7 }));
-		follow.emit(JSON.stringify({ type: 'status', job: job('j1', 'completed', OWNER) }));
+		emitFollow({ type: 'output', text: 'line 1\n', next: 7 });
+		emitFollow({ type: 'status', job: job('j1', 'completed', OWNER) });
 		flushSync();
 		const row = rowsOf(root)[0];
 		expect(row.getAttribute('data-state')).toBe('settled');
@@ -338,7 +399,7 @@ describe('TerminalDesk — job rows: dismissal is sticky (trap 1)', () => {
 		const root = await mountDesk();
 		pushSource().emit(frame(OWNER, [job('j1', 'running', OWNER)]));
 		flushSync();
-		followFor('j1').emit(JSON.stringify({ type: 'status', job: job('j1', 'completed', OWNER) }));
+		emitFollow({ type: 'status', job: job('j1', 'completed', OWNER) });
 		flushSync();
 		expect(rowsOf(root)[0].getAttribute('data-state')).toBe('settled');
 		clearJobTab(OWNER, 'j1');
@@ -363,7 +424,7 @@ describe('TerminalDesk — job rows: the 25 s linger (PRD 4.7)', () => {
 		pushSource().emit(frame(OWNER, [job('j1', 'running', OWNER)]));
 		flushSync();
 		const follow = followFor('j1');
-		follow.emit(JSON.stringify({ type: 'status', job: job('j1', 'completed', OWNER) }));
+		emitFollow({ type: 'status', job: job('j1', 'completed', OWNER) });
 		flushSync();
 		await vi.advanceTimersByTimeAsync(24_999); // operator grace — time to read the tail
 		flushSync();
@@ -379,7 +440,7 @@ describe('TerminalDesk — job rows: the 25 s linger (PRD 4.7)', () => {
 		const root = await mountDesk();
 		pushSource().emit(frame(OWNER, [job('j1', 'running', OWNER)]));
 		flushSync();
-		followFor('j1').emit(JSON.stringify({ type: 'status', job: job('j1', 'completed', OWNER) }));
+		emitFollow({ type: 'status', job: job('j1', 'completed', OWNER) });
 		flushSync();
 		await vi.advanceTimersByTimeAsync(120_000);
 		flushSync();
@@ -435,7 +496,7 @@ describe('TerminalDesk — job rows: D-g′ — a tab that goes away never dismi
 
 	/** Two tabs (T2 added through the new-tab action), T1 selected again, a live
 	 *  row born on T1 that has already painted a line. */
-	async function mountWithRowOnFirstTab(): Promise<{ root: HTMLElement; follow: FakeEventSource }> {
+	async function mountWithRowOnFirstTab(): Promise<{ root: HTMLElement; follow: AttachRec }> {
 		const root = await mountDesk();
 		mounted!.applyAction('new-tab'); // T2 — becomes the selected tab
 		await settle();
@@ -443,7 +504,7 @@ describe('TerminalDesk — job rows: D-g′ — a tab that goes away never dismi
 		selectTab(root, 0); // back on T1, the row's future host
 		pushSource().emit(LIVE);
 		flushSync();
-		followFor('j1').emit(JSON.stringify({ type: 'output', text: 'painted before the move\n', next: 21 }));
+		emitFollow({ type: 'output', text: 'painted before the move\n', next: 21 });
 		flushSync();
 		expect(tabContainer(root, 0).querySelectorAll('[data-testid="terminal-job-row"]')).toHaveLength(1);
 		return { root, follow: followFor('j1') };
@@ -452,7 +513,7 @@ describe('TerminalDesk — job rows: D-g′ — a tab that goes away never dismi
 	/** The one tab that is left (the neighbour, shifted to index 0) is selected and
 	 *  hosts the SAME row: one follow stream — never closed and re-opened — and the
 	 *  tail it painted before the move. */
-	function expectRowMovedToTheNeighbour(root: HTMLElement, follow: FakeEventSource): void {
+	function expectRowMovedToTheNeighbour(root: HTMLElement, follow: AttachRec): void {
 		expect(tabCount(root)).toBe(1);
 		expect(selectedTabIndex(root)).toBe(0);
 		expect(rowsOf(root)).toHaveLength(1);
@@ -520,7 +581,7 @@ describe('TerminalDesk — job rows: D-g′ — a tab that goes away never dismi
 		pushSource().emit(LIVE);
 		flushSync();
 		const follow = followFor('j1');
-		follow.emit(JSON.stringify({ type: 'output', text: 'painted before the clear\n', next: 21 }));
+		emitFollow({ type: 'output', text: 'painted before the clear\n', next: 21 });
 		flushSync();
 		await clearVerb(root, 'terminals');
 		expect(tabCount(root)).toBe(1); // the fresh T1 — a NEW shell (minted-1), not the old self-open one

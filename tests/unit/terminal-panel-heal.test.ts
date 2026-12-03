@@ -15,6 +15,7 @@
 import { mount, unmount, flushSync } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetStreamHubForTests } from '../../src/lib/services/terminal/stream-hub.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
 
 vi.mock('@xterm/xterm', () => ({
 	Terminal: class {
@@ -47,9 +48,7 @@ interface FakeES {
 	closed: boolean;
 	onmessage: ((e: { data: string }) => void) | null;
 	onerror: ((e: unknown) => void) | null;
-	listeners: Map<string, Array<(e: MessageEvent) => void>>;
 	close(): void;
-	addEventListener(kind: string, fn: (e: MessageEvent) => void): void;
 	emit(kind: string, data?: string): void;
 	fail(): void;
 }
@@ -62,7 +61,6 @@ class FakeEventSource implements FakeES {
 	closed = false;
 	onmessage: ((e: { data: string }) => void) | null = null;
 	onerror: ((e: unknown) => void) | null = null;
-	listeners = new Map<string, Array<(e: MessageEvent) => void>>();
 	constructor(url: string) {
 		this.url = url;
 		sources.push(this);
@@ -71,26 +69,30 @@ class FakeEventSource implements FakeES {
 	close() {
 		this.closed = true;
 	}
-	addEventListener(kind: string, fn: (e: MessageEvent) => void) {
-		const arr = this.listeners.get(kind) ?? [];
-		arr.push(fn);
-		this.listeners.set(kind, arr);
-	}
 	emit(kind: string, data?: string) {
-		// the real hub wire ALWAYS tags frames with sessionId (ADR-0053):
-		// the fake injects the source's own id so test literals stay terse
-		let payload = data ?? '';
+		// the floor wire (ADR-0088 D1): unnamed data lines through onmessage,
+		// frames addressed by { channel, data }; the fake tags the frame with
+		// the attach's own session id so test literals stay terse
+		let o: Record<string, unknown> = {};
 		try {
-			const o = JSON.parse(payload) as Record<string, unknown>;
-			if (o && typeof o === 'object' && !('sessionId' in o)) {
-				const ids = JSON.parse(new URL('http://x' + this.url).searchParams.get('ids') ?? '[]') as string[];
-				o.sessionId = ids[0];
-				payload = JSON.stringify(o);
-			}
+			o = data ? (JSON.parse(data) as Record<string, unknown>) : {};
 		} catch { /* torn frame stays torn */ }
-		const ev = { data: payload } as MessageEvent;
-		if (kind === 'message') this.onmessage?.({ data: payload });
-		for (const fn of this.listeners.get(kind) ?? []) fn(ev);
+		if (!('sessionId' in o)) o.sessionId = this.attachIds()[0];
+		this.onmessage?.({ data: JSON.stringify({ channel: 'terminal', data: { event: kind, ...o } }) });
+	}
+	/** The terminal attach's ids as this connection's subs body carries them. */
+	attachIds(): string[] {
+		const marker = 'subs=';
+		const at = this.url.indexOf(marker);
+		try {
+			const subs = JSON.parse(decodeURIComponent(this.url.slice(at + marker.length))) as Array<{
+				channel: string;
+				payload?: { ids?: string[] };
+			}>;
+			return subs.find((s) => s.channel === 'terminal')?.payload?.ids ?? [];
+		} catch {
+			return [];
+		}
 	}
 	fail() {
 		this.onerror?.(new Event('error'));
@@ -164,6 +166,7 @@ async function typeLine(target: HTMLElement, line: string): Promise<void> {
 
 beforeEach(() => {
 	resetStreamHubForTests();
+	resetFloorStreamHubForTests();
 	sources.length = 0;
 	lastES = null;
 	calls.length = 0;

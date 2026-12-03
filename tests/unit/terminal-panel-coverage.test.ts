@@ -10,6 +10,7 @@
 import { mount, unmount, flushSync } from 'svelte';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetStreamHubForTests } from '../../src/lib/services/terminal/stream-hub.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
 
 const xtermState = vi.hoisted(() => ({ fail: false }));
 
@@ -54,25 +55,25 @@ vi.mock('@xterm/addon-fit', () => ({
 	}
 }));
 
+let lastES: FakeES | null = null;
+
+/** The floor wire's EventSource (ADR-0088 D1): ONE page source, unnamed
+ *  data lines through onmessage, frames addressed by { channel, data }.
+ *  emit() wraps a terminal frame the way the server does. */
 interface FakeES {
 	url: string;
 	closed: boolean;
 	onmessage: ((e: { data: string }) => void) | null;
 	onerror: (() => void) | null;
-	listeners: Map<string, Array<(e: MessageEvent) => void>>;
 	close(): void;
-	addEventListener(kind: string, fn: (e: MessageEvent) => void): void;
 	emit(kind: string, data?: string): void;
 }
-
-let lastES: FakeES | null = null;
 
 class FakeEventSource implements FakeES {
 	url: string;
 	closed = false;
 	onmessage: ((e: { data: string }) => void) | null = null;
 	onerror: (() => void) | null = null;
-	listeners = new Map<string, Array<(e: MessageEvent) => void>>();
 	constructor(url: string) {
 		this.url = url;
 		lastES = this;
@@ -80,29 +81,15 @@ class FakeEventSource implements FakeES {
 	close() {
 		this.closed = true;
 	}
-	addEventListener(kind: string, fn: (e: MessageEvent) => void) {
-		const arr = this.listeners.get(kind) ?? [];
-		arr.push(fn);
-		this.listeners.set(kind, arr);
-	}
 	emit(kind: string, data?: string) {
-		if (kind === 'output' && this.onmessage === null) {
-			// named events never hit onmessage; keep parity with the component
-		}
 		// the real hub wire ALWAYS tags frames with sessionId (ADR-0053):
-		// the fake injects the source's own id so test literals stay terse
-		let payload = data ?? '';
+		// the fake injects the attach's own id so test literals stay terse
+		let o: Record<string, unknown> = {};
 		try {
-			const o = JSON.parse(payload) as Record<string, unknown>;
-			if (o && typeof o === 'object' && !('sessionId' in o)) {
-				const ids = JSON.parse(new URL('http://x' + this.url).searchParams.get('ids') ?? '[]') as string[];
-				o.sessionId = ids[0];
-				payload = JSON.stringify(o);
-			}
+			o = data ? (JSON.parse(data) as Record<string, unknown>) : {};
 		} catch { /* torn frame stays torn */ }
-		const ev = { data: payload } as MessageEvent;
-		if (kind === 'message') this.onmessage?.({ data: payload });
-		for (const fn of this.listeners.get(kind) ?? []) fn(ev);
+		if (!('sessionId' in o)) o.sessionId = hubIds(this.url)[0];
+		this.onmessage?.({ data: JSON.stringify({ channel: 'terminal', data: { event: kind, ...o } }) });
 	}
 }
 
@@ -165,26 +152,30 @@ function openRoute(sessions: Array<{ id: string; exited: boolean }> = []): Fetch
 }
 
 
-/** The hub transport's ids query — what the wave-3 swap made the wire. */
+/** The terminal attach's ids, as the connection's subs body carries them. */
 function hubIds(url: string): string[] {
-	try {
-		const ids = new URL('http://x' + url).searchParams.get('ids') ?? '[]';
-		return JSON.parse(ids) as string[];
-	} catch {
-		return [];
-	}
+	return terminalPayload(url).ids ?? [];
 }
-function hubResume(url: string): Record<string, number> {
+function terminalPayload(url: string): { ids?: string[]; resume?: Record<string, number> } {
 	try {
-		const raw = new URL('http://x' + url).searchParams.get('resume') ?? '{}';
-		return JSON.parse(raw) as Record<string, number>;
+		const marker = 'subs=';
+		const at = url.indexOf(marker);
+		const subs = JSON.parse(decodeURIComponent(url.slice(at + marker.length))) as Array<{
+			channel: string;
+			payload?: { ids?: string[]; resume?: Record<string, number> };
+		}>;
+		return subs.find((s) => s.channel === 'terminal')?.payload ?? {};
 	} catch {
 		return {};
 	}
 }
+function hubResume(url: string): Record<string, number> {
+	return terminalPayload(url).resume ?? {};
+}
 
 beforeEach(() => {
 	resetStreamHubForTests();
+	resetFloorStreamHubForTests();
 	xtermState.fail = false;
 	onDataHandlers.length = 0;
 	roInstances.length = 0;

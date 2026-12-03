@@ -96,7 +96,13 @@ describe('registry birth broadcast (Glass That Announces Itself D1)', () => {
 		const chassis = src.slice(src.indexOf('private async openViaChassis'));
 		// ADR-0087 1.2: the fire call now stamps the resolved conversationId.
 		expect(chassis).toContain('this.announceBirth(entry, conversationId ?? undefined);');
-		// exactly TWO fire sites in the whole registry
-		expect(src.match(/this\.announceBirth\(/g)).toHaveLength(2);
+		// exactly THREE fire sites in the whole registry: the local open, the
+		// chassis open, and ADR-0088 D3's delayed re-home announce (the page
+		// mounting in the same instant must see it — hence the setTimeout).
+		const fires = src.match(/this\.announceBirth\(/g) ?? [];
+		expect(fires).toHaveLength(3);
+		const rehomed = src.slice(src.indexOf('private async rehomedInfo('));
+		expect(rehomed).toContain('this.announceBirth(entry, announceConversation ?? undefined);');
+		expect(rehomed).toContain('setTimeout(');
 	});
 });
