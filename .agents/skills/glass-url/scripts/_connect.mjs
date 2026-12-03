@@ -70,9 +70,15 @@ import { chromium } from 'playwright-core';
 
 /** @param {{ env?: Record<string, string|undefined>, dieFn?: (msg: string) => never }} [opts] @returns {string} */
 export function floorFromStamp({ env = process.env, dieFn = die } = {}) {
+ // A const alias, not the destructured binding: TypeScript only treats a
+ // never-returning call (the die below) as ending this path when the callee
+  // is an explicitly-typed const/readonly reference; a destructured param with
+  // a default counts as mutable, and `ui` would stay `string | undefined` past the die.
+  /** @type {(msg: string) => never} */
+  const dieLoud = dieFn;
   const ui = env.DSI_UI;
   if (!ui || !/^http:\/\//.test(ui)) {
-    dieFn('no DSI_UI floor stamp in env — the stamp is the ONLY floor source (ADR-0089 D2). ' +
+    dieLoud('no DSI_UI floor stamp in env — the stamp is the ONLY floor source (ADR-0089 D2). ' +
       'A DSI floor writes DSI_UI=<floor url> into every session it spawns: launch this session ' +
       'through the floor, or export DSI_UI=http://127.0.0.1:<floor-ui-port> yourself and retry.');
   }
@@ -88,8 +94,9 @@ export async function resolveDsiBase({ env = process.env, fetchImpl = fetch, die
     if (!res.ok) throw new Error('HTTP ' + res.status);
     reg = await res.json();
   } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e);
     dieFn('the stamped floor ' + base + ' (DSI_UI) did not answer GET /api/browser (' +
-      (e?.message ?? String(e)) + ') — is the floor named by your stamp actually up? The driver ' +
+      detail + ') — is the floor named by your stamp actually up? The driver ' +
       'never falls back to another floor (ADR-0089 D2).');
   }
   if (!reg?.sessions) {
@@ -111,10 +118,12 @@ function unheld(x) {
  *  An unheld receipt or listing dies loud — no retry on any other floor. */
 /** @param {{ base: string, identity: string, fetchImpl?: typeof fetch, dieFn?: (msg: string) => never, settleMs?: number }} opts @returns {Promise<{ session: GlassSession, receipt: any }>} */
 export async function summonGlass({ base, identity, fetchImpl = fetch, dieFn = die, settleMs = 1500 }) {
+  /** @type {(what: string) => never} */
   const unheldDie = (what) => dieFn('the stamped floor ' + base + ' birthed a glass whose panel did not attach (' +
     what + ' said panelAttached:false / visibility:"unverified") — the DSI_UI stamp names a floor that does not ' +
     'hold this session (' + (identity ?? 'no identity') + '). Launch through the floor that owns your session so ' +
     'its stamp and registry agree. No retry: one stamp, one birth, one honest death (ADR-0089 D5).');
+  /** @type {GlassSession|null} */
   let receipt = null;
   try {
     const res = await fetchImpl(base + '/api/browser', {
@@ -127,6 +136,7 @@ export async function summonGlass({ base, identity, fetchImpl = fetch, dieFn = d
   } catch { receipt = null; }
   if (unheld(receipt)) unheldDie('the birth receipt');
   if (settleMs > 0) await new Promise((r) => setTimeout(r, settleMs));
+  /** @type {{ sessions?: GlassSession[] }|null} */
   let listing = null;
   try {
     const res = await fetchImpl(base + '/api/browser', { signal: AbortSignal.timeout(timeoutMsOf(8000)) });
@@ -134,22 +144,27 @@ export async function summonGlass({ base, identity, fetchImpl = fetch, dieFn = d
   } catch { listing = null; }
   const mine = ((listing?.sessions ?? []).filter((s) => (s.ownerSessionId ?? null) === identity))
     .sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
-  if (unheld(mine.at(-1))) unheldDie('the re-list after the birth');
-  return { session: mine.at(-1), receipt };
+  const last = mine.at(-1);
+  if (!last || unheld(last)) unheldDie('the re-list after the birth');
+  return { session: last, receipt };
 }
 
+/** @param {number} ms @returns {number} */
 function timeoutMsOf(ms) { return ms; }
 
 /** resolveDsiBase → pickSession → (empty owned-match) summonGlass. The whole
  *  wire decision tree without the CDP step, so tests can pin every branch. */
 /** @param {{ env?: Record<string, string|undefined>, fetchImpl?: typeof fetch, identity?: string|undefined, pickSessionFn?: (s: GlassSession[]|null|undefined, id: string|undefined) => PickResult, dieFn?: (msg: string) => never, timeoutMs?: number, settleMs?: number }} [opts] @returns {Promise<{ base: string, session: GlassSession, degraded?: boolean, note?: string }>} */
 export async function resolveOrSummon({ env = process.env, fetchImpl = fetch, identity = undefined, pickSessionFn = pickSession, dieFn = die, timeoutMs = 3000, settleMs = 1500 } = {}) {
+ // Same const-alias rule as floorFromStamp: the die below must narrow `identity`.
+  /** @type {(msg: string) => never} */
+  const dieLoud = dieFn;
   const { base, reg } = await resolveDsiBase({ env, fetchImpl, dieFn, timeoutMs });
   const verdict = pickSessionFn(reg.sessions, identity);
   if (verdict.session) {
     return { base, session: verdict.session, degraded: verdict.degraded, note: verdict.note };
   }
-  if (!identity) dieFn(verdict.error ?? 'no glass resolved and no caller identity — pass --owner-session <id>');
+  if (!identity) dieLoud(verdict.error ?? 'no glass resolved and no caller identity — pass --owner-session <id>');
   const { session } = await summonGlass({ base, identity, fetchImpl, dieFn, settleMs });
   return { base, session };
 }

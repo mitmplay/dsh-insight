@@ -25,7 +25,10 @@ export interface DshColdTail {
 	liveStream: ReturnType<ReturnType<typeof getDshConnection>['liveAssistantStream']>;
 	pendingAnswers: ReturnType<ReturnType<typeof getDshConnection>['pendingFor']>;
 	settledAnswers: ReturnType<ReturnType<typeof getDshConnection>['settlementsFor']>;
-	permission: ReturnType<typeof permissionFromProjection>;
+	// Wire contract is `| null` (never undefined): the client's poll merger
+	// (store.svelte.ts seedPermission) reads undefined as "field absent" and
+	// null as "known: no permission" — the ?? null below is intentional.
+	permission: NonNullable<ReturnType<typeof permissionFromProjection>> | null;
 	imageLimits: ReturnType<typeof imageLimitsFromProjection>;
 	todos: ReturnType<typeof todosFromProjection>;
 	plan: ReturnType<typeof planFromProjection>;

@@ -13,8 +13,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	browserRegistry,
 	__seedRegistryEntryForTests,
-	__unseedRegistryEntryForTests
+	__unseedRegistryEntryForTests,
+	type BrowserSessionInfo
 } from '$lib/server/browser/registry.js';
+import type { GlassReceipt } from '$lib/server/browser/conversation-resolver.js';
+// The registry's private state compiles to plain properties (the jobs-roster
+// test idiom), so the seam is spied through the REAL method signatures —
+// vi.spyOn only accepts keys whose value is a function, so `unknown` is not one.
+type RegistrySeam = {
+	pageInfo: (id: string, targetId?: string) => Promise<{ url: string; title: string }>;
+	resolveOwnerConversation: (ownerSessionId: string | null) => Promise<string | null>;
+};
 
 const OWNER_A = 'session-rehome-owner-a';
 const OWNER_B = 'session-rehome-owner-b';
@@ -56,11 +65,11 @@ function chassisEntry(over: Record<string, unknown> = {}): Record<string, unknow
 }
 
 beforeEach(() => {
-	vi.spyOn(browserRegistry as unknown as { pageInfo: unknown }, 'pageInfo').mockResolvedValue({
+	vi.spyOn(browserRegistry as unknown as RegistrySeam, 'pageInfo').mockResolvedValue({
 		url: 'data:text/html,<title>Glass Browser</title><body>x</body>',
 		title: 'Glass Browser'
 	});
-	vi.spyOn(browserRegistry as unknown as { resolveOwnerConversation: unknown }, 'resolveOwnerConversation').mockResolvedValue('session-conv-A');
+	vi.spyOn(browserRegistry as unknown as RegistrySeam, 'resolveOwnerConversation').mockResolvedValue('session-conv-A');
 });
 
 afterEach(() => {
@@ -73,7 +82,9 @@ describe('registry re-home (ADR-0088 D3, 3.1-T)', () => {
 		const off = browserRegistry.onBirth((b) => births.push(b));
 		const entry = chassisEntry();
 		__seedRegistryEntryForTests(entry as never);
-		const info = await browserRegistry.open({ ownerSessionId: OWNER_A });
+		// open() is declared BrowserSessionInfo, but the re-home path Object.assigns
+		// the D4 glass receipt onto it (rehomedInfo) — the wire carries both.
+		const info = (await browserRegistry.open({ ownerSessionId: OWNER_A })) as BrowserSessionInfo & GlassReceipt;
 		// the re-home re-announces (delayed past the mount-subscribe window):
 		// wait past REHOME_ANNOUNCE_DELAY_MS for the re-attach birth
 		await vi.waitFor(() => expect(births.length).toBe(1), { timeout: 5000 });

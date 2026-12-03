@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { DshStubHost, STUB_SESSION_ID } from './dsh-stub';
-let stub;
+let stub: DshStubHost | undefined;
 test.beforeAll(async () => { stub = new DshStubHost(4590); await stub.start(); });
 test.afterAll(async () => { await stub?.stop(); });
 test('rehome attach probe', async ({ browser, request }) => {

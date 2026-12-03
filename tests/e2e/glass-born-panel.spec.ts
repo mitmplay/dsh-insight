@@ -31,7 +31,7 @@ test.afterAll(async () => {
 });
 
 /** The wire actor's verb, verbatim: one POST, no UI. */
-async function wireOpen(request: import('@playwright/test').APIRequestContext, ownerSessionId?: string): Promise<Response> {
+async function wireOpen(request: import('@playwright/test').APIRequestContext, ownerSessionId?: string): Promise<import('@playwright/test').APIResponse> {
 	return request.post('/api/browser', { data: ownerSessionId ? { ownerSessionId } : {} });
 }
 
@@ -174,7 +174,10 @@ test('06 wire birth of a NON-conversation harness id opens the panel and the rec
 	expect(frames.some((f) => f.ownerSessionId === HARNESS_CHILD_ID && f.conversationId === STUB_SESSION_ID)).toBe(true);
 });
 
-test('07 unresolvable harness id: no panel, the wire confesses visibility:"unverified"', { timeout: 120_000 }, async ({ page, request }) => {
+test('07 unresolvable harness id: no panel, the wire confesses visibility:"unverified"', async ({ page, request }) => {
+	// Playwright's TestDetails carries tag/annotation only — a per-test timeout
+	// is set from inside the body, not as a title-adjacent option
+	test.setTimeout(120_000);
 	// clean lane: 06 leaves live glasses + a planted lineage row behind; the
 	// negative case needs a floor where NOTHING can answer for this id.
 	await clearLineage();
