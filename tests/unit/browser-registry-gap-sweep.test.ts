@@ -76,6 +76,17 @@ vi.mock('$lib/server/browser/relay.js', () => ({
   }
 }));
 
+// ADR-0095 1.5-T: openTab (tabs.ts) calls the page-verbs navigate() directly now,
+// so a spy on the FACADE's navigate would never see it (the "createTarget ONLY"
+// assertion below would pass vacuously). The seam is a pass-through module mock
+// of that one export; its default behaviour is the real function.
+const verbsSeam = vi.hoisted(() => ({ navigate: vi.fn(), real: { navigate: null as unknown as (...a: unknown[]) => Promise<void> } }));
+vi.mock('$lib/server/browser/page-verbs.js', async (orig) => {
+  const mod = await orig<typeof import('$lib/server/browser/page-verbs.js')>();
+  verbsSeam.real.navigate = mod.navigate as unknown as (...a: unknown[]) => Promise<void>;
+  verbsSeam.navigate.mockImplementation((...a: unknown[]) => verbsSeam.real.navigate(...a));
+  return { ...mod, navigate: verbsSeam.navigate };
+});
 import { BrowserRegistryRefusal, browserRegistry } from '$lib/server/browser/registry.js';
 
 type Entry = Record<string, any> & { id: string };
@@ -270,7 +281,9 @@ describe('openTab', () => {
 
   it('blank path (ADR-0042 D2): creates WITHOUT navigating, reports about:blank', async () => {
     const e = seed();
-    const navSpy = vi.spyOn(browserRegistry, 'navigate').mockResolvedValue({} as never);
+    const navSpy = verbsSeam.navigate;
+    navSpy.mockClear(); // the mock is file-wide; count from THIS test's boundary like a fresh spy would
+    navSpy.mockResolvedValue({} as never);
     handleOf(e).cdp.send.mockImplementation(async (method: string) => {
       if (method === 'Target.createTarget') return { targetId: 'tid-blank-1' };
       return {};
@@ -279,7 +292,7 @@ describe('openTab', () => {
     expect(res.targetId).toBe('tid-blank-1');
     expect(res.url).toBe('about:blank');
     expect(navSpy).not.toHaveBeenCalled(); // createTarget ONLY — no navigate round trip
-    navSpy.mockRestore();
+    navSpy.mockImplementation((...a: unknown[]) => verbsSeam.real.navigate(...a)); // back to the real verb
   });
 
   it('activate:true moves the pointer and re-activates the new face', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 import { DEFAULT_BROWSER_CONFIG, readBrowserConfig } from '$lib/server/insight-config.js';
 
@@ -18,11 +18,14 @@ describe('browser.contentZoom', () => {
 	});
 
 	it('source pins: the CSS-zoom mechanism is RETIRED from the registry', () => {
-		const src = readFileSync('src/lib/server/browser/registry.ts', 'utf8');
+		// ADR-0095 1.3-T: the registry is now a folder of modules — the retirement
+		// is pinned on every one of them (the union of what registry.ts held).
+		const dir = 'src/lib/server/browser/';
+		const src = readdirSync(dir).sort().map((f) => readFileSync(dir + f, 'utf8')).join('\n');
 		expect(src).not.toContain('document.documentElement.style.zoom');
 		expect(src).not.toContain('addInitScript');
 		expect(src).not.toContain('contentZoomScript');
 		// the new mechanism is present
-		expect(src).toContain('layoutViewport(');
+		expect(readFileSync(dir + 'viewport.ts', 'utf8')).toContain('layoutViewport(');
 	});
 });

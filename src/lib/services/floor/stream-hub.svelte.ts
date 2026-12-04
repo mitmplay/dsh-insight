@@ -27,12 +27,32 @@
  * Wire: frames are ONE unnamed SSE data line each,
  *   { channel, data } — the ack frames ({ ack: true }) and __floor__
  *   error frames are consumed here, never dispatched to consumers.
+ *   A payload may be a zero-arg getter, re-resolved on every (re-)open:
+ *   the terminal hub's resume map must carry painted offsets after a
+ *   reconnect (ADR-0088 regression fixed 2026-12-03).
  */
 
 /** One demultiplexed floor frame (the server's FloorFrame, structural). */
 export interface FloorClientFrame {
 	channel: string;
 	data: unknown;
+}
+
+/** A wire payload is a plain value or a zero-arg getter resolved at every
+ *  (re-)open — a getter lets a subscriber advance its payload (the terminal
+ *  hub's resume map) without re-attaching. */
+export type FloorPayloadSource = unknown | (() => unknown);
+
+/** Resolve a payload source NOW. A throwing getter is tolerated — the
+ *  attach rides as payload null — because wireSubs() runs inside the
+ *  reconnect-ladder timer, where a throw would kill the page's ONE wire. */
+function resolvePayload(source: FloorPayloadSource): unknown {
+	if (typeof source !== 'function') return source;
+	try {
+		return (source as () => unknown)();
+	} catch {
+		return null;
+	}
 }
 
 /** One floor wire attach: a channel plus its per-channel payload. Equal
@@ -45,7 +65,7 @@ export interface FloorSub {
 
 interface FloorAttach {
 	channel: string;
-	payload: unknown;
+	payload: FloorPayloadSource;
 	listeners: Set<(data: unknown) => void>;
 }
 
@@ -86,10 +106,11 @@ function subKey(channel: string, payload: unknown): string {
 	return channel + '\u0000' + JSON.stringify(payload ?? null);
 }
 
-/** The wire subs body: every live attach, one { channel, payload } each. */
+/** The wire subs body: every live attach, one { channel, payload } each,
+ *  getter payloads resolved NOW so every (re-)open carries a fresh value. */
 function wireSubs(): FloorSub[] {
 	const st = state();
-	return [...st.attach.values()].map((a) => ({ channel: a.channel, payload: a.payload }));
+	return [...st.attach.values()].map((a) => ({ channel: a.channel, payload: resolvePayload(a.payload) }));
 }
 
 function clearTimers(): void {
@@ -139,19 +160,6 @@ function openHub(): void {
 		for (const wake of [...cur.openWaiters]) wake();
 		cur.openWaiters.length = 0;
 	};
-
-	/** Schedule ONE deferred re-open so a synchronous burst of subscribes
- *  (or unsubscribes) settles into a single wire body change — the page
- *  holds exactly ONE live connection whatever the burst (2.1-T pin). */
-function scheduleWireRefresh(): void {
-	const st = state();
-	if (st.wireTimer !== null) return;
-	st.wireTimer = setTimeout(() => {
-		const cur = state();
-		cur.wireTimer = null;
-		if (cur.attach.size > 0 && cur.es !== null) openHub();
-	}, 0);
-}
 
 // per-channel router: a frame goes to the attaches of its channel whose
 	// payload agrees with the frame's own identity leg (jobs-follow frames
@@ -211,7 +219,9 @@ function scheduleWireRefresh(): void {
 /**
  * Subscribe one consumer to a floor channel. The FIRST subscription of
  * ANY channel opens THE EventSource; equal (channel, payload) subscribes
- * share one attach; the LAST unsubscribe of ALL channels closes it.
+ * share one attach (keyed on the INITIAL resolved payload — a getter's
+ * later values ride the same attach); the LAST unsubscribe of ALL channels
+ * closes it.
  * A set change on a LIVE wire is ONE deferred re-open (a synchronous
  * burst settles into a single body change — the page holds exactly one
  * live connection whatever the burst).
@@ -219,11 +229,11 @@ function scheduleWireRefresh(): void {
  */
 export function subscribeFloorChannel<T = unknown>(
 	channel: string,
-	payload: unknown,
+	payload: FloorPayloadSource,
 	onData: (data: T) => void
 ): () => void {
 	const st = state();
-	const key = subKey(channel, payload);
+	const key = subKey(channel, resolvePayload(payload));
 	const attach = st.attach.get(key);
 	if (attach !== undefined) {
 		// already on the wire — just join the attach

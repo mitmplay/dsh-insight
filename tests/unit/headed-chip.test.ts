@@ -33,7 +33,8 @@ describe('headed chip (task 2.2-T)', () => {
 	it('borrow.ts is deleted and zero-referenced in code', async () => {
 		// 2026-11-08 Glass Chassis task 1.2: chassis-shared.ts joins (the shared birth rules);
 		// ADR-0087 W1 (d0d61a3b): conversation-resolver.ts joins (harness→conversation translation)
-		expect(readdirSync('src/lib/server/browser').sort()).toEqual(['chassis-shared.ts', 'conversation-resolver.ts', 'registry.ts', 'relay.ts']);
+		// ADR-0095 (2026-12-04): the registry's concerns move into sibling modules (entry-state, viewport, page-verbs, tabs, brain-lifecycle so far)
+		expect(readdirSync('src/lib/server/browser').sort()).toEqual(['birth-chassis.ts', 'birth-local.ts', 'brain-lifecycle.ts', 'chassis-shared.ts', 'conversation-resolver.ts', 'entry-state.ts', 'page-verbs.ts', 'registry.ts', 'relay.ts', 'tabs.ts', 'viewport.ts']);
 		for (const dir of ['src/lib', 'src/routes']) {
 			const { execSync } = await import('node:child_process');
 			const hits = execSync(

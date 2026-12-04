@@ -23,6 +23,11 @@
  * - A re-open carries a resume map built from each ROW's painted offset
  *   (the row is the offset authority — ADR-0053 state homes), so no
  *   scrollback replays twice and no bytes are lost between connections.
+ *   Since ADR-0088 the FLOOR hub owns the one EventSource and its reconnect
+ *   ladder; this hub hands it a payload GETTER, so the floor re-resolves the
+ *   resume map at every re-open (ladder step OR set-change swap) and each
+ *   re-open re-resumes from the painted offsets, not the mount-time value
+ *   (amendment 2026-12-03).
  * - ONE hub-level backoff ladder (1 s doubling to 8 s, D4); a successful
  *   output frame resets it. Per-session failures ride the wire as error
  *   frames, never as hub disconnects.
@@ -175,11 +180,13 @@ function resyncIfSetChanged(): void {
 
 function attachFloor(payload: TerminalPayload): void {
 	const gen = generation;
+	// the swap baseline is a SNAPSHOT; the floor gets a GETTER so every
+	// re-open of the ladder re-resolves resume from the painted offsets
 	livePayload = payload;
 	// order: JOIN first, then release — the wire never drops the terminal
 	// channel between the two attaches (one deferred re-open serves both).
 	offFloor?.();
-	offFloor = subscribeFloorChannel('terminal', payload, (data) => routeFrame(gen, data));
+	offFloor = subscribeFloorChannel('terminal', () => desiredPayload(), (data) => routeFrame(gen, data));
 }
 
 interface FloorTerminalFrame {

@@ -233,7 +233,13 @@ describe('TerminalPanel — the HUB reconnect ladder (ADR-0053 D4, via the page\
 		expect(first.closed).toBe(true); // the dead source is closed, not left auto-retrying
 		await tick(1200);
 		expect(sources).toHaveLength(2);
-		expect(sources[1].url).toContain('resume=' + encodeURIComponent('{"s1":4096}')); // hub ladder resumes at the painted offset
+		// the floor wire (ADR-0088) nests the terminal payload inside the ONE
+	// subs= body — read the resume map from the decoded subs (there is no
+	// bare resume= key on this URL)
+	const subs1 = JSON.parse(
+		decodeURIComponent(sources[1].url.slice(sources[1].url.indexOf('subs=') + 5))
+	) as Array<{ channel: string; payload?: { resume?: Record<string, number> } }>;
+	expect(subs1.find((s) => s.channel === 'terminal')?.payload?.resume).toEqual({ s1: 4096 }); // hub ladder resumes at the painted offset
 		// second failure doubles the backoff: 2s — not yet at 1.1s, yes at 2.2s
 		sources[1].fail();
 		await tick(1100);

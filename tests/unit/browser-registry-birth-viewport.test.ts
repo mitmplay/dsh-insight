@@ -8,7 +8,8 @@ import { readFileSync } from 'node:fs';
  *  first frames look like). The birth default is back at 730x830. */
 describe('birth viewport follows the panel box (revert)', () => {
 	it('source pins: no fixed birthViewport helper, the 730x830 defaults are back', () => {
-		const src = readFileSync('src/lib/server/browser/registry.ts', 'utf8');
+		// ADR-0095 1.8-T: open()'s launch lives in birth-local.ts
+		const src = readFileSync('src/lib/server/browser/birth-local.ts', 'utf8');
 		expect(src).not.toContain('birthViewport');
 		expect(src).toContain('options.width ?? 730');
 		expect(src).toContain('options.height ?? 830');

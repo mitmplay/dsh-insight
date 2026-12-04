@@ -200,7 +200,8 @@ describe('screencast quality from config (amendment 4, 2026-10-20)', () => {
 		}
 		const relaySrc = (await import('node:fs')).readFileSync('src/lib/server/browser/relay.ts', 'utf8');
 		expect(relaySrc).toContain('quality: this.quality');
-		const regSrc = (await import('node:fs')).readFileSync('src/lib/server/browser/registry.ts', 'utf8');
+		// ADR-0095 1.8-T: open()'s launch lives in birth-local.ts
+		const regSrc = (await import('node:fs')).readFileSync('src/lib/server/browser/birth-local.ts', 'utf8');
 		expect(regSrc).toContain('new BrowserRelay(cdp, cfg.screencastQuality, cfg.screencastMaxFps)'); // ADR-0039 adds pacing
 		expect(regSrc).toContain('--autoplay-policy=no-user-gesture-required');
 	});
@@ -208,7 +209,8 @@ describe('screencast quality from config (amendment 4, 2026-10-20)', () => {
 
 describe('player-error witness (amendment 5, 2026-10-20)', () => {
 	it('pageInfo surfaces the page own failure text + MediaError code', async () => {
-		const src = (await import('node:fs')).readFileSync('src/lib/server/browser/registry.ts', 'utf8');
+		// ADR-0095 1.4-T: pageInfo is a page verb now
+		const src = (await import('node:fs')).readFileSync('src/lib/server/browser/page-verbs.ts', 'utf8');
 		expect(src).toContain('playerError');
 		expect(src).toContain('mediaErrorCode');
 		expect(src).toContain('.ytp-error-content');
@@ -217,7 +219,7 @@ describe('player-error witness (amendment 5, 2026-10-20)', () => {
 
 describe('sound in the headless glass — the operator fix (2026-10-20)', () => {
 	it('launch ignores Playwright default --mute-audio (the REAL sound fix)', async () => {
-		const src = (await import('node:fs')).readFileSync('src/lib/server/browser/registry.ts', 'utf8');
+		const src = (await import('node:fs')).readFileSync('src/lib/server/browser/birth-local.ts', 'utf8');
 		// Playwright injects --mute-audio by default; only the ignore-list
 		// removes it — the autoplay policy flag alone was never audible
 		expect(src).toContain("ignoreDefaultArgs = ['--enable-automation', '--mute-audio', '--hide-scrollbars']");

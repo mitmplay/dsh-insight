@@ -1,3 +1,34 @@
+// ADR-0095 1.7-T/1.8-T: the receipt path lives in birth-chassis.ts and calls the
+// page-verbs pageInfo() and the ledger's resolveOwnerConversation() ACROSS module
+// boundaries - spies on the singleton no longer steer it, and a vi.spyOn on a
+// module namespace is not seen cross-module under vitest. Each seam below is a
+// pass-through module mock of that one export; its default is the real function.
+const seams = vi.hoisted(() => ({
+	pageInfo: vi.fn(),
+	resolveOwnerConversation: vi.fn(),
+	real: {
+		pageInfo: null as unknown as (...a: unknown[]) => unknown,
+		resolveOwnerConversation: null as unknown as (...a: unknown[]) => unknown
+	}
+}));
+vi.mock('$lib/server/browser/page-verbs.js', async (orig) => {
+	const mod = await orig<typeof import('$lib/server/browser/page-verbs.js')>();
+	seams.real.pageInfo = mod.pageInfo as unknown as (...a: unknown[]) => unknown;
+	seams.pageInfo.mockImplementation((...a: unknown[]) => seams.real.pageInfo(...a));
+	return { ...mod, pageInfo: seams.pageInfo };
+});
+vi.mock('$lib/server/browser/entry-state.js', async (orig) => {
+	const mod = await orig<typeof import('$lib/server/browser/entry-state.js')>();
+	seams.real.resolveOwnerConversation = mod.resolveOwnerConversation as unknown as (...a: unknown[]) => unknown;
+	seams.resolveOwnerConversation.mockImplementation((...a: unknown[]) => seams.real.resolveOwnerConversation(...a));
+	return { ...mod, resolveOwnerConversation: seams.resolveOwnerConversation };
+});
+/** Back to the real functions - the mocks are file-wide, so every test starts clean. */
+function realSeams(): void {
+	seams.pageInfo.mockImplementation((...a: unknown[]) => seams.real.pageInfo(...a));
+	seams.resolveOwnerConversation.mockImplementation((...a: unknown[]) => seams.real.resolveOwnerConversation(...a));
+}
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 /**
  * ADR-0088 D3 — Wave 3 task 3.1-T: wire-open RE-HOMES the owner's live
  * glass, never duplicates. Seam-driven (the real-launch integration runs
@@ -8,7 +39,6 @@
  * arm (a closed entry is NOT re-homed: the open proceeds to the launch
  * path).
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
 	browserRegistry,
@@ -17,13 +47,6 @@ import {
 	type BrowserSessionInfo
 } from '$lib/server/browser/registry.js';
 import type { GlassReceipt } from '$lib/server/browser/conversation-resolver.js';
-// The registry's private state compiles to plain properties (the jobs-roster
-// test idiom), so the seam is spied through the REAL method signatures —
-// vi.spyOn only accepts keys whose value is a function, so `unknown` is not one.
-type RegistrySeam = {
-	pageInfo: (id: string, targetId?: string) => Promise<{ url: string; title: string }>;
-	resolveOwnerConversation: (ownerSessionId: string | null) => Promise<string | null>;
-};
 
 const OWNER_A = 'session-rehome-owner-a';
 const OWNER_B = 'session-rehome-owner-b';
@@ -65,15 +88,17 @@ function chassisEntry(over: Record<string, unknown> = {}): Record<string, unknow
 }
 
 beforeEach(() => {
-	vi.spyOn(browserRegistry as unknown as RegistrySeam, 'pageInfo').mockResolvedValue({
+	realSeams();
+	seams.pageInfo.mockResolvedValue({
 		url: 'data:text/html,<title>Glass Browser</title><body>x</body>',
 		title: 'Glass Browser'
 	});
-	vi.spyOn(browserRegistry as unknown as RegistrySeam, 'resolveOwnerConversation').mockResolvedValue('session-conv-A');
+	seams.resolveOwnerConversation.mockResolvedValue('session-conv-A');
 });
 
 afterEach(() => {
 	vi.restoreAllMocks();
+	realSeams();
 });
 
 describe('registry re-home (ADR-0088 D3, 3.1-T)', () => {

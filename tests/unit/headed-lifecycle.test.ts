@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { reaperEligible } from '../../src/lib/server/browser/registry.js';
 
 // Task 1.2-T — the lifecycle contract after The Headed Downgrade
 // (ADR-0047 retirement amendment): a headed disposable glass is reaped and
 // killed exactly like any glass — per today-for-today, no exemptions.
 
-const src = readFileSync('src/lib/server/browser/registry.ts', 'utf8');
+// ADR-0095 1.6-T: the registry is a folder of modules now. The zero-CODE-reference
+// gates run on every module (the union of what registry.ts held); the close
+// ladder's positive pin follows its owner, brain-lifecycle.ts.
+const dir = 'src/lib/server/browser/';
+const src = readdirSync(dir).sort().map((f) => readFileSync(dir + f, 'utf8')).join('\n');
+const brain = readFileSync(dir + 'brain-lifecycle.ts', 'utf8');
 
 describe('headed lifecycle (task 1.2-T)', () => {
 	const now = 1_000_000;
@@ -34,7 +39,7 @@ describe('headed lifecycle (task 1.2-T)', () => {
 		expect(code).not.toMatch(/borrow/i);
 		// the detach path (close without context.close()) is gone — every
 		// close kills the context and deletes the disposable dir
-		expect(src).toContain('await entry.context.close()');
+		expect(brain).toContain('await entry.context.close()');
 		expect(src).not.toContain("DETACH, DON'T KILL");
 	});
 });

@@ -1,3 +1,34 @@
+// ADR-0095 1.7-T/1.8-T: the receipt path lives in birth-chassis.ts and calls the
+// page-verbs pageInfo() and the ledger's resolveOwnerConversation() ACROSS module
+// boundaries - spies on the singleton no longer steer it, and a vi.spyOn on a
+// module namespace is not seen cross-module under vitest. Each seam below is a
+// pass-through module mock of that one export; its default is the real function.
+const seams = vi.hoisted(() => ({
+	pageInfo: vi.fn(),
+	resolveOwnerConversation: vi.fn(),
+	real: {
+		pageInfo: null as unknown as (...a: unknown[]) => unknown,
+		resolveOwnerConversation: null as unknown as (...a: unknown[]) => unknown
+	}
+}));
+vi.mock('$lib/server/browser/page-verbs.js', async (orig) => {
+	const mod = await orig<typeof import('$lib/server/browser/page-verbs.js')>();
+	seams.real.pageInfo = mod.pageInfo as unknown as (...a: unknown[]) => unknown;
+	seams.pageInfo.mockImplementation((...a: unknown[]) => seams.real.pageInfo(...a));
+	return { ...mod, pageInfo: seams.pageInfo };
+});
+vi.mock('$lib/server/browser/entry-state.js', async (orig) => {
+	const mod = await orig<typeof import('$lib/server/browser/entry-state.js')>();
+	seams.real.resolveOwnerConversation = mod.resolveOwnerConversation as unknown as (...a: unknown[]) => unknown;
+	seams.resolveOwnerConversation.mockImplementation((...a: unknown[]) => seams.real.resolveOwnerConversation(...a));
+	return { ...mod, resolveOwnerConversation: seams.resolveOwnerConversation };
+});
+/** Back to the real functions - the mocks are file-wide, so every test starts clean. */
+function realSeams(): void {
+	seams.pageInfo.mockImplementation((...a: unknown[]) => seams.real.pageInfo(...a));
+	seams.resolveOwnerConversation.mockImplementation((...a: unknown[]) => seams.real.resolveOwnerConversation(...a));
+}
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 /**
  * ADR-0088 D4 — Wave 3 task 3.2-T: visibility is claimed from mirror
  * frames, not from navigation. Pins (pure matrix + one live glass):
@@ -7,17 +38,9 @@
  *   - unresolved owner → unverified (ADR-0087 default);
  *   - panelAttached keeps its ADR-0087 semantics unchanged.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { browserRegistry, __seedRegistryEntryForTests, __unseedRegistryEntryForTests } from '$lib/server/browser/registry.js';
 import { glassVisibilityReceipt } from '$lib/server/browser/conversation-resolver.js';
-// The registry's private state compiles to plain properties (the jobs-roster
-// test idiom), so the seam is spied through the REAL method signatures —
-// vi.spyOn only accepts keys whose value is a function, so `unknown` is not one.
-type RegistrySeam = {
-	pageInfo: (id: string, targetId?: string) => Promise<{ url: string; title: string }>;
-	resolveOwnerConversation: (ownerSessionId: string | null) => Promise<string | null>;
-};
 
 const witness = (over: Record<string, unknown> = {}) => ({
 	conversationId: 'session-conv-1',
@@ -115,13 +138,14 @@ describe('registry glass receipt — computed per call from the mirror (3.2-T)',
 	}
 
 	beforeEach(() => {
-		vi.spyOn(browserRegistry as unknown as RegistrySeam, 'pageInfo').mockResolvedValue({ url: 'https://example.com/page', title: 'Example' });
+		realSeams();
+		seams.pageInfo.mockResolvedValue({ url: 'https://example.com/page', title: 'Example' });
 	});
 
 	it('a glass on its start page reports mirroring:start-page', async () => {
-		vi.spyOn(browserRegistry as unknown as RegistrySeam, 'resolveOwnerConversation').mockResolvedValue('session-conv-1');
+		seams.resolveOwnerConversation.mockResolvedValue('session-conv-1');
 		const { entry, relay } = seedEntry();
-		vi.spyOn(browserRegistry as unknown as RegistrySeam, 'pageInfo').mockResolvedValue({
+		seams.pageInfo.mockResolvedValue({
 			url: 'data:text/html,<title>Glass Browser</title><body>waiting</body>',
 			title: 'Glass Browser'
 		});
@@ -133,7 +157,7 @@ describe('registry glass receipt — computed per call from the mirror (3.2-T)',
 	});
 
 	it('flowing frames of the target page report live — and a frozen screencast does NOT', async () => {
-		vi.spyOn(browserRegistry as unknown as RegistrySeam, 'resolveOwnerConversation').mockResolvedValue('session-conv-1');
+		seams.resolveOwnerConversation.mockResolvedValue('session-conv-1');
 		const { entry, relay } = seedEntry();
 		// the FIRST receipt establishes the probe (frame seq 5) — honest doubt
 		// until frames are observed MOVING (a still frame proves nothing)
@@ -151,13 +175,13 @@ describe('registry glass receipt — computed per call from the mirror (3.2-T)',
 
 	it('no mirror frame reports unattached; an unresolved owner reports unverified', async () => {
 		// resolve the owner FIRST — the unattached arm needs a resolved conversation
-		vi.spyOn(browserRegistry as unknown as RegistrySeam, 'resolveOwnerConversation').mockResolvedValue('session-conv-1');
+		seams.resolveOwnerConversation.mockResolvedValue('session-conv-1');
 		const { entry } = seedEntry();
 		entry.tabs.get('target-1')!.relay = { latestFrame: () => null };
 		const unattached = await browserRegistry.glassReceipt(entry.id);
 		expect(unattached).toEqual({ panelAttached: true, visibility: 'unattached' });
 		entry.ownerSessionId = 'session-never-resolves';
-		vi.spyOn(browserRegistry as unknown as RegistrySeam, 'resolveOwnerConversation').mockResolvedValue(null);
+		seams.resolveOwnerConversation.mockResolvedValue(null);
 		const unknown = await browserRegistry.glassReceipt(entry.id);
 		expect(unknown).toEqual({ panelAttached: false, visibility: 'unverified' });
 		unseed(entry.id);

@@ -2,13 +2,15 @@
  * ADR-0041 Amendment 5 (2026-11-07) — the headed glass keeps its place.
  * The surface-repair ladder may RESIZE a headed window but must never
  * MOVE or HIDE it: no minimize/normal bounce, no on-screen flash, no
- * -32000,-32000 park. Drives the private repairSurfaceAfterResize with a
+ * -32000,-32000 park. Drives repairSurfaceAfterResize (viewport.ts, ADR-0095
+ * 1.3-T — a module function now, reached by import instead of off the
+ * singleton) with a
  * recording CDP mock — no real browser needed (the chassis behavior for
  * headless:false + headedOpen:false stays pinned as the mirror drive).
  */
 import { describe, expect, it } from 'vitest';
 
-import { browserRegistry } from '$lib/server/browser/registry.js';
+import { repairSurfaceAfterResize } from '$lib/server/browser/viewport.js';
 
 /** Minimal JPEG whose SOF0 dims are (w, h) — enough for dimsOf's SOF scan. */
 function syntheticJpeg(w: number, h: number): string {
@@ -53,8 +55,7 @@ function entry(headedOpen: boolean): Record<string, unknown> {
 
 async function run(headedOpen: boolean): Promise<Call[]> {
 	const { calls, handle } = makeHandle({ w: 300, h: 200 }); // never within ±3px of want — the ladder must exhaust
-	const priv = browserRegistry as unknown as { repairSurfaceAfterResize: (e: unknown, h: unknown, prevSeq: number) => Promise<void> };
-	await priv.repairSurfaceAfterResize(entry(headedOpen), handle, 0);
+	await (repairSurfaceAfterResize as unknown as (e: unknown, h: unknown, prevSeq: number) => Promise<void>)(entry(headedOpen), handle, 0);
 	return calls;
 }
 
@@ -71,8 +72,7 @@ describe('headed repair gate (ADR-0041 Amendment 5)', () => {
 
 	it('HEADED: the final reseed still fires (mirror repaint kept)', async () => {
 		const { reseeds, handle } = makeHandle({ w: 300, h: 200 });
-		const priv = browserRegistry as unknown as { repairSurfaceAfterResize: (e: unknown, h: unknown, prevSeq: number) => Promise<void> };
-		await priv.repairSurfaceAfterResize(entry(true), handle, 0);
+		await (repairSurfaceAfterResize as unknown as (e: unknown, h: unknown, prevSeq: number) => Promise<void>)(entry(true), handle, 0);
 		expect(reseeds).toHaveLength(1); // the gate falls through to the reseed arm
 	}, 30_000);
 

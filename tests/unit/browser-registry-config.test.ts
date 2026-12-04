@@ -18,13 +18,14 @@ const portHeld = (port: number): boolean =>
  *  constant, brainPort resolution keeps env-over-default precedence. */
 describe('registry reads BrowserConfig at create', () => {
 	it('source pins: config read, headless ?? cfg, profileRoot from cfg, env precedence', () => {
-		const src = readFileSync('src/lib/server/browser/registry.ts', 'utf8');
+		// ADR-0095 1.8-T: open()'s launch lives in birth-local.ts (the chassis branch arms the reaper there too)
+		const src = readFileSync('src/lib/server/browser/birth-local.ts', 'utf8');
 		expect(src).toContain('readBrowserConfig()');
 		expect(src).toContain('options.headless ?? cfg.headless');
 		expect(src).toContain('disposableProfilePath(cfg.profileRoot, id)') // 2026-11-08 Glass Chassis task 1.2: the naming moved verbatim into chassis-shared.ts (same join(root, id.slice(0,8)) contract);
 		expect(src).toContain('Number(process.env.GLASS_PORT ?? cfg.brainPort)');
 		// the reaper arms from the same config read
-		expect(src).toContain('this.ensureReaper(cfg.idleMs)');
+		expect(src).toContain('ensureReaper(cfg.idleMs)'); // this -> free function (ADR-0095 D2)
 	});
 
 	it('real launch honors headless from the config path (headless:true opens without a visible window and holds the port)', async () => {

@@ -54,8 +54,10 @@ describe('registry death broadcast (Ghost Glass Fix 2)', () => {
 	}, 120_000);
 
 	it('the reaper tick announces its harvests as reaped (source pin)', () => {
-		const src = readFileSync('src/lib/server/browser/registry.ts', 'utf8');
-		expect(src).toContain("this.close(e.id, 'reaped')");
+		// ADR-0095 1.6-T: the reaper + close ladder live in brain-lifecycle.ts; the
+		// reaped harvest hands the entry to closeEntry directly (same call, this -> entry)
+		const src = readFileSync('src/lib/server/browser/brain-lifecycle.ts', 'utf8');
+		expect(src).toContain("closeEntry(e, 'reaped')");
 	});
 
 	it('a listener that throws cannot break the close path', async () => {

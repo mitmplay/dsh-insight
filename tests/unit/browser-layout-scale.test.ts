@@ -9,7 +9,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { browserRegistry, clampZoom, layoutViewport } from '$lib/server/browser/registry.js';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 const opened: string[] = [];
 afterAll(async () => {
@@ -33,21 +33,27 @@ describe('layoutViewport (pure: box/zoom, clamped)', () => {
 });
 
 describe('CSS zoom retirement (source pins)', () => {
-	const src = readFileSync('src/lib/server/browser/registry.ts', 'utf8');
+	// ADR-0095 1.3-T/1.4-T: the registry is now a folder of modules. The
+	// retirement is pinned on all of them; the two positive blocks follow their
+	// owners — setZoom is a page verb, applyPanelViewport lives in viewport.ts.
+	const dir = 'src/lib/server/browser/';
+	const all = readdirSync(dir).sort().map((f) => readFileSync(dir + f, 'utf8')).join('\n');
+	const src = readFileSync(dir + 'page-verbs.ts', 'utf8');
+	const vp = readFileSync(dir + 'viewport.ts', 'utf8');
 	it('the registry no longer injects documentElement CSS zoom', () => {
-		expect(src).not.toContain('document.documentElement.style.zoom');
-		expect(src).not.toContain('DOMContentLoaded');
-		expect(src).not.toContain('contentZoomScript');
-		expect(src).not.toContain('applyZoomToAttached');
+		expect(all).not.toContain('document.documentElement.style.zoom');
+		expect(all).not.toContain('DOMContentLoaded');
+		expect(all).not.toContain('contentZoomScript');
+		expect(all).not.toContain('applyZoomToAttached');
 	});
 	it('setZoom re-applies the panel viewport (the layout scale rides the resize)', () => {
-		const i = src.indexOf('async setZoom');
-		const block = src.slice(i, src.indexOf('\n\t}', i) + 4);
+		const i = src.indexOf('async function setZoom');
+		const block = src.slice(i, src.indexOf('\n}', i) + 2);
 		expect(block).toContain('applyPanelViewport');
 	});
 	it('applyPanelViewport applies the LAYOUT viewport, not the raw box', () => {
-		const i = src.indexOf('private async applyPanelViewport');
-		const block = src.slice(i, src.indexOf('\n\tasync ', i + 10) + 1);
+		const i = vp.indexOf('async function applyPanelViewport');
+		const block = vp.slice(i, vp.indexOf('\n}', i) + 2);
 		expect(block).toContain('layoutViewport(');
 	});
 });

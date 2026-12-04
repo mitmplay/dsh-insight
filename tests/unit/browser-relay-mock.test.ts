@@ -220,7 +220,7 @@ describe('relay frame pacing (ADR-0039 D1/D2, 2026-10-24)', () => {
 	it('source carries the pacing expression (refactor guard)', async () => {
 		const src = (await import('node:fs')).readFileSync('src/lib/server/browser/relay.ts', 'utf8');
 		expect(src).toContain('everyNthFrame: Math.max(1, Math.round(30 / this.maxFps))');
-		const reg = (await import('node:fs')).readFileSync('src/lib/server/browser/registry.ts', 'utf8');
+		const reg = (await import('node:fs')).readFileSync('src/lib/server/browser/birth-local.ts', 'utf8');
 		expect(reg).toContain('new BrowserRelay(cdp, cfg.screencastQuality, cfg.screencastMaxFps)');
 	});
 });

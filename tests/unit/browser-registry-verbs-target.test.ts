@@ -1,5 +1,19 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
+
+// ADR-0095 1.4-T: handleOf is a module function (viewport.ts). The NO_TARGET
+// seam below is a PASS-THROUGH module mock of that one export — a vi.spyOn on
+// the namespace is not seen across modules under vitest, and an own-property
+// stub on the singleton no longer steers the verbs. Default behaviour is the
+// real function; the test swaps in the refusing stub and asserts its calls.
+const seam = vi.hoisted(() => ({ stub: vi.fn(), real: { handleOf: null as unknown as (e: unknown, t?: string) => Promise<unknown> } }));
+vi.mock('$lib/server/browser/viewport.js', async (orig) => {
+	const mod = await orig<typeof import('$lib/server/browser/viewport.js')>();
+	seam.real.handleOf = mod.handleOf as unknown as (e: unknown, t?: string) => Promise<unknown>;
+	seam.stub.mockImplementation((e: unknown, t?: string) => seam.real.handleOf(e, t));
+	return { ...mod, handleOf: seam.stub };
+});
+
 import { browserRegistry, BrowserRegistryRefusal } from '$lib/server/browser/registry.js';
 
 /** ADR-0040 D3 — every verb keeps ONE seam: optional targetId, absent means
@@ -55,12 +69,10 @@ describe('registry verbs accept targetId (ADR-0040 D3)', () => {
 		// Playwright-lagged real tab), so refuse immediately and skip the wait;
 		// every verb still runs its real body and the NO_TARGET assertion is
 		// unchanged. Non-bogus targets delegate to the real seam.
-		const realHandleOf = (browserRegistry as unknown as { handleOf: (e: unknown, t?: string) => Promise<unknown> }).handleOf.bind(browserRegistry);
-		const stub = vi.fn((e: unknown, t?: string) => (t === BOGUS ? Promise.reject(new BrowserRegistryRefusal('NO_TARGET', 'no such tab: ' + t)) : realHandleOf(e, t)));
-		(browserRegistry as unknown as { handleOf: unknown }).handleOf = stub;
-		const restore = () => {
-			(browserRegistry as unknown as { handleOf: unknown }).handleOf = realHandleOf;
-		};
+		const realHandleOf = seam.real.handleOf;
+		const stub = seam.stub;
+		stub.mockClear(); // the mock is file-wide; count from THIS test's boundary like a fresh stub would
+		stub.mockImplementation((e: unknown, t?: string) => (t === BOGUS ? Promise.reject(new BrowserRegistryRefusal('NO_TARGET', 'no such tab: ' + t)) : realHandleOf(e, t)));
 		try {
 			await expect(browserRegistry.pageInfo(info.id, BOGUS)).rejects.toMatchObject({ code: 'NO_TARGET' });
 			await expect(browserRegistry.navigate(info.id, 'data:text/html,<title>x</title>x', { targetId: BOGUS })).rejects.toMatchObject({ code: 'NO_TARGET' });
@@ -70,7 +82,7 @@ describe('registry verbs accept targetId (ADR-0040 D3)', () => {
 			await expect(browserRegistry.pageHistory(info.id, 'back', BOGUS)).rejects.toMatchObject({ code: 'NO_TARGET' });
 			await expect(browserRegistry.dispatch(info.id, { kind: 'text', text: 'x' }, BOGUS)).rejects.toMatchObject({ code: 'NO_TARGET' });
 		} finally {
-			restore();
+			stub.mockImplementation((e: unknown, t?: string) => realHandleOf(e, t)); // back to the real seam (calls kept for the assertion)
 		}
 		expect(stub).toHaveBeenCalledTimes(7); // every verb routed through the stubbed seam
 	}, 30_000);

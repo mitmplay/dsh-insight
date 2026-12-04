@@ -86,23 +86,28 @@ describe('registry birth broadcast (Glass That Announces Itself D1)', () => {
 	}, 120_000);
 
 	it('the onBirth listener home is process-global, not per-entry (source pin)', () => {
-		const src = readFileSync('src/lib/server/browser/registry.ts', 'utf8');
+		// ADR-0095 1.2-T: the listener home moved with the ledger to entry-state.ts
+		const src = readFileSync('src/lib/server/browser/entry-state.ts', 'utf8');
 		expect(src).toContain('__DSI_BROWSER_BIRTH_LISTENERS__');
 		expect(src).not.toContain('birthListeners?');
 	});
 
 	it('the openViaChassis path contains the fire call (source pin)', () => {
-		const src = readFileSync('src/lib/server/browser/registry.ts', 'utf8');
-		const chassis = src.slice(src.indexOf('private async openViaChassis'));
+		// ADR-0095 1.7-T/1.8-T: the chassis open lives in birth-chassis.ts, the local open
+		// and the re-home branch in birth-local.ts. The class is gone, so the three fire
+		// sites are the same three calls without 'this.' - still exactly THREE.
+		const chassisSrc = readFileSync('src/lib/server/browser/birth-chassis.ts', 'utf8');
+		const localSrc = readFileSync('src/lib/server/browser/birth-local.ts', 'utf8');
+		const chassis = chassisSrc.slice(chassisSrc.indexOf('async function openViaChassis'));
 		// ADR-0087 1.2: the fire call now stamps the resolved conversationId.
-		expect(chassis).toContain('this.announceBirth(entry, conversationId ?? undefined);');
+		expect(chassis).toContain('announceBirth(entry, conversationId ?? undefined);');
 		// exactly THREE fire sites in the whole registry: the local open, the
 		// chassis open, and ADR-0088 D3's delayed re-home announce (the page
 		// mounting in the same instant must see it — hence the setTimeout).
-		const fires = src.match(/this\.announceBirth\(/g) ?? [];
+		const fires = (localSrc + chassis).match(/announceBirth\(/g) ?? [];
 		expect(fires).toHaveLength(3);
-		const rehomed = src.slice(src.indexOf('private async rehomedInfo('));
-		expect(rehomed).toContain('this.announceBirth(entry, announceConversation ?? undefined);');
+		const rehomed = localSrc.slice(localSrc.indexOf('async function rehomedInfo('));
+		expect(rehomed).toContain('announceBirth(entry, announceConversation ?? undefined);');
 		expect(rehomed).toContain('setTimeout(');
 	});
 });

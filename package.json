@@ -69,6 +69,7 @@
 		"@types/ws": "^8.18.1",
 		"@vitest/coverage-v8": "^4.1.11",
 		"happy-dom": "^20.10.6",
+		"sloc": "^0.3.2",
 		"svelte": "^5.56.1",
 		"svelte-check": "^4.6.0",
 		"tailwindcss": "^4.3.1",

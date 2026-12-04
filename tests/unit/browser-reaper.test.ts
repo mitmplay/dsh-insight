@@ -49,7 +49,8 @@ describe('registry reaper notes + findLive', () => {
 			browserRegistry.noteStreamClose(info.id);
 			browserRegistry.noteMcpTraffic(info.id); // must not throw on a live id
 			// the session survives — a watched session is never reaper-eligible
-			const src = (await import('node:fs')).readFileSync('src/lib/server/browser/registry.ts', 'utf8');
+			// ADR-0095 1.6-T: noteStreamClose is a brain-lifecycle function now
+			const src = (await import('node:fs')).readFileSync('src/lib/server/browser/brain-lifecycle.ts', 'utf8');
 			expect(src).toContain('streamSubscribers = Math.max(0, e.streamSubscribers - 1)');
 		} finally {
 			await browserRegistry.close(info.id);

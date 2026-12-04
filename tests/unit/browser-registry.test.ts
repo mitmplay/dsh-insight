@@ -14,7 +14,7 @@ const portHeld = (port: number): boolean =>
 
 describe('browser registry (real headed chromium)', () => {
 	it('launch contract: anti-bot hardening present in source (D5/D1 args)', async () => {
-		const src = (await import('node:fs')).readFileSync('src/lib/server/browser/registry.ts', 'utf8');
+		const src = (await import('node:fs')).readFileSync('src/lib/server/browser/birth-local.ts', 'utf8');
 		expect(src).toContain('--enable-automation');
 		expect(src).toContain('--disable-blink-features=AutomationControlled');
 		expect(src).toContain("channel: 'chrome'"); // real Chrome = full codecs/Widevine for YouTube
