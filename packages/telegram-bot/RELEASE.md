@@ -1,5 +1,9 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.2.0
+
+2026-12-04 — rendered replies (ADR-0097): markdown-telegram.ts + telegram-out.ts, marked dependency.
+
 ## 0.1.1
 
 Patch (2026-12-03): **the 0.1.0 tarball could not start from an npm install.** `npx @deepseek-insight/dsi@latest dsh --sync --tg` installed the bot globally, then `dsi-telegram on` died with `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING` — Node strips TypeScript types itself, but **refuses for any file under `node_modules`**, unconditionally, on every Node version. 0.1.0's D2 ("the tarball is the source tree") and D4 ("spawns src/index.ts, works from an npm install") were both false for an installed package; they held only in the checkout, where the path has no `node_modules`. The floor itself booted (the `--tg` door never blocks on the bot), so the symptom was a silent no-bot floor. Publish stays **operator-gated**.

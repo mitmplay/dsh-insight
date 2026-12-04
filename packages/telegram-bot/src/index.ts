@@ -10,6 +10,8 @@
  *                                     name it forwards /name args as a prompt (ADR-0092 D4-D8)
  *   any other slash                    the unknown-command hint
  *   anything else                     a prompt (text, photo, document)
+ * Replies go out through telegram-out's seam (ADR-0097 D5): every command reply
+ * stays plain one-argument text; only streamReply attaches rendered HTML.
  */
 import { readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -23,7 +25,8 @@ import { shapeAttachments, TELEGRAM_FILE_CAP_BYTES, type TelegramMediaLoader } f
 import { CHAT_MAP_PATH, get, keyOf, loadChatMap, saveChatMap, setCwd, setSession, type ChatMap } from './chat-map.ts';
 import { menuCommands, unknownCommandHint } from './commands.ts';
 import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow } from './dsi-client.ts';
-import { splitMessage, streamReply } from './reply-stream.ts';
+import { splitMessage, streamReply, type TelegramOut } from './reply-stream.ts';
+import { createTelegramOut } from './telegram-out.ts';
 import { peekSlotFromStamp } from './slot.ts';
 import { startStatusListener } from './status-listener.ts';
 
@@ -88,19 +91,13 @@ export interface BotUpdate {
 	document?: { file_id: string; mime_type?: string; file_name?: string; file_size?: number };
 }
 
-/** Telegram-facing seams, bound to one chat by the caller. */
-export interface BotOut {
-	sendMessage(text: string): Promise<{ messageId: number }>;
-	editMessage(messageId: number, text: string): Promise<void>;
-}
-
 export interface BotDeps {
 	settings: TelegramSettings;
 	client: DsiClient;
 	map: ChatMap;
 	save(map: ChatMap): void;
 	chatId: number;
-	out: BotOut;
+	out: TelegramOut;
 	load: TelegramMediaLoader;
 	/** Seam for tests; defaults to streamReply. */
 	stream?: typeof streamReply;
@@ -439,15 +436,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 		const update = toBotUpdate(ctx as unknown as Parameters<typeof toBotUpdate>[0]);
 		if (!update) return;
 		const chatId = update.chat.id;
-		const out: BotOut = {
-			sendMessage: async (text) => {
-				const m = await ctx.api.sendMessage(chatId, text);
-				return { messageId: m.message_id };
-			},
-			editMessage: async (messageId, text) => {
-				await ctx.api.editMessageText(chatId, messageId, text);
-			}
-		};
+		const out: TelegramOut = createTelegramOut(ctx.api, chatId);
 		const deps: BotDeps = { settings, client, map, save, chatId, out, load };
 		try {
 			await routeUpdate(update, deps);

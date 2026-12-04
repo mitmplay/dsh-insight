@@ -30,12 +30,11 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import net from 'node:net';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { parse, stringify } from 'yaml';
 
 import { mirrorSkills } from './lib/mirror-skills.mjs';
 import { dshLauncherCmd, parsePluginArgs, takeoverFloorPorts, hostBounceDecision, floorUiPort, parseDevFloorPids, launchUrl, tokenFromSettings } from './lib/plugin-chain.mjs';
@@ -48,6 +47,10 @@ import { wireFloorTeardown } from './lib/floor-teardown.mjs';
 import { sweepOrphans } from './lib/floor-sweep.mjs';
 import { ensureTelegramBot, startTelegramBot } from './lib/telegram-door.mjs';
 import { applySlotSugar } from './lib/slot-sugar.mjs';
+import { isDevFloorAlive, devFloorPid, floorCommand, readFloorEnv } from './lib/dev-floor-procs.mjs';
+import { dsiConfigPath, ensureDsiConfig, setDshAuthToken } from './lib/dsi-config.mjs';
+import { runOvPlugin } from './lib/ov-plugin.mjs';
+import { applyDshPathSugar, applyDshVersionSugar, dshWebVersion, dshPackageCached, warnIfFirstRunDownload, hostPortFromArgs } from './lib/host-launch.mjs';
 
 // Layman-facing help: wrapped near 76 columns, continuation lines indented,
 // the recommended one-liner first. --zai is optional on purpose — no GLM
@@ -153,16 +156,7 @@ if (command !== 'web' && command !== 'dsh') {
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-/** The OpenViking memory plugin DSI's host profile wants. Client-side only:
- *  it never starts openviking-server — it reconnects on its own once the
- *  server is healthy (KB 2026-09-16 §2). */
-const OV_PLUGIN = '@openviking/dsh-memory-plugin';
-
 // ── dsi zai ────────────────────────────────────────────────────────────────
-
-function isRecord(value) {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 // ── dsi dsh ────────────────────────────────────────────────────────────────
 
@@ -358,72 +352,6 @@ if (command === 'dsh') {
 	}
 }
 
-/** Config file resolution matches DSI's reader and dsh-web-synced.sh
- *  exactly: $DSI_CONFIG_PATH or ~/.dsi/settings.yaml — the LIVE config
- *  (config.json is the migrated-from legacy file, never read again). */
-function dsiConfigPath() {
-	return process.env.DSI_CONFIG_PATH ?? path.join(homedir(), '.dsi', 'settings.yaml');
-}
-
-/** First-run seed (ENOENT 2026-11-04): when the DSI config file is absent,
- *  clone the shipped template settings.yaml — the same source the server's
- *  first-start bootstrap uses (src/lib/server/settings-document.ts via
- *  DSI_TEMPLATE_PATH) — so the first launch-token announce has a file to
- *  land in. No template (a stripped published tree) degrades to an empty
- *  mapping, still a writable target. An EXISTING config is never touched —
- *  the operator's file is the user layer. */
-function ensureDsiConfig() {
-	const configPath = dsiConfigPath();
-	if (existsSync(configPath)) return;
-	mkdirSync(path.dirname(configPath), { recursive: true });
-	const template = path.join(
-		process.env.DSI_TEMPLATE_PATH ?? path.join(packageRoot, 'template', '.dsi'),
-		'settings.yaml'
-	);
-	writeFileSync(configPath, existsSync(template) ? readFileSync(template, 'utf-8') : '{}\n', 'utf-8');
-	console.log(`dsi dsh: seeded first-run config at ${configPath.startsWith(homedir()) ? `~${configPath.slice(homedir().length)}` : configPath}`);
-}
-
-/** Store a dsh launch token as dsh.authToken. Same-file semantics as the
- *  sync script: merge into the existing dsh section, atomic tmp+rename
- *  write. A byte-identical token is a no-op (no mtime churn). Exits
- *  non-zero when the file exists but is not parseable YAML. The token is
- *  never echoed — argv exposure is the caller's choice, output stays clean. */
-function setDshAuthToken(token) {
-	const configPath = dsiConfigPath();
-
-	let doc = {};
-	if (existsSync(configPath)) {
-		try {
-			const parsed = parse(readFileSync(configPath, 'utf-8'));
-			if (!isRecord(parsed)) throw new Error('not a YAML mapping');
-			doc = parsed;
-		} catch (error) {
-			console.error(`dsi dsh: cannot parse ${configPath}: ${error?.message ?? error}`);
-			process.exit(65);
-		}
-	}
-
-	const current = isRecord(doc['dsh']) ? doc['dsh'].authToken : undefined;
-	if (current === token) {
-		console.log(`dsi dsh: ${configPath} already has this authToken — nothing to do`);
-		return;
-	}
-	doc['dsh'] = { ...(isRecord(doc['dsh']) ? doc['dsh'] : {}), authToken: token };
-
-	mkdirSync(path.dirname(configPath), { recursive: true });
-	const temp = `${configPath}.${process.pid}.tmp`;
-	writeFileSync(temp, stringify(doc), 'utf-8');
-	renameSync(temp, configPath);
-	// Tilde-compress $HOME so the log line stays portable (no /Users/<you> leak).
-	console.log(`dsi dsh: authToken updated in ${configPath.startsWith(homedir()) ? `~${configPath.slice(homedir().length)}` : configPath}`);
-}
-
-/** The pinned published dsh version for `dsi dsh --sync`, from this
- *  package.json's dsh.webVersion (empty when absent — the sync script then
- *  falls back to the registry's latest tag). An exact pin, not a range: a
- *  range drifts to whatever the registry resolves, and the pin exists
- *  precisely because latest can change the API contract under DSI. */
 /** The Stamped Floor (ADR 2026-11-05, D1): every floor announces its own
  *  addresses into the env it gives its children — the UI base (the Floor
  *  Seam D1a seam, finally with a writer) and the brain URL (the preset's
@@ -447,53 +375,6 @@ function stampedFloorEnv(uiPort) {
 		env.GLASS_CHASSIS_URL = process.env.GLASS_CHASSIS_URL;
 	}
 	return env;
-}
-
-/** DSH_PATH sugar (2026-11-11): when DSH_PATH points at a DSH source
- *  checkout and no explicit DSH_WEB_CMD is set, synthesize the launcher the
- *  sync script already honors (`pnpm --dir <path> dsh`). Fails LOUD on a
- *  missing checkout or a missing node_modules — a silent pnpm install would
- *  hide real breakage behind a slow first launch. An explicit DSH_WEB_CMD
- *  always wins: explicit intent beats ambient env (the DSH_PORT rule). */
-function applyDshPathSugar() {
-	const p = process.env.DSH_PATH;
-	if (!p || process.env.DSH_WEB_CMD) return;
-	const root = p.startsWith('~') ? path.join(homedir(), p.slice(1)) : path.resolve(p);
-	if (!existsSync(path.join(root, 'package.json'))) {
-		console.error(`dsi dsh: DSH_PATH=${p} has no package.json — not a DSH checkout (${root})`);
-		process.exit(66);
-	}
-	if (!existsSync(path.join(root, 'node_modules'))) {
-		console.error(`dsi dsh: DSH_PATH=${root} has no node_modules — run \`pnpm install\` in the checkout first, then retry`);
-		process.exit(66);
-	}
-	process.env.DSH_WEB_CMD = `pnpm --dir ${root} dsh`;
-	if (process.env.DSH_VERSION || process.env.DSH_WEB_VERSION) {
-		console.log(`dsi dsh: DSH_VERSION ignored — DSH_PATH takes precedence (source tree runs whatever the checkout has)`);
-	}
-	console.log(`dsi dsh: DSH_PATH=${p} — the host runs from the SOURCE tree (${root}), not the npm pin`);
-}
-
-/** DSH_VERSION sugar (2026-11-11): run the host from a SPECIFIC npm version
- *  instead of the package.json pin — `DSH_VERSION=0.2.2-rc.1 pnpm dsi dsh
- *  --sync` downgrades past a publish lag. Maps onto DSH_WEB_VERSION, the
- *  ambient override the sync script and plugin launcher already honor. No
- *  npm-view preflight: a typo version fails with npx's own clear notarget
- *  error (zero added latency; the operator said let-npx-fail). DSH_PATH
- *  takes precedence (a source tree runs what the checkout has); explicit
- *  DSH_WEB_CMD beats both. */
-function applyDshVersionSugar() {
-	const v = process.env.DSH_VERSION;
-	if (!v) return;
-	if (process.env.DSH_WEB_CMD) return; // DSH_PATH's synthesized launcher (or an explicit one) already owns the launch
-	if (!process.env.DSH_WEB_VERSION) process.env.DSH_WEB_VERSION = v;
-	console.log(`dsi dsh: DSH_VERSION=${v} — the host runs npm @deepseek-ai/dsh@${process.env.DSH_WEB_VERSION} instead of the package.json pin`);
-}
-
-function dshWebVersion() {
-	const doc = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf-8'));
-	const version = doc?.dsh?.webVersion;
-	return typeof version === 'string' && version !== '' ? version : 'latest';
 }
 
 /** True when something is already listening on 127.0.0.1:port. Probed with
@@ -757,59 +638,6 @@ async function freeFloorPorts(ports) {
 	}
 }
 
-/** True when a vite dev server of THIS checkout is alive. Only the
- *  checkout's own vite matches — a foreign project's dev server never
- *  carries the deepseek-insight path segment. ADR-0025 Wave 3 (2026-10-14):
- *  the probe rides devFloorPid's ps -eo discovery — pgrep -f went blind to
- *  the vite process on the live floor, so this boolean read false-negative
- *  and the bounce chain swept floors it could have host-bounced. */
-function isDevFloorAlive() {
-	return devFloorPid() !== null;
-}
-
-/** The alive dev floor's vite pid (first match), or null. Same match rule
- *  as isDevFloorAlive — the pid feeds the D6 mode read (ps -E). */
-function devFloorPid() {
-
-	// ADR-0025 Wave 3 gate finding (2026-10-14): pgrep -f went BLIND to the
-	// vite process on the live floor (exit 1 while ps listed it), so the
-	// chain misread the floor as absent and swept a bounceable in-process
-	// floor. ps -eo pid,command sees what pgrep does not; the parse is the
-	// pure parseDevFloorPids twin in plugin-chain.mjs.
-	const probe = spawnSync('ps', ['-eo', 'pid=,command='], { stdio: 'pipe', timeout: 5000 });
-	if ((probe.status ?? 1) !== 0) return null;
-	const first = parseDevFloorPids(probe.stdout?.toString() || '')[0];
-	return first ?? null;
-}
-
-/** The floor process's command line (ps -o command), or '' on any failure -
- *  feeds floorUiPort's --port arm (the launcher passes the vite port as an
- *  argument, not as env). */
-function floorCommand(pid) {
-	if (!pid) return '';
-	try {
-		const ps = spawnSync('ps', ['-o', 'command', '-p', String(pid)], { stdio: 'pipe', timeout: 5000 });
-		if (ps.status !== 0) return '';
-		const lines = (ps.stdout?.toString() || '').split('\n').filter(Boolean);
-		return lines.length > 1 ? lines.slice(1).join('\n') : '';
-	} catch {
-		return '';
-	}
-}
-
-/** The floor's DSI_DEV_MODE via ps -E (macOS: own processes only). Returns
- *  '' when the read fails for any reason — resolveBounceMode then falls back
- *  to the boolean arms, the pre-D6 behavior, never a wrong restore. */
-function readFloorEnv(pid) {
-	if (!pid) return '';
-	try {
-		const ps = spawnSync('ps', ['-E', '-p', String(pid)], { stdio: 'pipe', timeout: 5000 });
-		return ps.status === 0 ? ps.stdout?.toString() || '' : '';
-	} catch {
-		return '';
-	}
-}
-
 /** Add the ZAI provider and default model as patch entries in the active
  *  profile's cordis.patch.yml (bin/lib/zai-patch.mjs, ADR D7-D10). Existing
  *  entries always win — an already-configured profile is untouched. Exits 65
@@ -829,47 +657,6 @@ function addZaiProvider() {
 	}
 	for (const entry of result.added) console.log(`dsi zai: added ${entry}`);
 	console.log(`dsi zai: ${target} updated — set ZAI_API_KEY in the harness env, then restart dsh web`);
-}
-
-/** Install the OpenViking memory plugin into the active dsh profile by
- *  delegating to `dsh plugin --profile <profile> add` — the same dsh
- *  launcher `dsi dsh --sync` uses (DSH_WEB_CMD override, else the published
- *  pin via npx). dsh's own reconcilePlugins appends the package to
- *  dsh.profile.bundles (it declares a dsh.bundle), so nothing is hand-edited
- *  here. Idempotent: a profile that already has the dependency AND the bundle
- *  entry skips the pnpm round-trip. Fail-loud: a nonzero child exit (or a
- *  missing pnpm — dsh exits 127 for it) propagates. */
-function runOvPlugin() {
-	const profile = process.env.DSH_PROFILE ?? 'web';
-	const manifestPath = path.join(
-		homedir(), '.dsh', 'profiles', profile, 'package.json'
-	);
-	if (existsSync(manifestPath)) {
-		try {
-			const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8'));
-			const deps = manifest?.dependencies ?? {};
-			const bundles = manifest?.dsh?.profile?.bundles ?? [];
-			if (deps[OV_PLUGIN] !== undefined && bundles.includes(OV_PLUGIN)) {
-				console.log(`dsi dsh: ${OV_PLUGIN} already installed in the ${profile} profile — nothing to do`);
-				return;
-			}
-		} catch (error) {
-			console.error(`dsi dsh: cannot parse ${manifestPath}: ${error?.message ?? error}`);
-			process.exit(65);
-		}
-	}
-	const cmd = process.env.DSH_WEB_CMD
-		? `${process.env.DSH_WEB_CMD} plugin --profile ${profile} add ${OV_PLUGIN}`
-		: `npx --yes @deepseek-ai/dsh@${dshWebVersion()} plugin --profile ${profile} add ${OV_PLUGIN}`;
-	console.log(`dsi dsh: installing ${OV_PLUGIN} into the ${profile} profile (${cmd})`);
-	const result = spawnSync('/bin/sh', ['-c', cmd], { stdio: 'inherit' });
-	if (result.error !== undefined) throw result.error;
-	const code = result.status ?? 1;
-	if (code !== 0) {
-		console.error(`dsi dsh: plugin install failed (exit ${code}) — pnpm on PATH is required; fix the cause above, then re-run`);
-		process.exit(code);
-	}
-	console.log(`dsi dsh: ${OV_PLUGIN} installed — it connects on its own once openviking-server answers (see the dsi-ov-setup skill for the server side)`);
 }
 
 /** Plant the shipped skills into the operator's skill mirror
@@ -964,51 +751,6 @@ function startDsiServer(defaultPort = '5174', dshBase = undefined, opts = {}) {
 			...(dshBase !== undefined ? { DSH_BASE_URL: dshBase } : {})
 		}
 	});
-}
-
-/** True when @deepseek-ai/dsh@version already sits in an npx cache —
- *  the probe scans the same cache layout npm exec populates
- *  (the _npx cache dirs npm exec populates). */
-function dshPackageCached(version) {
-	const npxCache = path.join(process.env.npm_config_cache ?? path.join(homedir(), '.npm'), '_npx');
-	if (!existsSync(npxCache)) return true; // no cache dir — skip the guess, stay quiet
-	try {
-		for (const entry of readdirSync(npxCache)) {
-			const manifest = path.join(npxCache, entry, 'node_modules', '@deepseek-ai', 'dsh', 'package.json');
-			if (existsSync(manifest) && JSON.parse(readFileSync(manifest, 'utf-8')).version === version) return true;
-		}
-	} catch {
-		// unreadable cache — stay quiet rather than warn on a guess
-	}
-	return false;
-}
-
-/** The silent-minutes bug (2026-11-06): piped through the token watcher,
- *  npm exec suppresses its download progress entirely, so a FIRST run of a
- *  new pinned dsh installs for minutes with zero output while the DSI half
- *  is already serving a floor whose every /api call fails. This heads-up
- *  fires before the host spawns, only when the pin is NOT yet cached.
- *  Returns true when the pin needs downloading — the readiness gate below
- *  spends a longer budget waiting for the host in that case. */
-function warnIfFirstRunDownload() {
-	if (process.env.DSH_WEB_CMD !== undefined) return false;
-	// The env override (same one dsh-web-synced.sh honors) wins over the pin.
-	const version = process.env.DSH_WEB_VERSION ?? dshWebVersion();
-	if (dshPackageCached(version)) return false;
-	console.log(`dsi dsh: fetching @deepseek-ai/dsh@${version} — first run for this pin, the download can take a few minutes; the browser opens once the host answers`);
-	return true;
-}
-
-/** The host port a forwarded --port <n> (or --port=<n>) names, else null.
- *  Only the LAST occurrence wins — the same value `dsh web` would resolve. */
-function hostPortFromArgs(args) {
-	let port = null;
-	for (let i = 0; i < args.length; i++) {
-		if (args[i] === '--port' && /^\d+$/.test(args[i + 1] ?? '')) port = Number(args[i + 1]);
-		const eq = /^--port=(\d+)$/.exec(args[i] ?? '');
-		if (eq) port = Number(eq[1]);
-	}
-	return port;
 }
 
 // The web command ends the script — and MUST fall off here, not dsh's:

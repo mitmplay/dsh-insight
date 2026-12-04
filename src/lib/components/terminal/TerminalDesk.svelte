@@ -10,14 +10,12 @@
 	import TerminalSplitContainer from './TerminalSplitContainer.svelte';
 	import JobTail from './JobTail.svelte';
 	import CloseButton from '$lib/components/common/buttons/CloseButton.svelte';
-	import { jobsRoster, isLiveJob } from '$lib/services/jobs/roster-store.svelte';
-	import { registerJobTabOpener, registerJobTabClearer, connectJobFollow } from '$lib/services/jobs/follow-client.svelte';
+	import { type JobRow, JobRowsController } from './job-rows-controller.svelte';
+	import { jobsRoster } from '$lib/services/jobs/roster-store.svelte';
+	import { isAdoptable } from '$lib/services/jobs/job-adoption';
 	import { subscribeRosterPush } from '$lib/services/jobs/roster-push-client.svelte';
-	import { spineFeed } from '$lib/services/conversation/spine-feed.svelte';
-	import { selectAdoptable, isAdoptable, jobKey } from '$lib/services/jobs/job-adoption';
 	import { appConfig, loadAppConfig } from '$lib/services/config/app-config.svelte';
 	import { subscribeSessionBorn, type SessionBornFrame } from '$lib/services/terminal/stream-hub.svelte';
-	import type { DsiJobFollowEvent, DsiJobView } from '$lib/types';
 import { clampTermFontSize, legacyTerminalFont } from '$lib/utils/panel-prefs';
 
 	/** TerminalDesk — the ONE terminal floor slot (Terminal Desk ADR,
@@ -48,17 +46,6 @@ import { clampTermFontSize, legacyTerminalFont } from '$lib/utils/panel-prefs';
 	 *  all assume. `jobRows` holds the desk's read-only job strips. A job
 	 *  NEVER enters `rows`: there, closeTab would dereference a session
 	 *  that does not exist (karpathy-context 3.10, trap 2). */
-	type JobRow = {
-		/** `owner|id` — the follow relay's own key: one row per job, and
-		 *  the {#each} identity. */
-		key: string;
-		owner: string;
-		jobId: string;
-		label: string;
-		events: DsiJobFollowEvent[];
-		closer: () => void;
-		settled: boolean;
-	};
 	type Tab = { key: number; rows: Row[]; jobRows: JobRow[] };
 
 	let {
@@ -115,396 +102,18 @@ import { clampTermFontSize, legacyTerminalFont } from '$lib/utils/panel-prefs';
 	let opening = $state(false);
 	let capped = $state(false);
 
-	// ── Job strips: settle + linger (ADR-0035 D3 amendment; The Job Bridge
-	// 4.1) ─────────────────────────────────────────────────────────────
-	/** A settled job strip lingers 25s before auto-close — time to read
-	 *  the tail before it disappears (operator, 2026-10-21). */
-	const JOB_ROW_CLOSE_DELAY_MS = 25_000;
-	// The ONE linger registry, keyed by job ROW key — an `owner|id` string
-	// (The Job Bridge, Wave 4: the Tn-J tab species is retired, so no
-	// numeric tab key remains in it). Bookkeeping, never render state.
-	const pendingCloses = new Map<string, ReturnType<typeof setTimeout>>();
-
-	// ── Job rows (The Job Bridge, ADR-0081 — PRD 4.1/4.5/4.7) ─────────
-	// The row is the ONE job surface (D3: Wave 4 retired ADR-0035's
-	// standalone Tn-J follower tab): a READ-ONLY follow of one job's output
-	// ring, hosted on a tab beside its shells (the parallel `jobRows` array).
-	// A row is born two ways. By ADOPTION — the roster PUSH (the primary
-	// signal, one frame after birth) or the spine-tick SNAPSHOT (the
-	// fallback), both through the ONE predicate (job-adoption.ts), so they
-	// can neither disagree nor double-attach. And by the roster CLICK (the
-	// bus's `openJobTab`, its name kept: with a desk mounted it attaches or
-	// selects the row — the tab it selects is always a shell tab).
-	// Rows DO ride the mirror: every attached row publishes as {owner, jobId}
-	// and the rebuild ladder re-attaches each as a row — live jobs only (D5).
-
-	/** Dismissed row keys (`owner|id`) — bookkeeping, never render state
-	 *  (a plain array for the same reason the push client's registry is
-	 *  one). STICKY: a row closed while its job was still live stays
-	 *  closed — the browser roster REPLACES on every tick and the same
-	 *  running job re-arrives, so an un-sticky dismissal resurrects the
-	 *  row within 5 s (trap 1). Only pruneDismissed forgets a key
-	 *  (PRD 4.7). */
-	const dismissed: string[] = [];
-
-	/** Keys of jobs the desk ITSELF watched settle — the follow's `status`
-	 *  event on the desk's own stream, or a roster-driven settle. Bookkeeping,
-	 *  never render state (a plain array, like `dismissed`); never pruned —
-	 *  ids are registry-issued and never reused, so a stale key costs nothing
-	 *  — and it dies with the instance.
-	 *  WHY (D-k — a Wave 3 gap the 4.4 e2e found, 2026-11-25; trap 1
-	 *  generalized): the FOLLOW settles a row first. The spine SNAPSHOT lags
-	 *  it by up to one refreshMs and stays alive through ANOTHER watcher (the
-	 *  sidebar badge holds the same owner). A settled row's close records no
-	 *  dismissal (PRD 4.7), so the stale `running` snapshot re-adopted the
-	 *  just-closed job in the same flush and re-opened its follow (trace: the
-	 *  close at 1310 ms, a new follow at 1316 ms) — the operator's close was
-	 *  silently undone. What the desk watched finish on its OWN stream
-	 *  outranks a lagging snapshot.
-	 *  Read by the SNAPSHOT stage alone, handed to the ONE predicate inside
-	 *  the dismissed set; the PUSH stage is exempt — the relay's frame is the
-	 *  fresh word, and a frame showing the job running again must still
-	 *  attach it (3.1-T). The rebuild probe is exempt too: a fresh instance
-	 *  has no settled keys and probes a freshly refreshed roster. */
-	const settledKeys: string[] = [];
-
-	/** Every session the desk has HEARD a roster frame for (the push
-	 *  frames' sessionId) — bookkeeping, never render state. A merely
-	 *  KNOWN owner is not watched (a watch is per attached row, task
-	 *  3.2): with the attached rows' owners, this names whose
-	 *  SNAPSHOT the fallback effect reads. */
-	const knownOwners: string[] = [];
-
-	/** Roster frames that arrived while the desk could not adopt yet —
-	 *  HELD, never dropped: a job born during the ~100 ms rebuild ladder
-	 *  or during the config load is adopted the moment the desk can
-	 *  (D-h). */
-	const heldFrames: Array<{ sessionId: string; jobs: DsiJobView[] }> = [];
-
-	/** A roster click — or the launcher's pending replay (TRAP 3) — that
-	 *  arrived while the desk had NO tab to host a row on: during the
-	 *  rebuild ladder, or clearScope's orphan window before the fresh T1
-	 *  lands (The Job Bridge 4.1). HELD, never dropped: the retired tab
-	 *  species needed no host tab, a row does — a click lost here would be
-	 *  the silent no-op the launcher path exists to prevent (RCA
-	 *  2026-10-21). Replayed in order once a tab exists. */
-	const heldClicks: Array<{ owner: string; jobId: string; label: string }> = [];
-
-	/** False until the first config load settles (loadAppConfig never
-	 *  rejects). Adoption reads jobs.autoAttach: a frame that arrives
-	 *  before the setting is known is held, never guessed on the default
-	 *  (karpathy-context 2.6 — the weakest point). */
-	let configSettled = false;
-
-	/** Rows between hosts (D-g′): clearScope's orphan window — off their
-	 *  tabs with nothing closed (stream, events, watch and any pending
-	 *  linger timer intact) until the fresh T1 takes them. Bookkeeping,
-	 *  never render state: the entries are the same live row objects. */
-	const orphans: JobRow[] = [];
-	/** Bumped on every `orphans` mutation. The list itself is plain
-	 *  bookkeeping (never render state), but the MIRROR effect must
-	 *  re-publish when a row moves on or off it (The Job Bridge 4.2) —
-	 *  a move that is otherwise invisible to effects. */
-	let orphanMoves = $state(0);
-
-	/** The row showing one job key, and the tab hosting it — tabIndex -1
-	 *  for a row between hosts (D-g′). */
-	function findJobRow(key: string): { row: JobRow; tabIndex: number } | null {
-		for (let i = 0; i < tabs.length; i++) {
-			const row = tabs[i].jobRows.find((r) => r.key === key);
-			if (row !== undefined) return { row, tabIndex: i };
-		}
-		const orphan = orphans.find((r) => r.key === key);
-		return orphan === undefined ? null : { row: orphan, tabIndex: -1 };
-	}
-
-	/** Every job the desk already shows a row for — as `owner|id` keys:
-	 *  the ONE attached set both adoption stages hand the predicate, so
-	 *  push + snapshot never double-attach and a birth never opens a
-	 *  second surface beside a clicked row (The Job Bridge 4.1: with the
-	 *  tab species retired, rows are the whole attached set). */
-	function attachedKeys(): Set<string> {
-		const keys: string[] = [];
-		for (const tab of tabs) for (const row of tab.jobRows) keys.push(row.key);
-		for (const row of orphans) keys.push(row.key); // between hosts, still attached
-		return new Set(keys);
-	}
-
-	/** PRD 4.7 — a dismissal ENDS when its job is SHOWN SETTLED: a roster or
-	 *  frame that lists it no longer live (completed, killed, failed).
-	 *  ABSENCE is never evidence. A snapshot that PREDATES the job's birth
-	 *  shows it absent exactly like a roster it has left — and the spine
-	 *  snapshot lags a birth by up to one tick. So "absent from a roster the
-	 *  desk itself refreshes" released a row dismissed within one tick of
-	 *  its birth, and the next frame re-adopted it: the operator's close was
-	 *  undone (the lane floor's live gate, 2026-11-25 — dismissed at 1.2 s,
-	 *  back within 7.5 s; pinned red→green in terminal-desk-job-adopt). A
-	 *  key whose job vanishes unseen simply stays in the set: ids are
-	 *  registry-issued and never reused, so it costs nothing (trap 1). */
-	function pruneDismissed(owner: string, roster: readonly DsiJobView[]): void {
-		for (let i = dismissed.length - 1; i >= 0; i--) {
-			const key = dismissed[i];
-			// an OWNED job is its own owner's business; an unowned one
-			// rides every roster (its key starts with '|')
-			const keyOwner = key.slice(0, key.indexOf('|'));
-			if (keyOwner !== '' && keyOwner !== owner) continue;
-			const shown = roster.find((job) => jobKey(job) === key);
-			if (shown !== undefined && !isLiveJob(shown)) dismissed.splice(i, 1);
-		}
-	}
-
-	function closeJobRow(row: JobRow, dismiss = true): void {
-		// idempotent: a row already gone finds nothing
-		const at = findJobRow(row.key);
-		if (at === null) return;
-		cancelJobRowClose(row);
-		row.closer();
-		// A DISMISSING close (the row's ✕, the roster row's clear button,
-		// clearScope's 'jobs' verb): closed while STILL live → its key is
-		// dismissed, it stays closed (trap 1); a settled row records
-		// nothing. A RELEASE (dismiss=false — the desk, or its last tab, is
-		// going away) records nothing: the operator dismissed no strip (D-g′).
-		if (dismiss && !row.settled && !dismissed.includes(row.key)) dismissed.push(row.key);
-		if (row.owner) jobsRoster.unwatch(row.owner);
-		if (at.tabIndex < 0) {
-			const i = orphans.findIndex((r) => r.key === row.key);
-			if (i >= 0) {
-				orphans.splice(i, 1);
-				orphanMoves += 1; // a plain list — the mirror must drop the released row
-			}
-			return;
-		}
-		const jobRows = tabs[at.tabIndex].jobRows;
-		const i = jobRows.findIndex((r) => r.key === row.key);
-		if (i >= 0) jobRows.splice(i, 1);
-	}
-
-	/** A DISMISSING close for every row of a tab — the clear verb's 'jobs'
-	 *  scope (and destroy): through closeJobRow, so a still-live job records
-	 *  its dismissal, every follow closes and every watch is released. */
-	function dismissTabJobRows(tab: Tab): void {
-		for (const row of [...tab.jobRows]) closeJobRow(row);
-	}
-
-	/** D-g′ — a tab that goes away (its ×, the clear-tab chord, its last
-	 *  shell exiting) never dismisses a job: its rows RELOCATE to the tab
-	 *  that becomes selected, as the SAME objects — one follow stream
-	 *  (never closed and re-opened), the same events and key, the watch
-	 *  kept, no dismissal recorded. Why: visibility must not couple to the
-	 *  host shell's lifetime; stickiness belongs to the operator's
-	 *  dismissal of the strip. No tab remains (`to === null`) — the desk
-	 *  is going away: release without dismissing. */
-	function relocateTabJobRows(tab: Tab, to: Tab | null): void {
-		for (const row of [...tab.jobRows]) {
-			if (to === null) closeJobRow(row, false);
-			else to.jobRows.push(row);
-		}
-		tab.jobRows.splice(0, tab.jobRows.length);
-	}
-
-	/** D-g′ — the clear verb's 'terminals'/'all' scope removes EVERY tab:
-	 *  the rows become orphans first (off their tabs, nothing closed) and
-	 *  the fresh T1 takes them back once it is minted (see clearScope). */
-	function orphanTabJobRows(): void {
-		for (const tab of tabs) {
-			for (const row of tab.jobRows) orphans.push(row);
-			tab.jobRows.splice(0, tab.jobRows.length);
-		}
-		orphanMoves += 1;
-	}
-
-	function scheduleJobRowClose(row: JobRow): void {
-		if (pendingCloses.has(row.key)) return; // one timer per row
-		pendingCloses.set(
-			row.key,
-			setTimeout(() => {
-				pendingCloses.delete(row.key);
-				closeJobRow(row);
-			}, JOB_ROW_CLOSE_DELAY_MS)
-		);
-	}
-
-	function cancelJobRowClose(row: JobRow): void {
-		const timer = pendingCloses.get(row.key);
-		if (timer !== undefined) {
-			clearTimeout(timer);
-			pendingCloses.delete(row.key);
-		}
-	}
-
-	/** find-or-create on `owner|id`, across ALL tabs. Found → only select
-	 *  the hosting tab (when asked) — never a second row. Not found →
-	 *  host on the SELECTED tab: one follow stream, whose callback looks
-	 *  the row up by KEY at event time (never a reference a close could
-	 *  leave stale); a `status` event settles it. No tab yet (the
-	 *  rebuild ladder still running) → nothing to host on: the caller
-	 *  holds the request (heldFrames — a roster click the same way:
-	 *  heldClicks). */
-	function attachJobRow(owner: string, jobId: string, label: string, select: boolean): void {
-		const key = owner + '|' + jobId;
-		const existing = findJobRow(key);
-		if (existing !== null) {
-			if (select && existing.tabIndex >= 0) selectedTab = existing.tabIndex; // -1 = between hosts
-			return;
-		}
-		const tabIndex = Math.min(selectedTab, tabs.length - 1);
-		const tab = tabs[tabIndex];
-		if (!tab) return;
-		if (owner) jobsRoster.watch(owner);
-		const closer = connectJobFollow(owner, jobId, (event) => {
-			const at = findJobRow(key);
-			if (at === null) return;
-			at.row.events.push(event);
-			if (event.type === 'status') {
-				at.row.settled = true;
-				// the desk watched this job finish on its own stream (D-k)
-				if (!settledKeys.includes(key)) settledKeys.push(key);
-			}
-		});
-		tab.jobRows.push({ key, owner, jobId, label, events: [], closer, settled: false });
-		if (select) selectedTab = tabIndex;
-	}
-
-	/** The adoption seam BOTH stages share: remember the owner, release
-	 *  what its roster shows settled, run the ONE predicate, attach each
-	 *  pick. A birth never steals the operator's selection (D-h), and
-	 *  re-attaching is find-or-create — a repeated roster is inert (the
-	 *  replace-on-every-tick trap). */
-	function adoptFromRoster(sessionId: string, jobs: readonly DsiJobView[]): void {
-		if (sessionId && !knownOwners.includes(sessionId)) knownOwners.push(sessionId);
-		// the roster REPLACES, but an ABSENCE is no evidence (pruneDismissed):
-		// only a job it shows SETTLED releases its dismissed key
-		pruneDismissed(sessionId, jobs);
-		const autoAttach = appConfig().jobs.autoAttach;
-		for (const job of selectAdoptable(jobs, attachedKeys(), new Set(dismissed), autoAttach)) {
-			attachJobRow(job.owner ?? '', job.id, job.label, false);
-		}
-	}
-
-	/** The PUSH stage's entry — roster-push-client hands each frame here. */
-	function adoptFromFrame(sessionId: string, jobs: DsiJobView[]): void {
-		if (restoring || !configSettled) {
-			heldFrames.push({ sessionId, jobs });
-			return;
-		}
-		adoptFromRoster(sessionId, jobs);
-	}
-
-	/** The desk can adopt again (the ladder settled, the config landed):
-	 *  release every held frame. */
-	function flushHeldFrames(): void {
-		if (restoring || !configSettled) return;
-		for (const frame of heldFrames.splice(0, heldFrames.length)) adoptFromRoster(frame.sessionId, frame.jobs);
-	}
-
-	/** The desk can host again (the ladder settled, the fresh T1 landed):
-	 *  replay every held click — an operator click attaches AND selects. */
-	function flushHeldClicks(): void {
-		if (tabs.length === 0) return;
-		for (const click of heldClicks.splice(0, heldClicks.length)) attachJobRow(click.owner, click.jobId, click.label, true);
-	}
-
-	const unregisterJobTabOpener = registerJobTabOpener((owner, jobId, label) => {
-		// The roster click (the bus keeps its `openJobTab` name — The Job
-		// Bridge 4.1: attach-or-select the ROW). No tab to host on yet →
-		// hold the click: a pending replay drains here at component init,
-		// BEFORE the rebuild ladder runs (TRAP 3).
-		if (tabs.length === 0) heldClicks.push({ owner, jobId, label });
-		else attachJobRow(owner, jobId, label, true);
-	});
-
-	/** The roster row's clear button closes the job's ROW (a dismissing close). */
-	const unregisterJobTabClearer = registerJobTabClearer((owner, jobId) => {
-		const row = findJobRow(owner + '|' + jobId);
-		if (row !== null) closeJobRow(row.row);
-	});
-
-	// Job-row linger (The Job Bridge, PRD 4.7 — the rules ADR-0035 D3's
-	// job-tab effect applied, carried to rows; that effect retired with its
-	// species in Wave 4). Includes the roster-driven settle: a roster
-	// showing the row's job no longer live settles the row, so a missed
-	// status frame cannot leave a finished job reading live. Reads the
-	// roster version (tracked): the page spine's refreshWatched cadence
-	// drives it — no component timer (BC-7); the only timer is the 25s grace.
-	$effect(() => {
-		loadAppConfig();
-		const autoClose = appConfig().jobs.autoClose;
-		for (const tab of tabs) {
-			for (const row of [...tab.jobRows]) {
-				if (!row.owner) {
-					// an UNOWNED job has no roster to read — its settle IS the end:
-					// with autoClose the settle closes it; without, only the row's
-					// close control removes it
-					if (row.settled && autoClose) scheduleJobRowClose(row);
-					else cancelJobRowClose(row);
-					continue;
-				}
-				const roster = jobsRoster.jobs(row.owner); // track the roster version
-				const shown = roster.find((job) => job.id === row.jobId);
-				if (shown !== undefined && !isLiveJob(shown)) {
-					row.settled = true;
-					// a roster-driven settle counts the same (D-k)
-					if (!settledKeys.includes(row.key)) settledKeys.push(row.key);
-				}
-				if (!row.settled) continue;
-				if (autoClose) {
-					const jobGone = shown === undefined;
-					const noActiveJobs = !roster.some((job) => isLiveJob(job));
-					if (jobGone || noActiveJobs) scheduleJobRowClose(row);
-					else cancelJobRowClose(row);
-				} else {
-					// manual mode: the desk takes NO closing action, ever — the
-					// row's close control is the only remover
-					cancelJobRowClose(row);
-				}
-			}
-		}
-	});
-
-	// The SNAPSHOT stage (The Job Bridge, ADR-0081 D1 — the fallback). The
-	// spine tick replaces each watched roster (jobsRoster.jobs reads the
-	// store's version signal — tracked here), and this effect runs the
-	// SAME predicate over every roster the desk knows: the attached
-	// rows' owners (reactive — a new row re-runs it) and the sessions
-	// heard on the push. It is what catches a birth the push missed, a
-	// desk mounted mid-job, and the unowned jobs that ride every roster.
-	// The setting is read HERE, at adoption time (PRD 4.5), so a config
-	// landing re-runs the rule. Dismissal is pruned here too.
-	$effect(() => {
-		loadAppConfig();
-		const autoAttach = appConfig().jobs.autoAttach;
-		const owners: string[] = [];
-		// the owners of the attached rows (each holds its own watch on the store)
-		for (const tab of tabs) {
-			for (const row of tab.jobRows) {
-				if (row.owner === '') continue;
-				if (!owners.includes(row.owner)) owners.push(row.owner);
-			}
-		}
-		for (const owner of knownOwners) {
-			if (!owners.includes(owner)) owners.push(owner);
-		}
-		// The page's own session rows (the spine feed — tracked here, so every
-		// tick re-runs the rule): a job that PREDATES the desk's mount never
-		// gets a birth frame, and nothing else names its owner. This is the
-		// fallback the spec's edge case promises — "a desk mounted mid-job
-		// catches it on the next tick" (karpathy 2.4; found by the live gate,
-		// 2026-11-25: the lane's own dev-server job never painted). An owner
-		// nobody watches reads [] — harmless.
-		for (const row of spineFeed.rows) {
-			if (row.sessionId && !owners.includes(row.sessionId)) owners.push(row.sessionId);
-		}
-		for (const owner of owners) {
-			const roster = jobsRoster.jobs(owner); // tracks the roster version
-			pruneDismissed(owner, roster);
-			// attachedKeys() re-read per owner: a row attached for a previous
-			// owner is already in the set (one unowned job rides every roster)
-			// D-k: a snapshot that lags the follow must never resurrect a row the
-			// desk watched settle — settledKeys ride the dismissed set HERE only
-			for (const job of selectAdoptable(roster, attachedKeys(), new Set([...dismissed, ...settledKeys]), autoAttach)) {
-				attachJobRow(job.owner ?? '', job.id, job.label, false); // a birth never steals the selection
-			}
-		}
+	// ── The Job Bridge (ADR-0081) — the machine moved whole into
+	//  job-rows-controller.svelte.ts (ADR-0019 / ADR-0096 lane B, 2026-12-04):
+	//  the job-row ledger, attach / dismiss / relocate / orphan, the linger
+	//  and SNAPSHOT stage effects (under the controller's own effect root),
+	//  the roster-click bus registrations and the teardown. The desk hands
+	//  it its tree through LIVE getters (the rebuild ladder reassigns tabs);
+	//  the shell stays the only writer of rows, the controller of jobRows.
+	const jobRows = new JobRowsController({
+		tabs: () => tabs,
+		selectedTab: () => selectedTab,
+		setSelectedTab: (i) => (selectedTab = i),
+		restoring: () => restoring
 	});
 
 	onMount(() => {
@@ -512,38 +121,20 @@ import { clampTermFontSize, legacyTerminalFont } from '$lib/utils/panel-prefs';
 		// roster frame the relay forwards, on the ONE stream the push client
 		// refcounts (released on destroy). No platform push (no EventSource:
 		// a unit environment) → the client registers nothing, and the
-		// snapshot effect above is the desk's only birth signal.
-		const offPush = subscribeRosterPush((sessionId, jobs) => adoptFromFrame(sessionId, jobs));
+		// snapshot effect is the desk's only birth signal.
+		const offPush = subscribeRosterPush((sessionId, jobs) => jobRows.adoptFromFrame(sessionId, jobs));
 		// ADR 2026-11-24 D1: the desk hears session-born on the ONE hub. The
 		// subscription itself keeps the hub open even with zero rows.
 		const offBorn = subscribeSessionBorn((frame) => adoptBorn(frame));
 		// Consent before the first frame: once the config load settles, a
 		// held frame is adopted — never guessed on the default (2.6).
-		void loadAppConfig().then(() => {
-			configSettled = true;
-			flushHeldFrames();
-		});
+		void loadAppConfig().then(() => jobRows.configLoaded());
 		return () => {
 			offPush();
 			offBorn();
-			unregisterJobTabOpener();
-			unregisterJobTabClearer();
-			for (const timer of pendingCloses.values()) clearTimeout(timer);
-			pendingCloses.clear();
-			// every job row: its follow closes and its watch is released (a
-			// leaked stream is a leak; a leaked watch keeps a dead owner
-			// refreshing) — through closeJobRow, the one idempotent path. The
-			// dismissal state dies with the instance either way.
-			for (const tab of tabs) dismissTabJobRows(tab);
-			for (const row of [...orphans]) closeJobRow(row, false); // D-g′: between hosts, still ours
-			dismissed.length = 0;
-			settledKeys.length = 0;
-			knownOwners.length = 0;
-			heldFrames.length = 0;
-			heldClicks.length = 0;
+			jobRows.destroy();
 		};
 	});
-
 	// ── ⌥+1…9 tab shortcut (2026-09-25) ──────────────────────────────
 	// The desk's row panels by row key — the shortcut focuses the first
 	// row's live terminal after switching the visible tab. Option (⌥)
@@ -597,7 +188,7 @@ import { clampTermFontSize, legacyTerminalFont } from '$lib/utils/panel-prefs';
 		for (const row of tab.rows) {
 			if (row.assigned) await destroyRowSession(row.assigned);
 		}
-		relocateTabJobRows(tab, tabs[tabIndex + 1] ?? tabs[tabIndex - 1] ?? null); // The Job Bridge D-g′: rows follow the selection, never dismissed
+		jobRows.relocateTabJobRows(tab, tabs[tabIndex + 1] ?? tabs[tabIndex - 1] ?? null); // The Job Bridge D-g′: rows follow the selection, never dismissed
 		tabs.splice(tabIndex, 1);
 		if (tabs.length === 0) {
 			onShellExit?.();
@@ -634,10 +225,10 @@ import { clampTermFontSize, legacyTerminalFont } from '$lib/utils/panel-prefs';
 		// ladder re-attaches each as a row — live jobs only. Iterating the
 		// reactive arrays IS the tracking (tabs → each tab.jobRows);
 		// `orphans` is plain bookkeeping, so its move counter is read here.
-		void orphanMoves;
+		void jobRows.orphanMoves;
 		const jobs: Array<{ owner: string; jobId: string }> = [];
 		for (const tab of tabs) for (const row of tab.jobRows) jobs.push({ owner: row.owner, jobId: row.jobId });
-		for (const row of orphans) jobs.push({ owner: row.owner, jobId: row.jobId });
+		for (const row of jobRows.orphans) jobs.push({ owner: row.owner, jobId: row.jobId });
 		// Per-pane fonts (ADR-0083 D2/D4): a single-row tab remembers its
 		// font as the row's scalar fontPx; a split tab remembers one font
 		// PER ROW, index-aligned with the remembered sessionIds.
@@ -729,7 +320,7 @@ import { clampTermFontSize, legacyTerminalFont } from '$lib/utils/panel-prefs';
 				}).catch(() => undefined);
 			}
 		}
-		relocateTabJobRows(tab, tabs[tabIndex + 1] ?? tabs[tabIndex - 1] ?? null); // The Job Bridge D-g′: rows follow the selection, never dismissed
+		jobRows.relocateTabJobRows(tab, tabs[tabIndex + 1] ?? tabs[tabIndex - 1] ?? null); // The Job Bridge D-g′: rows follow the selection, never dismissed
 		tabs.splice(tabIndex, 1);
 		if (tabs.length === 0) {
 			onShellExit?.();
@@ -769,7 +360,7 @@ import { clampTermFontSize, legacyTerminalFont } from '$lib/utils/panel-prefs';
 	 *  all ⇒ both, ending in fresh T1. */
 	function clearScope(scope: 'all' | 'jobs' | 'terminals'): void {
 		if (scope === 'jobs' || scope === 'all') {
-			for (const tab of tabs) dismissTabJobRows(tab);
+			for (const tab of tabs) jobRows.dismissTabJobRows(tab);
 		}
 		if (scope === 'terminals' || scope === 'all') {
 			for (const tab of tabs) {
@@ -777,23 +368,23 @@ import { clampTermFontSize, legacyTerminalFont } from '$lib/utils/panel-prefs';
 			}
 			// D-g′: the rows outlive their hosts — orphaned now (stream and
 			// events intact), re-hosted on the fresh T1 once it is minted
-			orphanTabJobRows();
+			jobRows.orphanTabJobRows();
 			tabs.splice(0, tabs.length);
 			void (async () => {
 				const row = await mintSession();
 				if (!row) {
 					// no fresh T1 (a cap refusal): nothing will host them — release, never dismiss
-					for (const jobRow of [...orphans]) closeJobRow(jobRow, false);
+					for (const jobRow of [...jobRows.orphans]) jobRows.closeJobRow(jobRow, false);
 					return;
 				}
 				const fresh: Tab = { key: mkKey(), rows: [row], jobRows: [] };
-				for (const jobRow of orphans.splice(0, orphans.length)) {
+				for (const jobRow of jobRows.orphans.splice(0, jobRows.orphans.length)) {
 					if (!fresh.jobRows.some((r) => r.key === jobRow.key)) fresh.jobRows.push(jobRow);
 				}
-				orphanMoves += 1;
+				jobRows.orphanMoves += 1;
 				tabs.push(fresh);
 				selectedTab = 0;
-				flushHeldClicks(); // a click held through the orphan window lands now
+				jobRows.flushHeldClicks(); // a click held through the orphan window lands now
 			})();
 		}
 	}
@@ -939,9 +530,9 @@ import { clampTermFontSize, legacyTerminalFont } from '$lib/utils/panel-prefs';
 						await jobsRoster.refresh(remembered.owner);
 						const shown = jobsRoster.jobs(remembered.owner).find((job) => job.id === remembered.jobId);
 						jobsRoster.unwatch(remembered.owner); // the probe's own watch — released whichever way it lands
-						if (shown !== undefined && isAdoptable(shown, attachedKeys(), new Set(dismissed), autoAttach)) {
+						if (shown !== undefined && isAdoptable(shown, jobRows.attachedKeys(), new Set(jobRows.dismissed), autoAttach)) {
 							// the roster's label; the job id until a roster names it
-							attachJobRow(remembered.owner, remembered.jobId, shown.label || remembered.jobId, false); // never steal the restored selection
+							jobRows.attachJobRow(remembered.owner, remembered.jobId, shown.label || remembered.jobId, false); // never steal the restored selection
 						}
 					}
 				}
@@ -955,11 +546,11 @@ import { clampTermFontSize, legacyTerminalFont } from '$lib/utils/panel-prefs';
 			// roster frames the push delivered mid-ladder now find a settled
 			// tree too — never lose a job born during the rebuild (The Job
 			// Bridge, D-h)
-			flushHeldFrames();
+			jobRows.flushHeldFrames();
 			// a roster click that landed mid-ladder (the launcher's pending replay
 			// drains at component init, BEFORE this ladder runs — TRAP 3) now finds
 			// a settled tree: attach + select, never dropped
-			flushHeldClicks();
+			jobRows.flushHeldClicks();
 		})();
 	});
 </script>
@@ -1023,7 +614,7 @@ the rows. Restoring shows a quiet placeholder until the ladder settles.
 									class="ml-auto rounded px-1 text-slate-500 hover:bg-slate-700 hover:text-slate-200"
 									label="Close job row"
 									testid="terminal-job-row-close"
-									onclick={() => closeJobRow(jobRow)}
+									onclick={() => jobRows.closeJobRow(jobRow)}
 								/>
 							</div>
 							<div class="min-h-0 flex-1">

@@ -53,6 +53,26 @@ describe('boot — no default DSI_URL, the stamp names the floor (ADR-0091 D3)',
 	});
 });
 
+describe('seam wiring (ADR-0097 D3/D5)', () => {
+	it('source gate — index.ts builds the out seam with createTelegramOut(ctx.api, chatId) and never names parse_mode', () => {
+		const idx = readFileSync(join(pkgRoot, 'src/index.ts'), 'utf8');
+		expect(idx).toContain('createTelegramOut(ctx.api, chatId)');
+		expect(idx).not.toMatch(/parse_mode/);
+		expect(idx).not.toMatch(/\bBotOut\b/); // the hand-built seam is gone
+	});
+
+	it('grep gate — parse_mode lives in src/ only in telegram-out.ts; marked is imported only in markdown-telegram.ts', () => {
+		const src = join(pkgRoot, 'src');
+		const offenders: string[] = [];
+		for (const file of readdirSync(src)) {
+			const text = readFileSync(join(src, file), 'utf8');
+			if (/parse_mode/.test(text) && file !== 'telegram-out.ts') offenders.push(`${file} (parse_mode)`);
+			if (/from ['"]marked['"]/.test(text) && file !== 'markdown-telegram.ts') offenders.push(`${file} (marked)`);
+		}
+		expect(offenders).toEqual([]);
+	});
+});
+
 describe('menu push (ADR-0092 D1)', () => {
 	it('pushCommandMenu passes menuCommands() verbatim and resolves true', async () => {
 		const setMyCommands = vi.fn(async (_commands: readonly BotCommand[]) => true as const);

@@ -1,0 +1,85 @@
+/**
+ * dsi-config — the ONE writer of the DSI config file ($DSI_CONFIG_PATH or
+ * ~/.dsi/settings.yaml — the LIVE config; config.json is the migrated-from
+ * legacy file, never read again). Moved whole out of bin/dsi.mjs (ADR-0019,
+ * The Thin Batch R4 lane B, wave 4): locate (dsiConfigPath), seed on first
+ * run (ensureDsiConfig), store the dsh launch token atomically
+ * (setDshAuthToken). The package root is derived from this file's own
+ * location (bin/lib → ../..) for the shipped template — the same rule the
+ * launcher applies from bin/ (PRD S1).
+ */
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { parse, stringify } from 'yaml';
+
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+export function isRecord(value) {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+/** Config file resolution matches DSI's reader and dsh-web-synced.sh
+ *  exactly: $DSI_CONFIG_PATH or ~/.dsi/settings.yaml — the LIVE config
+ *  (config.json is the migrated-from legacy file, never read again). */
+export function dsiConfigPath() {
+	return process.env.DSI_CONFIG_PATH ?? path.join(homedir(), '.dsi', 'settings.yaml');
+}
+
+/** First-run seed (ENOENT 2026-11-04): when the DSI config file is absent,
+ *  clone the shipped template settings.yaml — the same source the server's
+ *  first-start bootstrap uses (src/lib/server/settings-document.ts via
+ *  DSI_TEMPLATE_PATH) — so the first launch-token announce has a file to
+ *  land in. No template (a stripped published tree) degrades to an empty
+ *  mapping, still a writable target. An EXISTING config is never touched —
+ *  the operator's file is the user layer. */
+export function ensureDsiConfig() {
+	const configPath = dsiConfigPath();
+	if (existsSync(configPath)) return;
+	mkdirSync(path.dirname(configPath), { recursive: true });
+	const template = path.join(
+		process.env.DSI_TEMPLATE_PATH ?? path.join(packageRoot, 'template', '.dsi'),
+		'settings.yaml'
+	);
+	writeFileSync(configPath, existsSync(template) ? readFileSync(template, 'utf-8') : '{}\n', 'utf-8');
+	console.log(`dsi dsh: seeded first-run config at ${configPath.startsWith(homedir()) ? `~${configPath.slice(homedir().length)}` : configPath}`);
+}
+
+/** Store a dsh launch token as dsh.authToken. Same-file semantics as the
+ *  sync script: merge into the existing dsh section, atomic tmp+rename
+ *  write. A byte-identical token is a no-op (no mtime churn). Exits
+ *  non-zero when the file exists but is not parseable YAML. The token is
+ *  never echoed — argv exposure is the caller's choice, output stays clean.
+ *  @param {string} token */
+export function setDshAuthToken(token) {
+	const configPath = dsiConfigPath();
+
+	/** @type {Record<string, any>} */
+	let doc = {};
+	if (existsSync(configPath)) {
+		try {
+			const parsed = parse(readFileSync(configPath, 'utf-8'));
+			if (!isRecord(parsed)) throw new Error('not a YAML mapping');
+			doc = parsed;
+		} catch (error) {
+			console.error(`dsi dsh: cannot parse ${configPath}: ${/** @type {any} */ (error)?.message ?? error}`);
+			process.exit(65);
+		}
+	}
+
+	const current = isRecord(doc['dsh']) ? doc['dsh'].authToken : undefined;
+	if (current === token) {
+		console.log(`dsi dsh: ${configPath} already has this authToken — nothing to do`);
+		return;
+	}
+	doc['dsh'] = { ...(isRecord(doc['dsh']) ? doc['dsh'] : {}), authToken: token };
+
+	mkdirSync(path.dirname(configPath), { recursive: true });
+	const temp = `${configPath}.${process.pid}.tmp`;
+	writeFileSync(temp, stringify(doc), 'utf-8');
+	renameSync(temp, configPath);
+	// Tilde-compress $HOME so the log line stays portable (no /Users/<you> leak).
+	console.log(`dsi dsh: authToken updated in ${configPath.startsWith(homedir()) ? `~${configPath.slice(homedir().length)}` : configPath}`);
+}

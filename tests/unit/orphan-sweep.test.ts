@@ -97,7 +97,11 @@ describe('scoped orphan sweep (ADR-0082 D3)', () => {
 	it('launcher contract: only the --sync-kills verb asks for the takeover; the bounce frees ports itself', () => {
 		const src = readFileSync('bin/dsi.mjs', 'utf8');
 		expect(src.match(/killOrphans\(\{ takeover: true \}\)/g)).toHaveLength(1);
-		const kills = src.slice(src.indexOf("flag === '--sync-kills'"), src.indexOf('function dsiConfigPath()'));
+		// RETARGET (2026-12-04, ADR-0019 thin shell W4): the slice END marker was
+		// `function dsiConfigPath()` — it moved whole to bin/lib/dsi-config.mjs, so
+		// the marker would resolve to -1 and silently slice to end-of-file. The first
+		// declaration that still follows the --sync-kills branch is stampedFloorEnv.
+		const kills = src.slice(src.indexOf("flag === '--sync-kills'"), src.indexOf('function stampedFloorEnv('));
 		expect(kills).toContain('killOrphans({ takeover: true })');
 		const bounce = src.slice(src.indexOf('const sweepAndReserve = async () => {'), src.indexOf('const bounceVerdict ='));
 		expect(bounce).toContain('await killOrphans();');

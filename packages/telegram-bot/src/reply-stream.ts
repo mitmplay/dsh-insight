@@ -1,5 +1,7 @@
 /**
- * reply-stream — one Telegram message, edited while the agent runs (ADR-0090 D6).
+ * reply-stream — one Telegram message, edited while the agent runs (ADR-0090 D6);
+ * the text it shows is Telegram HTML rendered from the agent's Markdown, cut on
+ * block boundaries (ADR-0097 D2/D4).
  * Turn loop: GET turn (the server's long-poll decides 'turn ended'), then
  * GET events since lastSeq and take the LATEST assistant text — never
  * reasoning. Edits are throttled to one per second per message; a 429 waits
@@ -7,6 +9,7 @@
  * follow-up messages. No HTTP of its own — everything goes through dsi-client.
  */
 import type { DsiClient } from './dsi-client.ts';
+import { renderTelegramChunks, TELEGRAM_CHUNK_VISIBLE_LIMIT } from './markdown-telegram.ts';
 
 /** Telegram's edit budget: ~1 edit/s per message. */
 export const EDIT_THROTTLE_MS = 1_000;
@@ -15,10 +18,16 @@ export const TELEGRAM_MESSAGE_LIMIT = 4_096;
 export const PLACEHOLDER = '…';
 export const NO_REPLY = '(no reply text)';
 
+/** The formatted payload of a reply send or edit: the Telegram HTML of the same words (ADR-0097 D1). */
+export interface TelegramFormatted {
+	html: string;
+}
+
 export interface TelegramOut {
-	sendMessage(text: string): Promise<{ messageId: number }>;
+	/** Without `formatted` the text goes out plain (command replies); with it, as HTML. */
+	sendMessage(text: string, formatted?: TelegramFormatted): Promise<{ messageId: number }>;
 	/** Rejects with a grammY-shaped error ({error_code, parameters:{retry_after}}) on 429. */
-	editMessage(messageId: number, text: string): Promise<void>;
+	editMessage(messageId: number, text: string, formatted?: TelegramFormatted): Promise<void>;
 }
 
 export interface StreamReplyOptions {
@@ -29,12 +38,13 @@ export interface StreamReplyOptions {
 	now?: () => number;
 	sleep?: (ms: number) => Promise<void>;
 	throttleMs?: number;
+	/** Visible characters per chunk (ADR-0097 D2). */
 	limit?: number;
 }
 
 export interface StreamReplyResult {
 	messageId: number;
-	/** The final text as delivered: first chunk in the edited message, the rest as follow-ups. */
+	/** The final html as delivered: first chunk in the edited message, the rest as follow-ups; `[NO_REPLY]` when nothing. */
 	chunks: string[];
 }
 
@@ -90,24 +100,26 @@ export async function streamReply(opts: StreamReplyOptions): Promise<StreamReply
 	const now = opts.now ?? (() => Date.now());
 	const sleep = opts.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
 	const throttleMs = opts.throttleMs ?? EDIT_THROTTLE_MS;
-	const limit = opts.limit ?? TELEGRAM_MESSAGE_LIMIT;
+	const limit = opts.limit ?? TELEGRAM_CHUNK_VISIBLE_LIMIT;
 	const { client, sessionId, out } = opts;
 
 	let lastEditAt = Number.NEGATIVE_INFINITY;
 	let shown = '';
+	let shownHtml = '';
 	let retried429 = false;
 
-	async function edit(messageId: number, text: string): Promise<void> {
+	async function edit(messageId: number, text: string, formatted?: TelegramFormatted): Promise<void> {
 		try {
-			await out.editMessage(messageId, text);
+			await out.editMessage(messageId, text, formatted);
 			lastEditAt = now();
 			shown = text;
+			shownHtml = formatted?.html ?? text;
 			retried429 = false;
 		} catch (err) {
 			if (telegramErrorCode(err) === 429 && !retried429) {
 				retried429 = true;
 				await sleep(telegramRetryAfterMs(err));
-				await edit(messageId, text); // exactly one retry
+				await edit(messageId, text, formatted); // exactly one retry
 				return;
 			}
 			throw err;
@@ -126,23 +138,29 @@ export async function streamReply(opts: StreamReplyOptions): Promise<StreamReply
 		const live = poll.liveStream?.text ?? '';
 		finalText = durable.length > 0 ? durable : live;
 		if (!running) break;
-		if (finalText.length > 0 && finalText !== shown && now() - lastEditAt >= throttleMs) {
-			await edit(messageId, finalText);
+		// The preview is the first chunk only — an edit cannot exceed one message.
+		const preview = finalText.length > 0 ? renderTelegramChunks(finalText, limit)[0] : undefined;
+		if (preview && preview.html !== shownHtml && now() - lastEditAt >= throttleMs) {
+			await edit(messageId, preview.text, { html: preview.html });
 		}
 	}
 
-	const chunks = splitMessage(finalText.length > 0 ? finalText : NO_REPLY, limit);
+	// The final text, chunk on Markdown block boundaries (ADR-0097 D2); nothing → the plain NO_REPLY line.
+	const chunks = finalText.length > 0 ? renderTelegramChunks(finalText, limit) : [];
 	// The final edit obeys the same budget: wait out the remainder of the throttle window.
-	async function finalEdit(messageId: number, text: string): Promise<void> {
+	async function finalEdit(messageId: number, text: string, formatted?: TelegramFormatted): Promise<void> {
 		const remaining = throttleMs - (now() - lastEditAt);
 		if (lastEditAt !== Number.NEGATIVE_INFINITY && remaining > 0) await sleep(remaining);
-		await edit(messageId, text);
+		await edit(messageId, text, formatted);
 	}
-	if (chunks.length === 1) {
-		if (chunks[0] !== shown) await finalEdit(messageId, chunks[0] ?? NO_REPLY);
+	if (chunks.length <= 1) {
+		const chunk = chunks[0];
+		if (!chunk) await finalEdit(messageId, NO_REPLY);
+		else if (chunk.html !== shownHtml) await finalEdit(messageId, chunk.text, { html: chunk.html });
 	} else {
-		await finalEdit(messageId, chunks[0] ?? NO_REPLY);
-		for (const chunk of chunks.slice(1)) await out.sendMessage(chunk);
+		const [first, ...rest] = chunks as [typeof chunks[number], ...typeof chunks];
+		if (first.html !== shownHtml) await finalEdit(messageId, first.text, { html: first.html });
+		for (const chunk of rest) await out.sendMessage(chunk.text, { html: chunk.html });
 	}
-	return { messageId, chunks };
+	return { messageId, chunks: chunks.length > 0 ? chunks.map((c) => c.html) : [NO_REPLY] };
 }

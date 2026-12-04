@@ -10,6 +10,10 @@ import { join } from 'node:path';
 
 const repoRoot = join(__dirname, '..', '..');
 const cli = readFileSync(join(repoRoot, 'bin', 'dsi.mjs'), 'utf-8');
+// RETARGET (2026-12-04, ADR-0019 thin shell W4): ensureDsiConfig's DEFINITION moved
+// whole to bin/lib/dsi-config.mjs; its CALL and the host spawn it precedes still
+// live in the launcher, so the order pin keeps reading `cli` for those two.
+const configLib = readFileSync(join(repoRoot, 'bin', 'lib', 'dsi-config.mjs'), 'utf-8');
 const manifest = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf-8')) as {
 	files?: string[];
 };
@@ -124,7 +128,7 @@ describe('the patch dialect lives in one module (D11)', () => {
 
 describe('dsi.mjs — first-run config seed (ENOENT 2026-11-04)', () => {
 	it('defines ensureDsiConfig and calls it BEFORE the pair spawns any child', () => {
-		const def = cli.indexOf('function ensureDsiConfig');
+		const def = configLib.indexOf('function ensureDsiConfig');
 		const seedCall = cli.indexOf('\tensureDsiConfig();');
 		const hostSpawn = cli.indexOf("spawn('/bin/sh', [script, ...hostSpawnArgs]");
 		expect(def).toBeGreaterThan(-1);
@@ -133,7 +137,7 @@ describe('dsi.mjs — first-run config seed (ENOENT 2026-11-04)', () => {
 	});
 
 	it('the seed clones the template settings.yaml and never touches an existing config', () => {
-		const fn = cli.slice(cli.indexOf('function ensureDsiConfig'), cli.indexOf('function setDshAuthToken'));
+		const fn = configLib.slice(configLib.indexOf('function ensureDsiConfig'), configLib.indexOf('function setDshAuthToken'));
 		expect(fn).toContain('existsSync(configPath)'); // early-return guard
 		expect(fn).toContain("'template', '.dsi'"); // shipped template source
 		expect(fn).toContain("'{}\\n'"); // degrade-to-empty fallback

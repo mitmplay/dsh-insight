@@ -3,12 +3,13 @@ import { describe, expect, it, vi, type Mock } from 'vitest';
 import {
 	EDIT_THROTTLE_MS,
 	NO_REPLY,
-	TELEGRAM_MESSAGE_LIMIT,
 	latestAssistantText,
 	splitMessage,
 	streamReply,
+	type TelegramFormatted,
 	type TelegramOut
 } from '../src/reply-stream.ts';
+import { TELEGRAM_CHUNK_VISIBLE_LIMIT, telegramHtmlToPlainText } from '../src/markdown-telegram.ts';
 
 interface Step {
 	running: boolean;
@@ -17,7 +18,7 @@ interface Step {
 }
 
 /** Scripted turn+events: each loop step consumes one step; the clock advances 500 ms per events call. */
-function harness(script: Step[], editImpl?: TelegramOut['editMessage']) {
+function harness(script: Step[], editImpl?: (id: number, text: string, formatted?: TelegramFormatted) => Promise<void>) {
 	let clock = 0;
 	let i = 0;
 	const editTimes: number[] = [];
@@ -39,9 +40,9 @@ function harness(script: Step[], editImpl?: TelegramOut['editMessage']) {
 	};
 	const out: TelegramOut = {
 		sendMessage: vi.fn(async () => ({ messageId: 1 })),
-		editMessage: vi.fn(async (id: number, text: string) => {
+		editMessage: vi.fn(async (id: number, text: string, formatted?: TelegramFormatted) => {
 			editTimes.push(clock);
-			await (editImpl ? editImpl(id, text) : undefined);
+			await (editImpl ? editImpl(id, text, formatted) : undefined);
 		})
 	};
 	// A faithful fake: time passes while sleeping (the final edit waits out the throttle window).
@@ -53,6 +54,10 @@ function harness(script: Step[], editImpl?: TelegramOut['editMessage']) {
 }
 
 const texts = (out: TelegramOut) => (out.editMessage as unknown as Mock).mock.calls.map((c) => String(c[1]));
+/** The html payload of every edit, in order. */
+const editHtml = (out: TelegramOut) => (out.editMessage as unknown as Mock).mock.calls.map((c) => (c[2] as TelegramFormatted | undefined)?.html);
+/** The payload of the nth sendMessage (0 = the placeholder). */
+const sentHtml = (out: TelegramOut, n: number) => ((out.sendMessage as unknown as Mock).mock.calls[n]?.[1] as TelegramFormatted | undefined)?.html;
 
 describe('streamReply (ADR-0090 D6)', () => {
 	it('edits at most once per 1 000 ms per message — streamed AND final edits', async () => {
@@ -73,17 +78,48 @@ describe('streamReply (ADR-0090 D6)', () => {
 		expect(texts(h.out).at(-1)).toBe('abcdef'); // the final edit lands the last text
 	});
 
-	it('a 5 000-char final reply → 2 messages: 4 096-char edit + one follow-up', async () => {
+	// Rewritten for ADR-0097 D2: the pin moved from the raw 4 096 to the VISIBLE 4 000 of a rendered chunk.
+	it('a 5 000-char final reply → 2 messages: a 4 000-visible-char edit + one follow-up', async () => {
 		const big = 'x'.repeat(5_000);
 		const h = harness([{ running: false, text: big }]);
 		const r = await streamReply({ client: h.client, sessionId: 's1', out: h.out, now: h.now, sleep: h.sleep });
 		expect(r.chunks).toHaveLength(2);
-		expect(r.chunks[0]).toHaveLength(TELEGRAM_MESSAGE_LIMIT);
-		expect(r.chunks[1]).toHaveLength(5_000 - TELEGRAM_MESSAGE_LIMIT);
+		expect(telegramHtmlToPlainText(r.chunks[0]!)).toHaveLength(TELEGRAM_CHUNK_VISIBLE_LIMIT);
+		expect(telegramHtmlToPlainText(r.chunks[1]!)).toHaveLength(5_000 - TELEGRAM_CHUNK_VISIBLE_LIMIT);
 		expect(h.out.editMessage).toHaveBeenCalledTimes(1);
-		expect((h.out.editMessage as unknown as Mock).mock.calls[0]?.[1]).toHaveLength(TELEGRAM_MESSAGE_LIMIT);
+		expect(editHtml(h.out)[0]).toHaveLength(TELEGRAM_CHUNK_VISIBLE_LIMIT);
 		expect(h.out.sendMessage).toHaveBeenCalledTimes(2); // placeholder + the follow-up chunk
-		expect((h.out.sendMessage as unknown as Mock).mock.calls[1]?.[0]).toHaveLength(5_000 - TELEGRAM_MESSAGE_LIMIT);
+		expect(sentHtml(h.out, 1)).toBe(r.chunks[1]);
+		expect((h.out.sendMessage as unknown as Mock).mock.calls[1]?.[0]).toHaveLength(5_000 - TELEGRAM_CHUNK_VISIBLE_LIMIT);
+	});
+
+	it('a Markdown reply idle at once → one edit carrying the rendered html (ADR-0097 D1)', async () => {
+		const h = harness([{ running: false, text: '**done**' }]);
+		const r = await streamReply({ client: h.client, sessionId: 's1', out: h.out, now: h.now, sleep: h.sleep });
+		expect(h.out.editMessage).toHaveBeenCalledTimes(1);
+		const call = (h.out.editMessage as unknown as Mock).mock.calls[0]!;
+		expect(call[0]).toBe(1);
+		expect(call[1]).toBe('done');
+		expect(editHtml(h.out)).toEqual(['<b>done</b>']);
+		expect(r.chunks).toEqual(['<b>done</b>']);
+	});
+
+	it('a streamed reply previews the partial text literally, then lands the closed markup (ADR-0097 D4)', async () => {
+		const h = harness([{ running: true, text: '**do' }, { running: false, text: '**done**' }]);
+		await streamReply({ client: h.client, sessionId: 's1', out: h.out, now: h.now, sleep: h.sleep });
+		expect(editHtml(h.out)).toEqual(['**do', '<b>done</b>']);
+		expect(h.out.sendMessage).toHaveBeenCalledTimes(1); // the placeholder only
+	});
+
+	it('a 4 500-char reply with a heading and 10 paragraphs → ≥ 2 chunks, every one within the visible limit (ADR-0097 D2)', async () => {
+		const md = ['# Long answer', ...Array.from({ length: 10 }, (_, i) => (`Paragraph ${i}: `).padEnd(450, 'y'))].join('\n\n');
+		expect(md.length).toBeGreaterThan(4_500);
+		const h = harness([{ running: false, text: md }]);
+		const r = await streamReply({ client: h.client, sessionId: 's1', out: h.out, now: h.now, sleep: h.sleep });
+		expect(r.chunks.length).toBeGreaterThanOrEqual(2);
+		for (const chunk of r.chunks) expect(telegramHtmlToPlainText(chunk).length).toBeLessThanOrEqual(TELEGRAM_CHUNK_VISIBLE_LIMIT);
+		expect(r.chunks[0]).toContain('<b>Long answer</b>');
+		expect(h.out.sendMessage).toHaveBeenCalledTimes(r.chunks.length); // placeholder + one follow-up per extra chunk
 	});
 
 	it('reasoning-only entries are never rendered', async () => {
@@ -122,6 +158,7 @@ describe('streamReply (ADR-0090 D6)', () => {
 		await streamReply({ client: h.client, sessionId: 's1', out: h.out, now: h.now, sleep: h.sleep });
 		expect(h.out.sendMessage).toHaveBeenCalledTimes(1);
 		expect(texts(h.out)).toEqual(['hello']);
+		expect(editHtml(h.out)).toEqual(['hello']);
 		expect(h.sleep).not.toHaveBeenCalled();
 	});
 

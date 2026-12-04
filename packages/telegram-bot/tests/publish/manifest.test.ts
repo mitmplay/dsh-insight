@@ -12,11 +12,11 @@ const PKG_DIR = join(import.meta.dirname, '../..');
 describe('publish manifest (W1 1.1-T)', () => {
 	const pkg = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8'));
 
-	it('is public, versioned 0.1.1, with exactly grammy + yaml as runtime deps (D1/D5)', () => {
+	it('is public, versioned 0.2.0, with exactly grammy + marked + yaml as runtime deps (D1/D5 + marked (ADR-0097 D1))', () => {
 		expect(pkg).not.toHaveProperty('private');
-		expect(pkg.version).toBe('0.1.1');
+		expect(pkg.version).toBe('0.2.0');
 		expect(pkg.type).toBe('module');
-		expect(Object.keys(pkg.dependencies).sort()).toEqual(['grammy', 'yaml']);
+		expect(Object.keys(pkg.dependencies).sort()).toEqual(['grammy', 'marked', 'yaml']);
 	});
 
 	it('bin is the shim, files is exactly dist + bin + README.md (no src), engines >= 22.19 (D2 amended/D3)', () => {
@@ -56,8 +56,10 @@ describe('publish manifest (W1 1.1-T)', () => {
 		expect(paths).toContain('README.md');
 		expect(paths).toContain('package.json');
 		const compiled = readdirSync(join(PKG_DIR, 'dist')).filter((f) => f.endsWith('.js'));
-		expect(compiled.length).toBeGreaterThanOrEqual(8);
+		expect(compiled.length).toBeGreaterThanOrEqual(10);
 		for (const f of compiled) expect(paths, `pack list must contain dist/${f}`).toContain(`dist/${f}`);
+		// 0.2.0 (ADR-0097): the translator and the seam ride along
+		for (const f of ['dist/markdown-telegram.js', 'dist/telegram-out.js']) expect(compiled, `${f} must be compiled`).toContain(f.replace('dist/', ''));
 		expect(paths.filter((p) => p.startsWith('src/'))).toEqual([]); // the source tree stays out of the tarball
 		const stowaways = paths.filter((p) => p.startsWith('tests/') || p.startsWith('node_modules/'));
 		expect(stowaways).toEqual([]);

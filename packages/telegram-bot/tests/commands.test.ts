@@ -378,3 +378,57 @@ describe('routeUpdate — /skills (ADR-0092 D4-D8)', () => {
 		expect(matchSkill(skills, 'sync')).toBeUndefined();
 	});
 });
+
+describe('command replies stay plain (ADR-0097 D5)', () => {
+	/** Every sendMessage of a command reply carries ONE argument: the text, no formatted payload. */
+	const plainOnly = (out: { sendMessage: { mock: { calls: unknown[][] } } }, label: string): void => {
+		const calls = out.sendMessage.mock.calls;
+		expect(calls.length, label).toBeGreaterThan(0);
+		for (const c of calls) expect(c, label).toHaveLength(1);
+	};
+	const withSession = (over: Partial<BotDeps> = {}) => deps({ map: { '7': { sessionId: 's-old', cwd: '/w' } }, ...over });
+
+	it('/id', async () => {
+		const { d, out } = deps();
+		await routeUpdate(upd({ text: '/id' }), d);
+		expect(replies(out)).toEqual(['chat id: 7\nuser id: 42']);
+		plainOnly(out, '/id');
+	});
+
+	it('/new', async () => {
+		const { d, out } = withSession();
+		await routeUpdate(upd({ text: '/new' }), d);
+		expect(replies(out)).toEqual(['new session in /w']);
+		plainOnly(out, '/new');
+	});
+
+	it('/status', async () => {
+		const { d, client, out } = withSession();
+		await routeUpdate(upd({ text: '/status' }), d);
+		expect(replies(out)).toEqual(['running: false']);
+		plainOnly(out, '/status');
+	});
+
+	it('/skills (the list)', async () => {
+		const { d, client, out } = withSession();
+		client.catalog.mockResolvedValue({ ok: true, commands: [], skills: [{ name: 'dsi-sync', description: 'mirror', modelInvocable: true }] });
+		await routeUpdate(upd({ text: '/skills' }), d);
+		expect(replies(out)).toEqual(['/dsi-sync — mirror']);
+		plainOnly(out, '/skills');
+	});
+
+	it('an unknown slash command (the hint)', async () => {
+		const { d, out } = deps();
+		await routeUpdate(upd({ text: '/frobnicate' }), d);
+		expect(replies(out)).toEqual([unknownCommandHint()]);
+		plainOnly(out, 'hint');
+	});
+
+	it('the busy line', async () => {
+		const { d, client, out } = withSession();
+		client.prompt.mockRejectedValue(new DsiClientError(502, 'session/agent-busy', 'busy'));
+		await routeUpdate(upd({ text: 'again' }), d);
+		expect(replies(out)[0]).toMatch(/busy/);
+		plainOnly(out, 'busy');
+	});
+});

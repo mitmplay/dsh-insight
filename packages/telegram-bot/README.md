@@ -4,7 +4,8 @@ Telegram as a simple chat client for DeepSeek Harness agents — text, photos, d
 
 - Node-only ESM package, run as its own process beside DSI (ADR-0090 D7). DSI's Vite build does not bundle it; nothing under `src/` imports it. It ships as its **own npm package** — `@deepseek-insight/telegram-bot`, installed on its own (ADR-0093, *The Bot Ships Alone*).
 - One session per Telegram chat, persisted in `~/.dsi/telegram-chats.json` (D4).
-- Replies stream into **one edited message** (≈1 edit/s); long replies split at 4 096 chars; reasoning text is never forwarded (D6).
+- Replies stream into **one edited message** (≈1 edit/s); long replies split on Markdown block boundaries at 4 000 visible chars; reasoning text is never forwarded (D6).
+- Replies are **rendered**: the agent's Markdown becomes Telegram HTML (bold, italic, strike, code with language, quotes, links; headings bold; lists and tables as text) with `parse_mode: HTML`; link previews are off; chunks are cut on Markdown block boundaries at 4 000 visible chars; a Telegram parse rejection resends the same chunk as plain text (ADR-0097).
 - The bot is a *declared citizen of its floor* (ADR-0091, *The Bot Slot*): floor k's bot answers its identity on `GET 127.0.0.1:4k90/`, is started detached by the `dsi-telegram` skill, and is found — never remembered.
 
 ## Setup
