@@ -1,3 +1,8 @@
+---
+name: dsi-publish
+description: "Use when the user runs /dsi-publish or says to publish / npm-publish DeepSeek Insight (DSI) — publishes @deepseek-insight/dsi to npm with the machine sanity-checked FIRST (a shadowed build tool fails a 5-second probe, not the publish gate); run after dsi-bump-up, once the version is bumped and committed."
+---
+
 # DSI Publish (verified ritual)
 
 Publish `@deepseek-insight/dsi` to npm with the machine sanity-checked FIRST —

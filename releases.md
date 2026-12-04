@@ -1,3 +1,22 @@
+## 0.15.2
+
+Bumped from 0.15.1 — the fat files go thin: the browser registry and the five heaviest shells are decomposed to the ADR-0019 standard behind unchanged suites, a terminal reconnect resumes where it painted, and two skills reappear in the slash menu.
+
+### Bug fixes
+- **Terminal reconnect re-resumes from painted offsets** (`44bead4f`, ADR-0088 amendment) — the floor hub's reconnect ladder re-opened with each attach's mount-time payload snapshot; `services/panels/floor/stream-hub.svelte.ts` gains `FloorPayloadSource` (a payload may be a zero-arg getter, resolved at every open/re-open; a throwing getter degrades to null).
+- **`/dsi-bump-up` and `/dsi-publish` were missing from every slash menu** (`f0393b2a`) — the DSH host drops a skill whose frontmatter is invalid YAML or absent: `dsi-bump-up`'s description carried an unquoted `: `, `dsi-publish` had no frontmatter at all. Both fixed at the source and re-mirrored; live catalog 36 → 38.
+
+### Refactoring — behavior-neutral, ADR-0019 applied
+- **The Browser Registry Decomposed** (ADR-0095, waves `29fc0cca`…`58ed2a21`, merged `677bc6ef`) — `server/browser/registry.ts` 1,557 → 59 raw lines into seven concern modules around one `RegistryEntry` (`entry-state`, `birth-local`, `birth-chassis`, `tabs`, `viewport`, `page-verbs`, `brain-lifecycle`); the pin test asserts the dependency arrows and that no file in `browser/` exceeds 500. `sloc` becomes a devDependency (the pin test and the census need it).
+- **The Thin Batch R4** (ADR-0096, 19 waves, two worktree lanes) — `connection/rpc-relay.ts` 724 → 233 (`job-roster-mirror`, `session-directory`, `answer-registry`, `rpc-forwards`); `bin/dsi.mjs` 655 → 496 (`bin/lib/dev-floor-procs`, `host-launch`, `ov-plugin`, `dsi-config`); `components/browser/BrowserPanel.svelte` 750 → 312 (`browser/controller/` viewport-follow, zoom-control, proxy-verbs, input-mirror, glass-session); `components/terminal/TerminalDesk.svelte` 622 → 412 (`job-rows-controller.svelte.ts`); `routes/+page.svelte` 889 → 536 — its measured floor, operator-accepted (markup-bound; every machine moved). Batch-wide: +14 test files / +193 tests, **0 test lines removed**, suite 872/9,490 → 890/9,683 with 0 failures.
+
+### Docs & skills
+- `dsi-session-read` skill + RCA (the 25-millisecond door) (`558eec8f`); SLOC census and after-report (`0a92c87c`, `8ad747f3`); ADR-0095 / ADR-0096 / ADR-0097 with their amendments and spec folders.
+
+### Sub-packages
+- telegram-bot 0.1.1 → **0.2.0** — rendered replies (ADR-0097): Markdown → Telegram HTML with link previews off; first tagged release of 0.2.0, waves 2–3 folded into its notes (installed by `--tg`, unpinned; publish operator-gated).
+- container-base — unchanged this release (root range `^0.3.4` covers it).
+
 ## 0.15.1
 
 Bumped from 0.15.0 — the patch writer learns the house dialect: `--zai` no longer prints `YAMLWarning: Unresolved tag` on every launch and no longer strips the browse bridge's `!!js` tag when it has to write (The Packaged Insight, amendment 2026-12-03, D11–D13; RCA `dev/kb/rca/2026-12-03 - RCA — The Guest Writer That Forgot the House Dialect`).

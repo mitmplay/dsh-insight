@@ -1,6 +1,6 @@
 ---
 name: dsi-bump-up
-description: Use when the user runs /dsi-bump-up or says to bump up the version / vrelease DeepSeek Insight (DSI) — releases the repo's THREE independent packages in one ritual: bumps each package.json only when its folder changed (root dsi + releases.md, always; packages/container-base with its constant, RELEASE.md and tag; packages/telegram-bot with its RELEASE.md and tag), raises dsi's caret range when container-base goes MINOR, commits all, pushes with tags, runs the dsi-sync skill to mirror to GitHub, and prints the operator-gated publish order telegram-bot → container-base → dsi.
+description: "Use when the user runs /dsi-bump-up or says to bump up the version / vrelease DeepSeek Insight (DSI) — releases the repo's THREE independent packages in one ritual: bumps each package.json only when its folder changed (root dsi + releases.md, always; packages/container-base with its constant, RELEASE.md and tag; packages/telegram-bot with its RELEASE.md and tag), raises dsi's caret range when container-base goes MINOR, commits all, pushes with tags, runs the dsi-sync skill to mirror to GitHub, and prints the operator-gated publish order telegram-bot → container-base → dsi."
 ---
 # DSI Bump Up Release (vrelease) — three independent packages
 

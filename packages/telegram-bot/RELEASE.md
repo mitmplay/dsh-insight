@@ -2,8 +2,13 @@
 
 ## 0.2.0
 
-2026-12-04 — rendered replies (ADR-0097): markdown-telegram.ts + telegram-out.ts, marked dependency.
+2026-12-04 — **rendered replies** (ADR-0097, waves 1–3). The bot renders Markdown to Telegram HTML with its own emitter over the `marked` lexer; `parse_mode: "HTML"` on every reply send and edit; link previews are off. Publish is **operator-gated**.
 
+- **D1 — one renderer, one owner** — `src/markdown-telegram.ts`: `marked.lexer` → seven-tag Telegram HTML, block-boundary grouping, tag-aware splitter, plain-text + parse-error rule. `src/telegram-out.ts` is the only module naming `parse_mode` (HTML, previews off, plain fallback with one log line). Dependency `marked ^18.4.0`.
+- **D2 — chunking** — block-boundary first, tag-aware second; the limit is **4 000 visible characters** (the old 5 000-char case re-pinned). `src/reply-stream.ts`: `TelegramOut` gains `{ html }`; preview edits carry the first chunk's html; finals are `renderTelegramChunks`.
+- **D3 — one fallback owner** — a parse rejection resends the same chunk as plain text; nothing else changes.
+- **D4 / D5 — the seam** — `createTelegramOut(ctx.api, chatId)` replaces the hand-built `BotOut` in `src/index.ts`; every command reply keeps one-argument `sendMessage(text)`; headings render bold on their own line, command replies stay plain.
+- Pinned by tests: `tests/markdown-telegram.test.ts` (12), `tests/telegram-out.test.ts` (7), `tests/reply-stream.test.ts` (10), `tests/commands.test.ts` (+6 plain-only), `tests/boot.test.ts` (seam source gates); the manifest pin (grammy + marked + yaml at 0.2.0) and the pack gate naming the two new dist files. Package gates: 15 files / 157 tests, typecheck clean, publint clean. Verified live on the lane bot (`html rejected = 0`).
 ## 0.1.1
 
 Patch (2026-12-03): **the 0.1.0 tarball could not start from an npm install.** `npx @deepseek-insight/dsi@latest dsh --sync --tg` installed the bot globally, then `dsi-telegram on` died with `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING` — Node strips TypeScript types itself, but **refuses for any file under `node_modules`**, unconditionally, on every Node version. 0.1.0's D2 ("the tarball is the source tree") and D4 ("spawns src/index.ts, works from an npm install") were both false for an installed package; they held only in the checkout, where the path has no `node_modules`. The floor itself booted (the `--tg` door never blocks on the bot), so the symptom was a silent no-bot floor. Publish stays **operator-gated**.
