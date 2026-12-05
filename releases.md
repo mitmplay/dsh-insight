@@ -17,7 +17,7 @@ Bumped from 0.15.2 — the second side door: WhatsApp walks the same choke point
 
 ### Sub-packages
 - telegram-bot 0.2.0 → **0.2.1** — self-contained `dist/`: the published 0.2.0 tarball imported `@deepseek-insight/chat-bridge` by name, a package that is not on npm, so it could not start from an npm install; the bridge is now compiled inside (installed by `--tg`, unpinned; publish operator-gated).
-- whatsapp-bot **0.1.0 — first release** (new package, `npm i -g @deepseek-insight/whatsapp-bot`; the door itself is the `/dsi-whatsapp` skill — publish operator-gated).
+- whatsapp-bot 0.1.0 → **0.1.1** — first release, then a README-only patch that rewrites the Setup chapter to the shipped truth (plain phone numbers in `allowJids`, pairing mode first, restart after the edit); new package, `npm i -g @deepseek-insight/whatsapp-bot`; the door itself is the `/dsi-whatsapp` skill — publish operator-gated).
 - container-base — unchanged this release (root range `^0.3.4` covers it).
 ## 0.15.2
 

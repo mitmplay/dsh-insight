@@ -1,5 +1,12 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
+## 0.1.1
+
+Patch (2026-12-05): **README only — the Setup chapter rewritten to the shipped truth and for a first-time reader** (`272965d9`). No code changes; the npm page of 0.1.0 showed the stale setup. Publish is **operator-gated**.
+
+- `allowJids` takes **plain phone numbers** (quoted; `+`, spaces and dashes tolerated; the long `…@s.whatsapp.net` form still accepted) — the 0.1.0 README showed only the JID form. The trap is now written down: an unquoted number is read by YAML as a number and silently ignored (`index.ts` reads `string` entries only).
+- **Pairing mode is the normal first path**: an empty list boots, `/id` answers before any check, everything else is `Not authorized.` — the 0.1.0 README claimed the opposite order ("the gate comes first").
+- The steps follow what you actually do — settings → install → QR → `/id` → add yourself → **restart** (settings are read once at boot) — with a sample `/id` reply; the checkout spelling moved to its own developer step.
 ## 0.1.0
 
 2026-12-05 — first version, created for ADR-0098 (*The Second Side Door*, waves 2–4). Publish is **operator-gated** — never run from an agent turn. The agent's gates are `npm pack --dry-run --json`, `publint` (`pnpm lint:package`) and the bin dry run, pinned by `tests/publish/`.
