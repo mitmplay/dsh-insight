@@ -34,13 +34,13 @@ Message [@userinfobot](https://t.me/userinfobot) in Telegram; it replies with yo
 Ask any session on the floor `/dsi-telegram`: bare shows the status table (every floor's bot: running, pid, uptime, upstream), `--on` starts this floor's bot, `--off` stops it. Behind the skill is ONE command (ADR-0091):
 
 ```bash
-dsi-telegram <status|on|off> [--slot k]   # installed (npm i -g) — bare = status
-# in a checkout: pnpm --dir packages/telegram-bot floor <status|on|off> [--slot k]
+dsi-telegram <status|on|off> [--slot k] [--bot name]   # installed (npm i -g) — bare = status
+# in a checkout: pnpm --dir packages/telegram-bot floor <status|on|off> [--slot k] [--bot name]
 ```
 
 There is no `dsi-telegram floor …`: `floor` is only the checkout's pnpm script name — installed, the verb comes first. Both spellings run the same `floor-cli`, compiled to `dist/` (ADR-0093 D3).
 
-`--on` reads the floor's own `DSI_UI` stamp (every session `bin/dsi.mjs` spawns carries one), derives the slot from it, and spawns the bot **detached** — it outlives the terminal or agent session that started it — logging to `~/.dsi/logs/telegram-bot-<k>.log`. The bot answers its identity on the floor's Telegram port (`GET 127.0.0.1:4k90/` → `{ok, slot, pid, upstream, startedAt, allowCount}`); `--off` reads the pid from there and verifies the process before stopping it. Nothing is typed, remembered or scanned — which is why the skill is preferred over a manual run.
+`--on` reads the floor's own `DSI_UI` stamp (every session `bin/dsi.mjs` spawns carries one), derives the slot from it, and spawns the bot **detached** — it outlives the terminal or agent session that started it — logging to `~/.dsi/logs/telegram-bot-<k>.log`. The bot answers its identity on the floor's Telegram port (`GET 127.0.0.1:4k90/` → `{ok, slot, pid, upstream, startedAt, allowCount, bot}`); `--off` reads the pid from there and verifies the process before stopping it. Nothing is typed, remembered or scanned — which is why the skill is preferred over a manual run.
 
 #### Manual run (debugging only)
 
@@ -63,10 +63,10 @@ The bot is its own npm package (ADR-0093) — it does **not** come with `@deepse
 
 ```bash
 npm i -g @deepseek-insight/telegram-bot
-dsi-telegram <status|on|off> [--slot k]
+dsi-telegram <status|on|off> [--slot k] [--bot name]
 ```
 
-In a repo checkout nothing is installed: `pnpm --dir packages/telegram-bot floor <status|on|off> [--slot k]` builds `dist/` (tsc, about a second) and runs the same `floor-cli`. The npm tarball ships **compiled JavaScript in `dist/`** — Node strips TypeScript types itself inside the checkout, but **refuses to do so for any file under `node_modules`** (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`), which is why 0.1.0 could not start from a global install and 0.1.1 ships `dist/` (ADR-0093 D2 as amended). `pnpm publish` runs the whole ritual by itself: `prepack` builds, `prepublishOnly` = typecheck → test → publint. `--on` works from anywhere on the machine; the slot still comes from the session's `DSI_UI` stamp (or `--slot k`), never from a guess.
+In a repo checkout nothing is installed: `pnpm --dir packages/telegram-bot floor <status|on|off> [--slot k] [--bot name]` builds `dist/` (tsc, about a second) and runs the same `floor-cli`. The npm tarball ships **compiled JavaScript in `dist/`** — Node strips TypeScript types itself inside the checkout, but **refuses to do so for any file under `node_modules`** (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`), which is why 0.1.0 could not start from a global install and 0.1.1 ships `dist/` (ADR-0093 D2 as amended). `pnpm publish` runs the whole ritual by itself: `prepack` builds, `prepublishOnly` = typecheck → test → publint. `--on` works from anywhere on the machine; the slot still comes from the session's `DSI_UI` stamp (or `--slot k`), never from a guess.
 
 ## Commands
 
@@ -84,6 +84,52 @@ In a repo checkout nothing is installed: `pnpm --dir packages/telegram-bot floor
 The table is **pinned by test** to `src/commands.ts` (`COMMANDS`), the one list the menu, the `unknown command` hint and this README all read; `/N` is one menu row (`/1`). Bare `/skill-name` is not a skill invocation here — the door is `/skills <name> (ADR-0092 D4)`.
 
 Photos ride inline as `prompt.images[]` (the agent sees them). Any other document is landed by DSI under `<workspace>/.telegram-inbox/<ts>/<name>` and its path is prepended to the prompt as `Attached files:` — the agent reads it with its own tools (D5). Telegram's 20 MB download cap applies.
+
+## Many bots
+
+One floor can run several Telegram bots — a different door for different people, each with only its own skills (ADR-0100). Each bot is **one process with its own token**, found by declaration like the first: nothing is scanned, nothing is remembered, a kill is never ambiguous.
+
+### Declare them in `~/.dsi/settings.yaml`
+
+```yaml
+telegram:
+  token: <the ONE bridge token — shared by every bot and both faces>
+  bots:
+    - name: default            # the bot you already had
+      botToken: <token 1>
+      allowUserIds: ["7349902759"]
+    - name: ops                # a second door, for the ops group
+      botToken: <token 2>      # never the same token twice: one Telegram token = one live bot
+      allowUserIds: ["123456789"]
+      agentPreset: telegram-ops  # optional: the blueprint its sessions are built from
+```
+
+- A settings file with **no `bots` key is exactly what it always was**: one bot named `default`, read from the flat `botToken` / `allowUserIds` keys. Nothing to migrate.
+- `name` is `^[a-z][a-z0-9-]{0,31}$` — it becomes a file name and a command-line token. A duplicate name, a duplicate token, or a bot without `botToken` / `allowUserIds` is a **config error**: `floor on` (and the bot) print one line naming the bot and exit 1.
+- `bots: []` is an error too — zero bots is a config error.
+
+### Start, stop, look — per bot
+
+```bash
+dsi-telegram                          # one row per declared bot (a `bot` column appears once there are two)
+dsi-telegram on --bot ops             # start ONE bot; bare `on` is still the default bot
+dsi-telegram off --bot ops            # stop exactly that bot — the default bot's pid is never touched
+```
+
+| | default bot | a named bot (`ops`) |
+|---|---|---|
+| command line | `node …/telegram-bot/dist/index.js` | `… /dist/index.js --bot ops` |
+| status port, floor *k* | `4k90` | `4k92` for `bots[1]`, `4k93` … `4k97` for the next (seven bots per floor; `4k91` is WhatsApp's) |
+| status body | `{…, bot: "default"}` | `{…, bot: "ops"}` |
+| chat map | `~/.dsi/telegram-chats.json` | `~/.dsi/telegram-chats.ops.json` |
+| log | `~/.dsi/logs/telegram-bot-<k>.log` | `~/.dsi/logs/telegram-bot-<k>-ops.log` |
+| allow-list | its own `allowUserIds` — a user on `ops` but not on `default` is `Not authorized.` on `default` |
+
+`off --bot <name>` verifies the pid's command line carries **that** `--bot` name (and the default bot's carries none), so one bot's `--off` can never take the other's process. `on --bot <name>` for a name that is not declared exits 1 naming the declared bots. Another floor already running **the same bot** (same token) refuses, as before.
+
+### Skills per bot: a sealed preset
+
+`agentPreset` names an agent preset the host lists (`GET /api/dsh/presets`). For a bot that must see **only its own skills**, the preset seals the skill scan: a `skill-filesystem` row with `includeDefaultRoots: false` and `customSkillDirs: [~/.dsi/skills/<bot-name>]`. With the flag false the scanner pushes neither the project roots nor `~/.dsh/skills` nor `~/.agents/skills` — the session's `/skills` shows exactly that folder, and `/ws` cannot get around it (the flag ignores the cwd). Every session the bot creates (`/new`, a first message, a lazy `/skills`) is built from it. The full recipe — the preset row, the marker skill, how to register the bundle, and how to prove the seal by catalog — is in the KB: `dev/kb/telegram-bridge.md`, *Many bots*.
 
 ## Tests
 

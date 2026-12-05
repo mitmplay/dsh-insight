@@ -21,26 +21,39 @@ import { Bot, type Context } from 'grammy';
 import type { BotCommand } from 'grammy/types';
 import YAML from 'yaml';
 
+import { chatMapPathFor, DEFAULT_BOT_NAME, parseBots, selectBot, type BotSpec } from '@deepseek-insight/chat-bridge/bots-config.ts';
+
 import { shapeAttachments, TELEGRAM_FILE_CAP_BYTES, type TelegramMediaLoader } from './attachments.ts';
 import { get, keyOf, loadChatMap, saveChatMap, setCwd, setSession, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
 import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { peekSlotFromStamp } from '@deepseek-insight/chat-bridge/slot.ts';
-import { startStatusListener } from '@deepseek-insight/chat-bridge/status-listener.ts';
+import { startStatusListener, type BotStatus } from '@deepseek-insight/chat-bridge/status-listener.ts';
 
 import { menuCommands, unknownCommandHint } from './commands.ts';
 import { splitMessage, streamReply, type TelegramOut } from './reply-stream.ts';
 import { createTelegramOut } from './telegram-out.ts';
 
-/** The telegram: section of ~/.dsi/settings.yaml — same shape as DSI's telegram-config.ts. */
+/**
+ * The telegram: section of ~/.dsi/settings.yaml. `bots` is every declared bot
+ * (ADR-0100 D1); `token` is the ONE bridge token, shared by every bot and both
+ * faces. `botToken` / `allowUserIds` are the flat view of the `default` bot —
+ * the shape DSI's telegram-config.ts reads, unchanged for a single-bot install.
+ */
 export interface TelegramSettings {
 	botToken: string;
 	allowUserIds: number[];
 	token: string;
+	bots: BotSpec[];
+	/** The blueprint of the bot this process is (ADR-0100 D3); absent = the host's default. */
+	agentPreset?: string;
 }
 
+/** The per-bot view a router needs: this bot's token, ITS allow-list and its blueprint. */
+export type BotSettings = Pick<TelegramSettings, 'botToken' | 'allowUserIds' | 'token' | 'agentPreset'>;
+
 export const DEFAULT_SETTINGS_PATH = join(homedir(), '.dsi', 'settings.yaml');
-/** This bot's chat map — the path is the face's, the file format chat-bridge's (ADR-0098 D1). */
-export const CHAT_MAP_PATH = join(homedir(), '.dsi', 'telegram-chats.json');
+/** The default bot's chat map — the path is the face's, the file format chat-bridge's (ADR-0098 D1). A named bot's is chatMapPathFor(name). */
+export const CHAT_MAP_PATH = chatMapPathFor(DEFAULT_BOT_NAME, homedir());
 /**
  * No default DSI_URL (ADR-0091 D3): the stamp names the floor — a bot without
  * one is a bot guessing. This line is the boot error when DSI_URL is missing.
@@ -50,7 +63,13 @@ export const MISSING_DSI_URL_LINE =
 export const NOT_AUTHORIZED = 'Not authorized.';
 export const NOTHING_TO_ANSWER = 'nothing to answer';
 
-/** Missing file/section → empty defaults; the boot step owns the clear error. */
+/**
+ * Missing file / unparseable YAML → empty defaults; the boot step owns the clear
+ * error. The bots themselves come from chat-bridge's one reader (ADR-0100 D1):
+ * a flat block is the `default` alias, parsed exactly as the old reader did
+ * (numeric-string ids coerced, the rest dropped) — a malformed `bots[]` throws
+ * BotsConfigError naming the bot, so `floor on` dies loud too.
+ */
 export function readTelegramSettings(path = DEFAULT_SETTINGS_PATH): TelegramSettings {
 	let doc: Record<string, unknown> = {};
 	try {
@@ -59,23 +78,59 @@ export function readTelegramSettings(path = DEFAULT_SETTINGS_PATH): TelegramSett
 		doc = {};
 	}
 	const rec = (doc['telegram'] ?? {}) as Record<string, unknown>;
-	// Parity with DSI's telegram-config.ts: numeric strings are coerced (YAML
-	// quotes around an id are common), anything else is dropped — never guessed.
-	const ids = Array.isArray(rec['allowUserIds'])
-		? rec['allowUserIds'].flatMap((v) => {
-				const n =
-					typeof v === 'number'
-						? v
-						: typeof v === 'string' && v.trim().length > 0
-							? Number(v.trim())
-							: NaN;
-				return Number.isFinite(n) ? [n] : [];
-			})
-		: [];
+	const bots = parseBots(doc, 'telegram', 'telegram-bot');
+	const flat = bots.find((b) => b.name === DEFAULT_BOT_NAME) ?? bots[0]!;
 	return {
-		botToken: typeof rec['botToken'] === 'string' ? rec['botToken'] : '',
-		allowUserIds: ids,
-		token: typeof rec['token'] === 'string' ? rec['token'] : ''
+		botToken: flat.botToken,
+		allowUserIds: flat.allowUserIds,
+		token: typeof rec['token'] === 'string' ? rec['token'] : '',
+		bots
+	};
+}
+
+/** `--bot <name>` or `--bot=<name>` from the process argv (ADR-0100 D2); absent = the default bot. */
+export function botNameFromArgv(argv: readonly string[]): string {
+	for (let i = 0; i < argv.length; i++) {
+		const a = argv[i]!;
+		if (a === '--bot') return argv[i + 1] ?? '';
+		if (a.startsWith('--bot=')) return a.slice('--bot='.length);
+	}
+	return DEFAULT_BOT_NAME;
+}
+
+/** Everything that makes THIS process one particular bot (ADR-0100 D1/D2). */
+export interface BootIdentity {
+	name: string;
+	spec: BotSpec;
+	chatMapPath: string;
+	/** DSI_TELEGRAM_PORT verbatim; 0/unset → no listener. */
+	port: string | undefined;
+	status: BotStatus & { bot: string };
+	/** The boot log line's bracket: `(bot: ops; …)`. */
+	label: string;
+}
+
+/**
+ * Which bot this process is: the named entry of `bots[]` (dies loud naming it
+ * when it is not declared), ITS chat map, ITS status port and the status body
+ * the listener answers with. Pure over its inputs — boot.test.ts reads it
+ * without booting Telegram.
+ */
+export function bootIdentity(argv: readonly string[], env: NodeJS.ProcessEnv, settingsPath: string, settings: TelegramSettings, home: string = homedir()): BootIdentity {
+	const name = botNameFromArgv(argv);
+	const { spec } = selectBot(settings.bots, name, 'telegram-bot');
+	const slotEnv = env['DSI_SLOT'];
+	const slot =
+		slotEnv !== undefined && slotEnv.trim() !== '' && /^[1-9]$/.test(slotEnv.trim())
+			? Number(slotEnv)
+			: (peekSlotFromStamp(env['DSI_URL'])?.slot ?? null);
+	return {
+		name,
+		spec,
+		chatMapPath: chatMapPathFor(name, home),
+		port: env['DSI_TELEGRAM_PORT'],
+		status: { slot, pid: process.pid, upstream: env['DSI_URL'] === undefined ? '' : env['DSI_URL'], startedAt: new Date().toISOString(), allowCount: spec.allowUserIds.length, bot: name },
+		label: `bot: ${name}`
 	};
 }
 
@@ -95,7 +150,8 @@ export interface BotUpdate {
 }
 
 export interface BotDeps {
-	settings: TelegramSettings;
+	/** The per-bot view (ADR-0100 D1): this bot's token, ITS allow-list, and its preset when it has one. */
+	settings: BotSettings;
 	client: DsiClient;
 	map: ChatMap;
 	save(map: ChatMap): void;
@@ -121,6 +177,16 @@ function busyLine(err: unknown): string | null {
 		return 'The agent is busy — try again shortly, or /cancel.';
 	}
 	return null;
+}
+
+/**
+ * A new session for this chat's cwd, built from THIS bot's blueprint when it
+ * names one (ADR-0100 D3). No preset → the one-argument call, byte-identical
+ * to before.
+ */
+async function newSession(deps: BotDeps, cwd: string): Promise<string> {
+	const preset = deps.settings.agentPreset;
+	return (await (preset === undefined ? deps.client.createSession(cwd) : deps.client.createSession(cwd, preset))).sessionId;
 }
 
 /** Build the /N payload for the first pending QUESTION: its Nth option's label. */
@@ -187,7 +253,7 @@ async function skillsCommand(deps: BotDeps, arg: string): Promise<void> {
 	const rec = get(map, deps.chatId);
 	let sessionId = rec.sessionId;
 	if (sessionId === null) {
-		sessionId = (await client.createSession(rec.cwd)).sessionId;
+		sessionId = await newSession(deps, rec.cwd);
 		setSession(map, deps.chatId, sessionId);
 		deps.save(map);
 	}
@@ -239,7 +305,7 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 				await replyText(deps, `chat id: ${deps.chatId}\nuser id: ${update.from.id}`);
 				return;
 			case '/new': {
-				const { sessionId } = await client.createSession(rec.cwd);
+				const sessionId = await newSession(deps, rec.cwd);
 				setSession(map, deps.chatId, sessionId);
 				deps.save(map);
 				await replyText(deps, `new session in ${rec.cwd}`);
@@ -307,7 +373,7 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 	// Ensure a session (first touch creates one in the chat's cwd).
 	let sessionId = rec.sessionId;
 	if (sessionId === null) {
-		sessionId = (await client.createSession(rec.cwd)).sessionId;
+		sessionId = await newSession(deps, rec.cwd);
 		setSession(map, deps.chatId, sessionId);
 		deps.save(map);
 	}
@@ -394,9 +460,34 @@ export function telegramMediaLoader(bot: Bot, token: string): TelegramMediaLoade
 }
 
 /** Boot: clear error line + exit 1 on a missing/half telegram section — no crash loop. */
-export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly string[] = process.argv.slice(2)): Promise<void> {
 	const settingsPath = env['DSI_CONFIG_PATH'] ?? DEFAULT_SETTINGS_PATH;
-	const settings = readTelegramSettings(settingsPath);
+	const notStarting = (detail: string): never => {
+		console.error(`[telegram-bot] not starting: ${detail} (see packages/telegram-bot/README.md)`);
+		process.exit(1);
+	};
+	let settings!: TelegramSettings;
+	try {
+		settings = readTelegramSettings(settingsPath);
+	} catch (err) {
+		notStarting(err instanceof Error ? err.message : String(err));
+	}
+	// Which bot is this process? A name that is not declared dies loud before anything
+	// else is read (ADR-0100 D2); the bot's own token / allow-list / preset then stand
+	// in for the flat ones, so the gate below and the router see THIS bot (ADR-0100 D1/D3).
+	let ident!: BootIdentity;
+	try {
+		ident = bootIdentity(argv, env, settingsPath, settings);
+	} catch (err) {
+		notStarting(err instanceof Error ? err.message : String(err));
+	}
+	const { spec } = ident;
+	settings = {
+		...settings,
+		botToken: spec.botToken,
+		allowUserIds: spec.allowUserIds,
+		...(spec.agentPreset === undefined ? {} : { agentPreset: spec.agentPreset })
+	};
 	const missing: string[] = [];
 	if (settings.botToken.length === 0) missing.push('telegram.botToken');
 	if (settings.allowUserIds.length === 0) missing.push('telegram.allowUserIds');
@@ -413,23 +504,14 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 		console.error(MISSING_DSI_URL_LINE);
 		process.exit(1);
 	}
-	// DSI_SLOT is the floor's own word, reported verbatim; absent → derived from
-	// the stamp only if DSI_URL is one, else null. The arithmetic is slot.ts's.
-	const slotEnv = env['DSI_SLOT'];
-	const slot =
-		slotEnv !== undefined && slotEnv.trim() !== '' && /^[1-9]$/.test(slotEnv.trim())
-			? Number(slotEnv)
-			: (peekSlotFromStamp(baseUrl)?.slot ?? null);
 	const client = createDsiClient({ baseUrl, token: settings.token });
-	const map = loadChatMap(CHAT_MAP_PATH, 'telegram-bot');
-	const save = (m: ChatMap): void => saveChatMap(m, CHAT_MAP_PATH);
+	const chatMapPath = ident.chatMapPath;
+	const map = loadChatMap(chatMapPath, 'telegram-bot');
+	const save = (m: ChatMap): void => saveChatMap(m, chatMapPath);
 	// Identity endpoint first (ADR-0091 D2): the floor can find this bot the
-	// moment it exists. Port 0/unset → no listener (ADR-0090 behaviour).
-	const status = startStatusListener({
-		port: env['DSI_TELEGRAM_PORT'],
-		logPrefix: 'telegram-bot',
-		status: { slot, pid: process.pid, upstream: baseUrl, startedAt: new Date().toISOString(), allowCount: settings.allowUserIds.length }
-	});
+	// moment it exists — and, since ADR-0100 D2, tell it from its siblings (`bot`).
+	// Port 0/unset → no listener (ADR-0090 behaviour).
+	const status = startStatusListener({ port: ident.port, logPrefix: 'telegram-bot', status: ident.status });
 	const statusLine = status.port === null ? 'status: off' : `status: http://127.0.0.1:${status.port}/`;
 
 	const bot = new Bot(settings.botToken);
@@ -451,7 +533,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 	});
 
 	bot.catch((err) => console.error('[telegram-bot] bot error:', err));
-	console.log(`[telegram-bot] bridging Telegram → ${baseUrl} (chats: ${CHAT_MAP_PATH}; ${statusLine})`);
+	console.log(`[telegram-bot] bridging Telegram → ${baseUrl} (${ident.label}; chats: ${chatMapPath}; ${statusLine})`);
 	await bot.start({
 		onStart: () => console.log('[telegram-bot] long-polling — send /id to any chat to see your id')
 	});

@@ -15,6 +15,8 @@ import {
 	runOff,
 	runOn,
 	runStatus,
+	main,
+	renderTable,
 	slotForThisFloor,
 	type FaceConfig,
 	type FloorEffects,
@@ -70,10 +72,10 @@ function fake(init: { env?: Record<string, string | undefined>; answers?: Record
 
 describe('parseArgs / planOn / slotForThisFloor — the stamp decides, --slot overrides (D3/D7)', () => {
 	it('bare = status; on/off with --slot k', () => {
-		expect(parseArgs([])).toEqual({ verb: 'status', slot: null });
-		expect(parseArgs(['on', '--slot', '3'])).toEqual({ verb: 'on', slot: 3 });
-		expect(parseArgs(['off', '--slot=9'])).toEqual({ verb: 'off', slot: 9 });
-		expect(parseArgs(['status', '--slot', '2'])).toEqual({ verb: 'status', slot: 2 });
+		expect(parseArgs([])).toEqual({ verb: 'status', slot: null, bot: 'default' });
+		expect(parseArgs(['on', '--slot', '3'])).toEqual({ verb: 'on', slot: 3, bot: 'default' });
+		expect(parseArgs(['off', '--slot=9'])).toEqual({ verb: 'off', slot: 9, bot: 'default' });
+		expect(parseArgs(['status', '--slot', '2'])).toEqual({ verb: 'status', slot: 2, bot: 'default' });
 	});
 
 	it('slot 0, 10, junk and unknown verbs die loud naming 1–9', () => {
@@ -360,3 +362,236 @@ describe('httpGet — the real HTTP path (node:http, not fetch: 4190 is a fetch-
 		}
 	});
 });
+
+// ADR-0100 D2: a floor runs several declared bots; bot i answers on the i-th port of the band and carries
+// --bot <name> on its command line. The declared bots arrive through the FaceConfig seam (botsFor) — floor-plan
+// never reads settings — so these tests inject them the way the Telegram face will.
+describe('--bot — one row, one port and one kill per declared bot (ADR-0100 D2)', () => {
+	const OPS_CMD = 'node /repo/packages/telegram-bot/dist/index.js --bot ops';
+	const DECLARED = [
+		{ name: 'default', index: 0 },
+		{ name: 'ops', index: 1 }
+	];
+	const MANY: FaceConfig = { ...TG, botsFor: () => DECLARED };
+
+	/** A world keyed by `slot:index`; records every port asked. */
+	function fakeMany(init: Parameters<typeof fake>[0] = {}) {
+		const f = fake(init);
+		const answers: Record<string, Probe> = {};
+		const asked: string[] = [];
+		f.e.probe = async (slot, index = 0) => {
+			asked.push(`${slot}:${index}`);
+			return answers[`${slot}:${index}`] ?? { kind: 'down' };
+		};
+		f.e.logPathFor = (slot, bot = 'default') => `/home/op/.dsi/logs/telegram-bot-${slot}${bot === 'default' ? '' : `-${bot}`}.log`;
+		return { ...f, answers, asked };
+	}
+
+	// BC-8: a kill is never ambiguous — default's --off cannot take a named bot's process and vice versa.
+	it('isBotCommand — the --bot clause: named needs its own --bot argument, default needs none', () => {
+		const plain = 'node /repo/packages/telegram-bot/dist/index.js';
+		expect(isBotCommand(OPS_CMD, 'telegram-bot', 'ops')).toBe(true);
+		expect(isBotCommand(OPS_CMD, 'telegram-bot', 'default')).toBe(false);
+		expect(isBotCommand(plain, 'telegram-bot', 'default')).toBe(true);
+		expect(isBotCommand(BOT_CMD, 'telegram-bot', 'default')).toBe(true);
+		expect(isBotCommand(OPS_CMD, 'telegram-bot', 'qa')).toBe(false);
+		expect(isBotCommand(plain, 'telegram-bot', 'ops')).toBe(false);
+		// the name is a whole argument: "ops" does not match a process started as "--bot ops-2"
+		expect(isBotCommand(`${plain} --bot ops-2`, 'telegram-bot', 'ops')).toBe(false);
+		expect(isBotCommand(`${plain} --bot=ops`, 'telegram-bot', 'ops')).toBe(true);
+		// the base check still applies under a named bot
+		expect(isBotCommand('node something.ts --bot ops', 'telegram-bot', 'ops')).toBe(false);
+		expect(isBotCommand(`node /repo/packages/telegram-bot/dist/floor-cli.js on --bot ops`, 'telegram-bot', 'ops')).toBe(false);
+		expect(isBotCommand(null, 'telegram-bot', 'ops')).toBe(false);
+		// without a bot name the check is exactly what it was (ADR-0091 D5)
+		expect(isBotCommand(OPS_CMD, 'telegram-bot')).toBe(true);
+	});
+
+	it('parseArgs: --bot ops and --bot=ops; nothing, a malformed name or a second --bot dies loud', () => {
+		expect(parseArgs(['on', '--bot', 'ops'])).toEqual({ verb: 'on', slot: null, bot: 'ops' });
+		expect(parseArgs(['off', '--slot', '2', '--bot=ops'])).toEqual({ verb: 'off', slot: 2, bot: 'ops' });
+		expect(parseArgs(['status', '--bot', 'ops'])).toEqual({ verb: 'status', slot: null, bot: 'ops' });
+		expect(parseArgs(['on', '--bot', 'default']).bot).toBe('default');
+		expect(() => parseArgs(['on', '--bot'])).toThrow(/--bot needs a name \(got nothing\)/);
+		expect(() => parseArgs(['on', '--bot='])).toThrow(/--bot needs a name/);
+		for (const bad of ['Ops', '1a', 'a_b', 'a'.repeat(33), 'ops bot', '']) {
+			expect(() => parseArgs(['on', '--bot', bad]), JSON.stringify(bad)).toThrow(/--bot needs a name matching \^\[a-z\]\[a-z0-9-\]/);
+		}
+		expect(() => parseArgs(['on', '--bot', 'ops', '--bot', 'qa'])).toThrow(/--bot given twice \(ops, qa\)/);
+		expect(() => parseArgs(['on', '--bots', 'ops'])).toThrow(/unexpected argument/);
+	});
+
+	it('planOn with --bot ops → slot 1 / port 4192 / the ops log; default keeps the byte-identical 4190 plan', () => {
+		const log = (k: number, bot = 'default') => `/logs/${k}/${bot}`;
+		expect(planOn({ DSI_UI: UP }, null, 'ops', log, MANY)).toEqual({ slot: 1, port: 4192, upstream: UP, logPath: '/logs/1/ops', bot: 'ops', index: 1 });
+		expect(planOn({ DSI_UI: UP }, 9, 'ops', log, MANY)).toMatchObject({ slot: 9, port: 4992, bot: 'ops', index: 1 });
+		// the default bot's plan carries no bot/index keys at all (BC-7: a single-bot install changes nothing)
+		expect(planOn({ DSI_UI: UP }, null, 'default', log, MANY)).toEqual({ slot: 1, port: 4190, upstream: UP, logPath: '/logs/1/default' });
+		expect(planOn({ DSI_UI: UP }, null, log, TG)).toEqual({ slot: 1, port: 4190, upstream: UP, logPath: '/logs/1/default' });
+	});
+
+	it('a name the face does not declare dies loud naming the declared bots', () => {
+		const log = () => '';
+		expect(() => planOn({ DSI_UI: UP }, null, 'ghost', log, MANY)).toThrow(/no bot named "ghost" — declared: default, ops \(ADR-0100 D1\)/);
+		// a one-bot face (no botsFor seam) declares only default
+		expect(() => planOn({ DSI_UI: UP }, null, 'ops', log, TG)).toThrow(/no bot named "ops" — declared: default/);
+	});
+
+	it('runStatus renders a bot column with one row per declared bot, each asked on ITS port', async () => {
+		const f = fakeMany();
+		f.answers['1:0'] = { kind: 'status', status: body(4242, { bot: 'default' }) };
+		f.commands[4242] = BOT_CMD;
+		expect(await runStatus(f.e, 1, MANY)).toBe(0);
+		const lines = f.said[0]!.split('\n');
+		expect(lines).toHaveLength(4); // header + rule + two bots
+		expect(lines[0]).toMatch(/^slot\s+bot\s+running\s+pid\s+uptime\s+upstream$/);
+		expect(lines[2]).toMatch(/^1\s+default\s+up\s+4242\s+1m05s\s+http:\/\/127\.0\.0\.1:5175$/);
+		expect(lines[3]).toMatch(/^1\s+ops\s+down\s+—\s+—\s+—$/);
+		expect(f.asked.sort()).toEqual(['1:0', '1:1']);
+		// the sweep: every slot × every declared bot
+		f.said.length = 0;
+		f.asked.length = 0;
+		expect(await runStatus(f.e, null, MANY)).toBe(0);
+		expect(f.asked).toHaveLength(18);
+		expect(f.said[0]!.split('\n')).toHaveLength(20);
+		// --bot ops keeps only that bot's row
+		f.said.length = 0;
+		f.asked.length = 0;
+		expect(await runStatus(f.e, 1, MANY, 'ops')).toBe(0);
+		expect(f.asked).toEqual(['1:1']);
+		expect(f.said[0]!.split('\n')).toHaveLength(3);
+	});
+
+	it('a face that declares ONE bot prints the unchanged table — no bot column (BC-7: a single-bot install changes nothing)', async () => {
+		const f = fakeMany();
+		const ONE: FaceConfig = { ...TG, botsFor: () => [{ name: 'default', index: 0 }] };
+		expect(await runStatus(f.e, 1, ONE)).toBe(0);
+		expect(f.said[0]!.split('\n')).toHaveLength(3);
+		expect(f.said[0]).toMatch(/^slot\s+running\s+pid\s+uptime\s+upstream\n[- ]+\n1\s+down\s+—\s+—\s+—$/);
+		expect(f.said[0]).not.toMatch(/\bdefault\b/);
+		expect(renderTable([{ slot: 1, bot: 'default', state: 'down', pid: null, uptimeMs: null, upstream: null, note: '' }], false)).not.toMatch(/\bdefault\b/);
+	});
+
+	it('a port answering for ANOTHER bot than the row declares is foreign, and --off will refuse it', async () => {
+		const f = fakeMany({ commands: { 77: OPS_CMD } });
+		f.answers['1:0'] = { kind: 'status', status: body(77, { bot: 'ops' }) };
+		expect(await runStatus(f.e, 1, MANY)).toBe(0);
+		expect(f.said[0]).toMatch(/^1\s+default\s+foreign\s+77\s+—\s+http/m);
+		expect(f.said[0]).toContain('slot 1: status port answers for bot "ops" but this row is bot "default" -- --off will refuse');
+	});
+
+	it('runOn --bot ops asks 4192, is NOT refused by the running default bot, and spawns a plan carrying bot ops', async () => {
+		const f = fakeMany({ env: { DSI_UI: UP }, commands: { 4242: BOT_CMD } });
+		f.answers['1:0'] = { kind: 'status', status: body(4242, { bot: 'default' }) }; // the first bot is up and untouched
+		f.e.spawnBot = (plan) => {
+			f.spawns.push(plan);
+			f.answers[`1:${plan.index}`] = { kind: 'status', status: body(5151, { bot: plan.bot ?? 'ops' }) };
+			f.commands[5151] = OPS_CMD;
+			return 5151;
+		};
+		expect(await runOn(f.e, null, MANY, 'ops')).toBe(0);
+		expect(f.spawns).toEqual([{ slot: 1, port: 4192, upstream: UP, logPath: '/home/op/.dsi/logs/telegram-bot-1-ops.log', bot: 'ops', index: 1 }]);
+		expect(f.said[0]).toMatch(/^spawned pid 5151 \(slot 1, bot ops, upstream http:\/\/127\.0\.0\.1:5175, log .*telegram-bot-1-ops\.log\) -- waiting for http:\/\/127\.0\.0\.1:4192\/$/);
+		expect(f.said[1]).toBe('running (slot 1, bot ops, pid 5151, upstream http://127.0.0.1:5175, log /home/op/.dsi/logs/telegram-bot-1-ops.log)');
+	});
+
+	it('bare runOn on a many-bot face is still the default bot: port 4190, plan without bot keys (BC-7)', async () => {
+		const f = fakeMany({ env: { DSI_UI: UP } });
+		f.e.spawnBot = (plan) => {
+			f.spawns.push(plan);
+			f.answers['1:0'] = { kind: 'status', status: body(4242, { bot: 'default' }) };
+			return 4242;
+		};
+		f.commands[4242] = BOT_CMD;
+		expect(await runOn(f.e, null, MANY)).toBe(0);
+		expect(f.spawns).toEqual([{ slot: 1, port: 4190, upstream: UP, logPath: '/home/op/.dsi/logs/telegram-bot-1.log' }]);
+	});
+
+	it('on --bot ops while ops already runs → already running; --bot ghost → not starting, exit 1, no spawn', async () => {
+		const f = fakeMany({ env: { DSI_UI: UP }, commands: { 5151: OPS_CMD } });
+		f.answers['1:1'] = { kind: 'status', status: body(5151, { bot: 'ops' }) };
+		expect(await runOn(f.e, null, MANY, 'ops')).toBe(0);
+		expect(f.said).toEqual(['already running (slot 1, bot ops, pid 5151, upstream http://127.0.0.1:5175)']);
+		const g = fakeMany({ env: { DSI_UI: UP } });
+		expect(await runOn(g.e, null, MANY, 'ghost')).toBe(1);
+		expect(g.spawns).toHaveLength(0);
+		expect(g.said[0]).toMatch(/^not starting: no bot named "ghost" — declared: default, ops/);
+	});
+
+	// ADR-0091 D6 as amended (per token): another floor running THIS bot is the same token → refuse;
+	// another floor running a different declared bot is a different token → not a collision.
+	it('one token = one live bot, per bot: another floor running the same bot refuses; a different bot does not', async () => {
+		const same = fakeMany({ env: { DSI_UI: UP }, commands: { 88: OPS_CMD } });
+		same.answers['2:1'] = { kind: 'status', status: body(88, { slot: 2, bot: 'ops', upstream: 'http://127.0.0.1:5275' }) };
+		expect(await runOn(same.e, null, MANY, 'ops')).toBe(1);
+		expect(same.spawns).toHaveLength(0);
+		expect(same.said[0]).toMatch(/another floor's bot ops is already running -- slot 2, pid 88, upstream http:\/\/127\.0\.0\.1:5275/);
+		expect(same.said[0]).toMatch(/--off slot 2 --bot ops first/);
+		const other = fakeMany({ env: { DSI_UI: UP }, commands: { 99: BOT_CMD } });
+		other.answers['2:0'] = { kind: 'status', status: body(99, { slot: 2, bot: 'default' }) };
+		other.e.spawnBot = (plan) => {
+			other.spawns.push(plan);
+			other.answers['1:1'] = { kind: 'status', status: body(5151, { bot: 'ops' }) };
+			other.commands[5151] = OPS_CMD;
+			return 5151;
+		};
+		expect(await runOn(other.e, null, MANY, 'ops')).toBe(0);
+		expect(other.spawns).toHaveLength(1);
+	});
+
+	// BC-8, the live shape: `floor off --bot ops` takes only the ops process; the default bot's port is never asked.
+	it('runOff --bot ops asks only 4192 and stops the ops pid — the default bot on 4190 is untouched', async () => {
+		const f = fakeMany({ env: { DSI_UI: UP }, commands: { 4242: BOT_CMD, 5151: OPS_CMD } });
+		f.answers['1:0'] = { kind: 'status', status: body(4242, { bot: 'default' }) };
+		f.answers['1:1'] = { kind: 'status', status: body(5151, { bot: 'ops' }) };
+		f.markAlive(4242);
+		f.markAlive(5151);
+		expect(await runOff(f.e, null, MANY, 'ops')).toBe(0);
+		expect(f.asked).toEqual(['1:1']);
+		expect(f.kills).toEqual([[5151, 'SIGTERM']]);
+		expect(f.said).toEqual(['stopped (slot 1, bot ops, pid 5151)']);
+		expect(f.alive.has(4242)).toBe(true);
+	});
+
+	it('default --off refuses a process started with --bot ops, and ops --off refuses a process without it (BC-8)', async () => {
+		const a = fakeMany({ env: { DSI_UI: UP }, commands: { 77: OPS_CMD } });
+		a.answers['1:0'] = { kind: 'status', status: body(77) };
+		a.markAlive(77);
+		expect(await runOff(a.e, null, MANY)).toBe(1);
+		expect(a.kills).toHaveLength(0);
+		expect(a.said[0]).toBe('refusing: http://127.0.0.1:4190/ names pid 77 but that process is not the bot -- ' + OPS_CMD + ' (ADR-0091 D5)');
+		const b = fakeMany({ env: { DSI_UI: UP }, commands: { 77: BOT_CMD } });
+		b.answers['1:1'] = { kind: 'status', status: body(77) };
+		b.markAlive(77);
+		expect(await runOff(b.e, null, MANY, 'ops')).toBe(1);
+		expect(b.kills).toHaveLength(0);
+		expect(b.said[0]).toBe('refusing: http://127.0.0.1:4192/ names pid 77 but that process is not the bot ops -- ' + BOT_CMD + ' (ADR-0091 D5)');
+	});
+
+	it('off --bot ops with no ops running → no bot for this floor (4192 closed), exit 0; --bot ghost → exit 1 naming it', async () => {
+		const f = fakeMany({ env: { DSI_UI: UP } });
+		expect(await runOff(f.e, null, MANY, 'ops')).toBe(0);
+		expect(f.asked).toEqual(['1:1']);
+		expect(f.said).toEqual(['no bot for this floor (slot 1 -- http://127.0.0.1:4192/ closed)']);
+		const g = fakeMany({ env: { DSI_UI: UP } });
+		expect(await runOff(g.e, null, MANY, 'ghost')).toBe(1);
+		expect(g.kills).toHaveLength(0);
+		expect(g.said[0]).toBe('which floor? no bot named "ghost" — declared: default, ops (ADR-0100 D1)');
+		const h = fakeMany({});
+		expect(await runOff(h.e, 2, MANY, 'ghost')).toBe(1);
+		expect(h.said[0]).toMatch(/^no bot named "ghost"/);
+	});
+
+	it('main dispatches --bot to every verb and a malformed --bot dies loud before any effect', async () => {
+		const f = fakeMany({ env: { DSI_UI: UP }, commands: { 5151: OPS_CMD } });
+		f.answers['1:1'] = { kind: 'status', status: body(5151, { bot: 'ops' }) };
+		f.markAlive(5151);
+		expect(await main(['off', '--bot', 'ops'], f.e, MANY)).toBe(0);
+		expect(f.kills).toEqual([[5151, 'SIGTERM']]);
+		expect(await main(['status', '--slot', '1', '--bot', 'ops'], f.e, MANY)).toBe(0);
+		expect(f.asked.at(-1)).toBe('1:1');
+		expect(await main(['on', '--bot', 'Ops'], f.e, MANY)).toBe(1);
+		expect(f.said.at(-1)).toMatch(/--bot needs a name matching/);
+	});
+});
+

@@ -79,6 +79,33 @@ describe('createDsiClient — the one DSI door (ADR-0090 D1)', () => {
 		await expect(c.turn('s1')).rejects.toMatchObject({ name: 'DsiClientError', status: 401, code: 'unauthorized' });
 	});
 
+	// ADR-0100 D3 / fact 6: the wire already takes agentPreset; the client used to drop it. An ABSENT
+	// preset must leave the body byte-identical to before (no key) — the route validates, the client passes.
+	it('createSession: no preset → the body is exactly {cwd}; a named preset adds agentPreset; an empty string adds nothing (ADR-0100 D3)', async () => {
+		const { calls, fetch } = fetchDouble({ ok: true, sessionId: 's1', path: '/ws' });
+		const c = createDsiClient({ baseUrl: 'http://127.0.0.1:5201', token: 'sekret', fetch });
+		const bodyOf = (i: number): Record<string, unknown> => JSON.parse(String(calls[i]!.init?.body)) as Record<string, unknown>;
+		await c.createSession('/ws');
+		expect(bodyOf(0)).toEqual({ cwd: '/ws' });
+		expect('agentPreset' in bodyOf(0)).toBe(false);
+		await c.createSession('/ws', 'telegram-ops');
+		expect(bodyOf(1)).toEqual({ cwd: '/ws', agentPreset: 'telegram-ops' });
+		await c.createSession('/ws', '');
+		expect(bodyOf(2)).toEqual({ cwd: '/ws' });
+		expect(calls[1]!.url).toBe('http://127.0.0.1:5201/api/dsh/sessions');
+	});
+
+	// W5 (ADR-0100 D4, the prompt source envelope) is decision-gated: this pins that W1 leaves prompt() alone.
+	it('prompt(): the body is still exactly {text} (+ images) — no source key in this wave (ADR-0100 D4 is gated)', async () => {
+		const { calls, fetch } = fetchDouble({ ok: true, accepted: true });
+		const c = createDsiClient({ baseUrl: 'http://127.0.0.1:5201', token: 'sekret', fetch });
+		await c.prompt('s1', { text: 'hi' });
+		await c.prompt('s1', { text: 'look', images: [{ mediaType: 'image/png', data: 'AA==' }] });
+		expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({ text: 'hi' });
+		const withImage = JSON.parse(String(calls[1]!.init?.body)) as Record<string, unknown>;
+		expect(Object.keys(withImage).sort()).toEqual(['images', 'text']);
+	});
+
 	it('a non-JSON error body yields an http-<status> code', async () => {
 		const fetch: FetchLike = async () => new Response('nope', { status: 503 });
 		const c = createDsiClient({ baseUrl: 'http://dsi', token: 't', fetch });

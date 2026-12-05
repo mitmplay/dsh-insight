@@ -13,11 +13,12 @@ import {
 	readTelegramSettings
 } from '../src/index.ts';
 import type { streamReply } from '../src/reply-stream.ts';
+import { DEFAULT_CWD } from '@deepseek-insight/chat-bridge/chat-map.ts';
 import { DsiClientError, type DsiClient, type DsiEventsResult, type DsiSkillRow } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 
 function deps(over: Partial<BotDeps> = {}) {
 	const client = {
-		createSession: vi.fn(async (_cwd: string) => ({ sessionId: 's-new' })),
+		createSession: vi.fn(async (_cwd: string, _agentPreset?: string) => ({ sessionId: 's-new' })),
 		prompt: vi.fn(async () => ({ accepted: true })),
 		events: vi.fn(async (): Promise<DsiEventsResult> => ({ ok: true, entries: [], lastSeq: -1, running: false, pendingAnswers: [] })),
 		respond: vi.fn(async () => ({ ok: true, accepted: true })),
@@ -430,5 +431,41 @@ describe('command replies stay plain (ADR-0097 D5)', () => {
 		await routeUpdate(upd({ text: 'again' }), d);
 		expect(replies(out)[0]).toMatch(/busy/);
 		plainOnly(out, 'busy');
+	});
+});
+
+// ADR-0100 D3: a bot that names a preset builds every session from it; a bot that does not sends the
+// one-argument create — byte-identical to before.
+describe('agentPreset on create (ADR-0100 D3)', () => {
+	const withPreset = () => deps({ settings: { botToken: 'x', allowUserIds: [42], token: 't', agentPreset: 'telegram-ops' } });
+
+	it('/new under a spec with agentPreset sends it; without one, createSession is the one-argument call', async () => {
+		const ops = withPreset();
+		await routeUpdate(upd({ text: '/new' }), ops.d);
+		expect(ops.client.createSession).toHaveBeenCalledTimes(1);
+		expect(ops.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD, 'telegram-ops');
+		const plain = deps();
+		await routeUpdate(upd({ text: '/new' }), plain.d);
+		expect(plain.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD);
+		expect(plain.client.createSession.mock.calls[0]).toHaveLength(1); // one argument — no undefined preset
+	});
+
+	it('first touch (a plain message) and the lazy /skills create both carry the preset', async () => {
+		const hello = withPreset();
+		await routeUpdate(upd({ chat: { id: 8 }, text: 'hello' }), hello.d);
+		expect(hello.client.createSession).toHaveBeenCalledTimes(1);
+		expect(hello.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD, 'telegram-ops');
+		const skills = withPreset();
+		await routeUpdate(upd({ chat: { id: 9 }, text: '/skills' }), skills.d); // no session yet → the lazy create
+		expect(skills.client.createSession).toHaveBeenCalledTimes(1);
+		expect(skills.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD, 'telegram-ops');
+	});
+
+	it('the per-bot allow-list gates /id: a user on ops but not on default is answered only by ops (ADR-0100 D1)', async () => {
+		const ops = deps({ settings: { botToken: 'x', allowUserIds: [7], token: 't' } });
+		await routeUpdate(upd({ from: { id: 7 }, text: '/id' }), ops.d);
+		expect(ops.out.sendMessage).toHaveBeenLastCalledWith('chat id: 7\nuser id: 7');
+		await routeUpdate(upd({ text: '/id' }), ops.d); // 42 is on default, not on ops
+		expect(ops.out.sendMessage).toHaveBeenLastCalledWith(NOT_AUTHORIZED);
 	});
 });

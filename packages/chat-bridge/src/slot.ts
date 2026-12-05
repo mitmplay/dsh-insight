@@ -1,8 +1,9 @@
 /**
  * slot — the ONLY home of the slot arithmetic (ADR-0091 D1/D3/D7, beside
- * ADR-0089 D1). Floor k owns host 3k80, UI 5k74 (build) / 5k75 (dev) and
- * Telegram 4k90, WhatsApp 4k91 (ADR-0098 D8). Pure: no env, no fs. Both bots'
- * main() and floor-cli import it, so they can never disagree.
+ * ADR-0089 D1). Floor k owns host 3k80, UI 5k74 (build) / 5k75 (dev), the
+ * Telegram band 4k90 + 4k92…4k97 (ADR-0100 D2) and WhatsApp 4k91 (ADR-0098 D8).
+ * Pure: no env, no fs. Both bots' main() and floor-cli import it, so they can
+ * never disagree.
  */
 
 export type SlotMode = 'dev' | 'build';
@@ -22,9 +23,26 @@ export function assertSlot(k: number): number {
 	return k;
 }
 
-/** Telegram status port of floor k: 4k90 → 4190 … 4990 (ADR-0091 D1). */
-export function telegramPortForSlot(k: number): number {
-	return 4000 + 100 * assertSlot(k) + 90;
+/** How many Telegram bots one floor can run — the width of its port band (ADR-0100 D2). */
+export const BOT_SLOTS_PER_FLOOR = 7;
+
+/** Bot index i is 0 … BOT_SLOTS_PER_FLOOR-1; an eighth bot on one floor dies loud (ADR-0100 D2). */
+export function assertBotIndex(i: number): number {
+	if (!Number.isInteger(i) || i < 0 || i >= BOT_SLOTS_PER_FLOOR) {
+		throw new Error(
+			`bot index must be 0–${BOT_SLOTS_PER_FLOOR - 1} (got ${i}) — the floor is full (ADR-0100 D2)`
+		);
+	}
+	return i;
+}
+
+/**
+ * Telegram status port of bot i on floor k (ADR-0091 D1 as a band, ADR-0100 D2):
+ * i = 0 → 4k90 (the single-bot port, unchanged); i ≥ 1 → 4k92 + i - 1, so
+ * 1→4k92 … 6→4k97. The +1 is skipped: 4k91 is WhatsApp's (ADR-0098 D8).
+ */
+export function telegramPortForSlot(k: number, i: number = 0): number {
+	return 4000 + 100 * assertSlot(k) + (assertBotIndex(i) === 0 ? 90 : 91 + i);
 }
 
 /** WhatsApp status port of floor k: 4k91 → 4191 … 4991 (ADR-0098 D8). */
@@ -32,9 +50,9 @@ export function whatsappPortForSlot(k: number): number {
 	return 4000 + 100 * assertSlot(k) + 91;
 }
 
-/** `http://127.0.0.1:4k90/` — the only address anything needs to find floor k's Telegram bot. */
-export function statusUrl(k: number): string {
-	return `http://127.0.0.1:${telegramPortForSlot(k)}/`;
+/** `http://127.0.0.1:4k90/` — the only address anything needs to find bot i on floor k (i = 0 → 4k90). */
+export function statusUrl(k: number, i: number = 0): string {
+	return `http://127.0.0.1:${telegramPortForSlot(k, i)}/`;
 }
 
 /** `http://127.0.0.1:4k91/` — floor k's WhatsApp bot (ADR-0098 D8). */

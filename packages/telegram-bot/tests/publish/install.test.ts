@@ -41,7 +41,7 @@ describe('installed tarball runs outside the checkout (E1 — self-contained dis
 
 	it('the bridge rides inside dist/ and is NOT an installed package', () => {
 		const bridge = readdirSync(join(INSTALLED, 'dist', 'chat-bridge', 'src')).sort();
-		expect(bridge).toEqual(['chat-map.js', 'dsi-client.js', 'floor-plan.js', 'slot.js', 'status-listener.js', 'turn-loop.js']);
+		expect(bridge).toEqual(['bots-config.js', 'chat-map.js', 'dsi-client.js', 'floor-plan.js', 'slot.js', 'status-listener.js', 'turn-loop.js']);
 		const pkg = JSON.parse(readFileSync(join(INSTALLED, 'package.json'), 'utf8'));
 		expect(pkg.dependencies).not.toHaveProperty('@deepseek-insight/chat-bridge');
 		expect(existsSync(join(APP, 'node_modules', '@deepseek-insight', 'chat-bridge'))).toBe(false);
@@ -71,6 +71,6 @@ describe('installed tarball runs outside the checkout (E1 — self-contained dis
 		const output = r.stdout + r.stderr;
 		expect(output).not.toMatch(/ERR_MODULE_NOT_FOUND|ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING|fatal:/);
 		expect(r.status).toBe(0);
-		expect(r.stdout).toMatch(/^slot {2}running/m);
+		expect(r.stdout).toMatch(/^slot(?:\s+bot)?\s+running/m);
 	});
 });

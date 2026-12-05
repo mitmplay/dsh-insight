@@ -93,7 +93,8 @@ export interface DsiCatalog {
 }
 
 export interface DsiClient {
-	createSession(cwd: string): Promise<{ sessionId: string }>;
+	/** `agentPreset` absent → no key in the body, byte-identical to a preset-less create (ADR-0100 D3). */
+	createSession(cwd: string, agentPreset?: string): Promise<{ sessionId: string }>;
 	prompt(sessionId: string, input: { text: string; images?: PromptImagePart[] }): Promise<{ accepted: boolean }>;
 	events(sessionId: string, since: number): Promise<DsiEventsResult>;
 	respond(sessionId: string, rpcId: string, payload: Record<string, unknown>): Promise<{ ok: boolean; accepted: boolean }>;
@@ -140,7 +141,8 @@ export function createDsiClient(options: DsiClientOptions): DsiClient {
 	const session = (id: string): string => `${API_ROOT}/session/${enc(id)}`;
 
 	return {
-		createSession: (cwd) => call('POST', `${API_ROOT}/sessions`, { cwd }),
+		createSession: (cwd, agentPreset) =>
+			call('POST', `${API_ROOT}/sessions`, { cwd, ...(agentPreset ? { agentPreset } : {}) }),
 		prompt: (id, { text, images }) =>
 			call('POST', `${session(id)}/prompt`, { text, ...(images === undefined ? {} : { images }) }),
 		events: (id, since) => call('GET', `${session(id)}/events?since=${since}`),

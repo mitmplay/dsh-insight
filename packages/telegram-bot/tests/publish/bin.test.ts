@@ -15,20 +15,20 @@ describe('bin/dsi-telegram.mjs — the shim (W1 1.3-T)', () => {
 		const r = run('status');
 		expect(r.stderr.replace(/^\(node:\d+\) ExperimentalWarning.*$/m, '').trim()).toBe('');
 		expect(r.status).toBe(0);
-		expect(r.stdout).toMatch(/^slot {2}running/m);
+		expect(r.stdout).toMatch(/^slot(?:\s+bot)?\s+running/m);
 	});
 
 	it('(b) bare `dsi-telegram` = status → exit 0, no settings needed', () => {
 		const r = run();
 		expect(r.status).toBe(0);
-		expect(r.stdout).toMatch(/^slot {2}running/m);
+		expect(r.stdout).toMatch(/^slot(?:\s+bot)?\s+running/m);
 	});
 
 	it('(c) an unknown verb dies loud naming the verb, exit 1', () => {
 		const r = run('frobnicate');
 		expect(r.status).toBe(1);
 		expect(r.stdout + r.stderr).toMatch(/frobnicate/);
-		expect(r.stdout).not.toMatch(/^slot {2}running/m); // no report for a rejected verb
+		expect(r.stdout).not.toMatch(/^slot(?:\s+bot)?\s+running/m); // no report for a rejected verb
 	});
 });
 

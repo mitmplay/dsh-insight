@@ -8,15 +8,15 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { menuCommands } from '../src/commands.ts';
 import { MISSING_DSI_URL_LINE } from '../src/index.ts';
-import { pushCommandMenu } from '../src/index.ts';
+import { bootIdentity, botNameFromArgv, pushCommandMenu, readTelegramSettings } from '../src/index.ts';
 
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Boot the real entry (node, child process — native type stripping, ADR-0093 D2) against a tmp settings file; never reaches Telegram. */
-function boot(env: Record<string, string | undefined>): { code: number | null; stdout: string; stderr: string } {
+function boot(env: Record<string, string | undefined>, argv: string[] = [], settingsYaml = 'telegram:\n  botToken: "1:abc"\n  allowUserIds: [42]\n  token: deadbeef\n'): { code: number | null; stdout: string; stderr: string } {
 	const settingsPath = join(mkdtempSync(join(tmpdir(), 'tg-boot-')), 'settings.yaml');
-	writeFileSync(settingsPath, 'telegram:\n  botToken: "1:abc"\n  allowUserIds: [42]\n  token: deadbeef\n');
-	const r = spawnSync(process.execPath, ['src/index.ts'], {
+	writeFileSync(settingsPath, settingsYaml);
+	const r = spawnSync(process.execPath, ['src/index.ts', ...argv], {
 		cwd: pkgRoot,
 		env: { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? '', DSI_CONFIG_PATH: settingsPath, ...env },
 		encoding: 'utf8',
@@ -109,5 +109,93 @@ describe('menu push (ADR-0092 D1)', () => {
 			if (/deleteMyCommands|language_code/.test(text)) offenders.push(`${file} (delete/scope/language)`);
 		}
 		expect(offenders).toEqual([]);
+	});
+});
+
+// ADR-0100 D1/D2: one process per bot. Which bot a process is comes from `--bot` on its argv; everything
+// else (token, allow-list, chat map, status body, preset) follows from the declared entry.
+describe('--bot — one process per bot, wired by argv (ADR-0100 D1/D2)', () => {
+	const HOME = '/tmp/tg-boot-home';
+	const BOTS_YAML = [
+		'telegram:',
+		'  token: deadbeef',
+		'  bots:',
+		'    - name: default',
+		'      botToken: "1:abc"',
+		'      allowUserIds: [42]',
+		'    - name: ops',
+		'      botToken: "2:def"',
+		'      allowUserIds: [7, 8]',
+		'      agentPreset: telegram-ops'
+	].join('\n');
+
+	function settingsPath(yaml: string): string {
+		const p = join(mkdtempSync(join(tmpdir(), 'tg-boot-')), 'settings.yaml');
+		writeFileSync(p, yaml);
+		return p;
+	}
+	const ENV = { DSI_URL: 'http://127.0.0.1:5175', DSI_SLOT: '1', DSI_TELEGRAM_PORT: '4192' };
+
+	it('botNameFromArgv: --bot ops, --bot=ops, absent → default', () => {
+		expect(botNameFromArgv([])).toBe('default');
+		expect(botNameFromArgv(['--bot', 'ops'])).toBe('ops');
+		expect(botNameFromArgv(['--bot=qa'])).toBe('qa');
+		expect(botNameFromArgv(['--slot', '2', '--bot', 'ops'])).toBe('ops');
+	});
+
+	it('no --bot → the default bot: telegram-chats.json, status body bot:"default", label (bot: default) — paths unchanged (BC-7)', () => {
+		const id = bootIdentity([], ENV, '', readTelegramSettings(settingsPath(BOTS_YAML)), HOME);
+		expect(id.name).toBe('default');
+		expect(id.chatMapPath).toBe('/tmp/tg-boot-home/.dsi/telegram-chats.json');
+		expect(id.chatMapPath.endsWith('telegram-chats.json')).toBe(true);
+		expect(id.status).toMatchObject({ slot: 1, upstream: 'http://127.0.0.1:5175', allowCount: 1, bot: 'default' });
+		expect(id.label).toBe('bot: default');
+		expect(id.spec.agentPreset).toBeUndefined();
+	});
+
+	it('--bot ops → chat map ends telegram-chats.ops.json, status body bot:"ops" with ITS allow-count, label (bot: ops)', () => {
+		const id = bootIdentity(['--bot', 'ops'], ENV, '', readTelegramSettings(settingsPath(BOTS_YAML)), HOME);
+		expect(id.name).toBe('ops');
+		expect(id.chatMapPath.endsWith('telegram-chats.ops.json')).toBe(true);
+		expect(id.chatMapPath).toBe('/tmp/tg-boot-home/.dsi/telegram-chats.ops.json');
+		expect(id.status.bot).toBe('ops');
+		expect(id.status.allowCount).toBe(2);
+		expect(id.status.pid).toBe(process.pid);
+		expect(id.label).toBe('bot: ops');
+		expect(id.spec).toEqual({ name: 'ops', botToken: '2:def', allowUserIds: [7, 8], agentPreset: 'telegram-ops' });
+		expect(id.port).toBe('4192');
+		expect(bootIdentity(['--bot=default'], ENV, '', readTelegramSettings(settingsPath(BOTS_YAML)), HOME).chatMapPath).toBe('/tmp/tg-boot-home/.dsi/telegram-chats.json');
+	});
+
+	it('the boot log line carries (bot: <name>) — the source formats it from identity.label', () => {
+		const idx = readFileSync(join(pkgRoot, 'src/index.ts'), 'utf8');
+		expect(idx).toContain('(${ident.label}; chats: ${chatMapPath}; ${statusLine})');
+	});
+
+	it('a flat install (no bots key) declares only default — --bot ops on it dies loud naming the declared bot', () => {
+		const flat = readTelegramSettings(settingsPath('telegram:\n  botToken: "1:abc"\n  allowUserIds: [42]\n  token: deadbeef\n'));
+		expect(() => bootIdentity(['--bot', 'ops'], ENV, '', flat, HOME)).toThrow(/no bot named "ops" in telegram-bot — declared: default/);
+		expect(bootIdentity([], ENV, '', flat, HOME).chatMapPath).toBe('/tmp/tg-boot-home/.dsi/telegram-chats.json');
+	});
+
+	it('child process: --bot ghost → exit 1, ONE line naming ghost and the declared bots, before DSI_URL is even read', () => {
+		const r = boot({ DSI_URL: undefined }, ['--bot', 'ghost'], BOTS_YAML);
+		expect(r.code).toBe(1);
+		expect(r.stderr.trim().split('\n')).toHaveLength(1);
+		expect(r.stderr.trim()).toMatch(/^\[telegram-bot\] not starting: no bot named "ghost" in telegram-bot — declared: default, ops \(see packages\/telegram-bot\/README\.md\)$/);
+		expect(r.stdout).toBe('');
+	});
+
+	it('child process: a malformed bots[] (duplicate name) → exit 1, one line naming both entries', () => {
+		const r = boot({ DSI_URL: undefined }, [], BOTS_YAML.replace('name: ops', 'name: default'));
+		expect(r.code).toBe(1);
+		expect(r.stderr.trim().split('\n')).toHaveLength(1);
+		expect(r.stderr).toMatch(/duplicate bot name "default" \(telegram-bot\.bots\[0\] and telegram-bot\.bots\[1\]\)/);
+	});
+
+	it('child process: --bot ops with no bridge token → the familiar missing-section line, exit 1', () => {
+		const r = boot({ DSI_URL: undefined }, ['--bot', 'ops'], BOTS_YAML.replace('  token: deadbeef\n', ''));
+		expect(r.code).toBe(1);
+		expect(r.stderr).toContain('is missing telegram.token');
 	});
 });

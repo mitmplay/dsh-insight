@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+	assertBotIndex,
 	assertSlot,
+	BOT_SLOTS_PER_FLOOR,
 	peekSlotFromStamp,
 	slotFromStamp,
 	statusUrl,
@@ -80,5 +82,36 @@ describe('whatsappPortForSlot / whatsappStatusUrl — floor k owns 4k91 (ADR-009
 		expect(whatsappStatusUrl(1)).toBe('http://127.0.0.1:4191/');
 		expect(whatsappStatusUrl(9)).toBe('http://127.0.0.1:4991/');
 		for (const bad of [0, 10, Number.NaN]) expect(() => whatsappPortForSlot(bad), String(bad)).toThrow(/1–9/);
+	});
+});
+
+describe('telegramPortForSlot(k, i) — the 4k90 band skips the +1 (ADR-0100 D2)', () => {
+	it('i = 0 → 4k90 (the single-bot port, unchanged); i ≥ 1 → 4k92 … 4k97', () => {
+		expect(telegramPortForSlot(1, 0)).toBe(4190);
+		expect(telegramPortForSlot(1, 1)).toBe(4192);
+		expect(telegramPortForSlot(1, 6)).toBe(4197);
+		expect(telegramPortForSlot(9, 6)).toBe(4997);
+		expect(BOT_SLOTS_PER_FLOOR).toBe(7);
+		expect(statusUrl(1, 1)).toBe('http://127.0.0.1:4192/');
+		// the band, whole: 4k90, then 4k92 … 4k97
+		expect(Array.from({ length: BOT_SLOTS_PER_FLOOR }, (_, i) => telegramPortForSlot(1, i))).toEqual([4190, 4192, 4193, 4194, 4195, 4196, 4197]);
+	});
+
+	it('the eighth bot on a floor dies loud — "the floor is full"; so does a negative or fractional index', () => {
+		expect(() => telegramPortForSlot(1, 7)).toThrow(/bot index must be 0–6 \(got 7\) — the floor is full \(ADR-0100 D2\)/);
+		expect(() => telegramPortForSlot(1, -1)).toThrow(/full/);
+		expect(() => assertBotIndex(1.5)).toThrow(/full/);
+		expect(() => assertBotIndex(Number.NaN)).toThrow(/full/);
+		expect(assertBotIndex(0)).toBe(0);
+		expect(assertBotIndex(6)).toBe(6);
+	});
+
+	it('WhatsApp keeps 4k91: no port of the Telegram band is ever WhatsApp’s', () => {
+		expect(whatsappPortForSlot(1)).toBe(4191);
+		expect(telegramPortForSlot(1, 0)).not.toBe(4191);
+		expect(telegramPortForSlot(1, 1)).not.toBe(4191);
+		for (let k = 1; k <= 9; k++) {
+			for (let i = 0; i < BOT_SLOTS_PER_FLOOR; i++) expect(telegramPortForSlot(k, i), `${k}:${i}`).not.toBe(whatsappPortForSlot(k));
+		}
 	});
 });

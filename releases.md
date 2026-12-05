@@ -1,3 +1,24 @@
+## 0.17.0
+
+Bumped from 0.16.0 — two feature waves: Composer Prompt Recall (ArrowUp on an empty box lists this session's prompts) and the Many-Bot Floor (one DSI floor runs several Telegram bots, each a session factory built from its own, optionally sealed, preset).
+
+### Features
+- **Composer prompt recall** (ADR-0099, `93b73ca7` spec → `76fe7aa1`, merged `e6b24fb8`) — ArrowUp on an empty composer opens the session's prompt history (`HistoryController`, the fifth router rung `1db6f8bd`; `HistoryMenu` listbox + i18n `7531f070`; Panel → Footer → Composer wiring `4cb120ce`; the ArrowUp rung `76fe7aa1`). A second ArrowUp moves up the list; a non-empty box is untouched. Pinned by the e2e spec (`a2e80bda`, `pnpm check` 0 errors).
+- **Many-Bot Floor** (ADR-0100, spec `4aaf001b`, ADR `5b9de5ea`, KB `e4d7fa65`; waves `f6e6d633`, `b3058a56`, `c49c7dae`, `8f327b18`, merged `f57b7bc4`) — `telegram.bots[]` in `~/.dsi/settings.yaml` declares several bots; the flat block is a one-element alias, so a single-bot install changes nothing. `floor on|off|status --bot <name>`; a per-bot port band (4k90 + 4k92…4k97, WhatsApp's 4k91 untouched), chat map, log, status body (`bot`) and allow-list; a kill verified against the `--bot` name so it is never ambiguous; the one-token rule is per bot. A bot's `agentPreset` reaches the wire on every `createSession`, so a preset with `skill-filesystem {includeDefaultRoots: false}` seals its skills.
+- **Live-verified 2026-12-06 on floor 1** — two bots on one floor: the second answered `/id`, ran a turn whose catalog was `[office, ops-marker]` (no global skill), and its `--off` left the first bot's pid untouched (`dev/specs/2026-12/2026-12-06 - Many-Bot Floor/W4 - Completion Notes.md`).
+
+### Docs & skills
+- ADR-0091 and ADR-0098 amendment entries (2026-12-06), ADR-0099 status; `dev/kb/telegram-bridge.md` gains *Many bots* (the exact sealed-preset recipe); the `dsi-telegram` skill and its mirror gain the `--bot` rows.
+- `packages/telegram-bot/README.md` gains a *Many bots* section.
+
+### Bug fixes
+- **`dsi-telegram status` header pin** (`4b73bc5a`) — the two publish tests asserted the table's first line with exactly two spaces, which broke the moment the machine's settings declared a second bot (the `bot` column appears); the pin now allows the optional column and column padding.
+
+### Sub-packages
+- telegram-bot 0.2.1 → **0.3.0** — many bots per floor: `--bot`, the port band, per-bot chat map / status / log / allow-list, `agentPreset` on create (installed by `--tg`, unpinned).
+- whatsapp-bot 0.1.0 → 0.1.1 — README-only patch (`621251e9`): the Setup chapter rewritten to the shipped truth (bare phone numbers in `allowJids`, pairing mode first, restart after the edit).
+- container-base — unchanged this release (root range `^0.3.4` covers it).
+
 ## 0.16.0
 
 Bumped from 0.15.2 — the second side door: WhatsApp walks the same choke point as Telegram on Baileys, as a sibling bot package that reuses the neutral half of telegram-bot through a new workspace-only `chat-bridge`.

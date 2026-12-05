@@ -1,5 +1,17 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.3.0
+
+2026-12-06 — **many bots per floor** (ADR-0100, waves `f6e6d633`, `b3058a56`, `c49c7dae`; merged into main `f57b7bc4`). One Telegram token = one process, found by declaration like the first; a floor runs up to seven. Publish is **operator-gated** — never run from an agent turn.
+
+- **`telegram.bots[]`** (`packages/chat-bridge/src/bots-config.ts`, D1) — `{name, botToken, allowUserIds, agentPreset?, cwd?}` per bot; a settings file with no `bots` key is the one-element `default` alias, parsed exactly as before (numeric-string ids coerced). Dies loud naming the bot on a duplicate name, a duplicate token, a missing token / allow-list, a bad name (`^[a-z][a-z0-9-]{0,31}$`), an empty list. Pinned by `tests/bots-config.test.ts` (14).
+- **`--bot <name>` on every verb** (`floor-cli.ts`, `floor-plan.ts`, D2) — `floor on|off|status [--bot name]`. A named bot is spawned as `node dist/index.js --bot <name>`, answers on `4k92`…`4k97` (the default bot keeps `4k90`; WhatsApp's `4k91` is skipped — `slot.ts` `BOT_SLOTS_PER_FLOOR = 7`), keeps its own chat map (`~/.dsi/telegram-chats.<name>.json`) and log (`~/.dsi/logs/telegram-bot-<k>-<name>.log`), and reports `bot` in its status body. Bare `floor on` is byte-identical to 0.2.1's spawn.
+- **An unambiguous kill** — `off --bot <name>` requires that name on the pid's command line, and the default bot's `off` requires none; one bot's `--off` can never take the other's process. The one-token rule is per bot: another floor running the *same* bot refuses, a different declared bot does not.
+- **`agentPreset` on every session** (`dsi-client.ts`, D3) — `createSession(cwd, agentPreset)`; a bot whose entry names a preset builds every session (`/new`, first touch, lazy `/skills`) from it. No preset → the one-argument call, as before. A preset with `skill-filesystem {includeDefaultRoots: false, customSkillDirs: […]}` seals the bot's skills — proven by catalog: `[office, ops-marker]`, no global skill.
+- **Live-verified** on the operator's phone (slot 1): two bots, `/id` per allow-list, a sealed turn, `off --bot` leaving the first bot's pid untouched.
+- **E1, learned again** — both faces' `tsconfig.build.json` sweep `../chat-bridge/src/**`, so the new bridge module rides in both `dist/`s; the self-contained-dist pins now list seven modules (`bots-config.js`).
+- Pinned by tests: `chat-bridge/tests/slot.test.ts` (13), `floor-plan.test.ts` (43), `dsi-client.test.ts` (13), `tests/boot.test.ts` (17), `commands.test.ts` (42), `floor-cli.test.ts` (7), `settings.test.ts` (2) — 120 in this package, 107 in chat-bridge.
+
 ## 0.2.1
 
 Patch (2026-12-05): **the 0.2.0 tarball could not start from an npm install** — it imported `@deepseek-insight/chat-bridge` by name, and that package is workspace-only (`private`, never on the registry): `ERR_MODULE_NOT_FOUND` for a global install. Same class as the 0.1.1 lesson, new cause. Publish is **operator-gated**.
