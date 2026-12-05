@@ -75,6 +75,28 @@ describe('startStatusListener — 127.0.0.1 only, GET / only (ADR-0091 D2)', () 
 		await l.close();
 	});
 
+	it('a server error is logged with the logPrefix (default bridge, the bot name when given)', async () => {
+		const taken = await freePort();
+		const holder = startStatusListener({ port: taken, status });
+		await new Promise<void>((resolve) => {
+			const tick = (): void => void fetch(`http://127.0.0.1:${taken}/`).then(() => resolve(), () => setTimeout(tick, 10));
+			tick();
+		});
+		const lines: string[] = [];
+		try {
+			// The same port again → EADDRINUSE → the error line goes to the log seam.
+			startStatusListener({ port: taken, status, log: (l) => lines.push(l), logPrefix: 'whatsapp-bot' });
+			await new Promise<void>((r) => setTimeout(r, 200));
+			expect(lines).toHaveLength(1);
+			expect(lines[0]).toMatch(/^\[whatsapp-bot\] status listener on 127\.0\.0\.1:\d+ failed: /);
+			startStatusListener({ port: taken, status, log: (l) => lines.push(l) });
+			await new Promise<void>((r) => setTimeout(r, 200));
+			expect(lines[1]).toMatch(/^\[bridge\] status listener on 127\.0\.0\.1:\d+ failed: /);
+		} finally {
+			await holder.close();
+		}
+	});
+
 	it('port 0 / unset / junk → {port:null}, nothing listens', async () => {
 		for (const port of [0, undefined, 'x', -1, Number.NaN] as const) {
 			const l = startStatusListener({ ...(port === undefined ? {} : { port }), status });

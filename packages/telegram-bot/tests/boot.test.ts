@@ -43,7 +43,7 @@ describe('boot — no default DSI_URL, the stamp names the floor (ADR-0091 D3)',
 	});
 
 	it('DEFAULT_DSI_URL is gone from the package — nothing defaults to a port (grep gate)', () => {
-		for (const f of ['src/index.ts', 'src/slot.ts', 'src/status-listener.ts']) {
+		for (const f of ['src/index.ts', '../chat-bridge/src/slot.ts', '../chat-bridge/src/status-listener.ts']) {
 			const src = readFileSync(join(pkgRoot, f), 'utf8');
 			expect(src, f).not.toMatch(/DEFAULT_DSI_URL/);
 		}

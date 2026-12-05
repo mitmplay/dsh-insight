@@ -90,6 +90,13 @@ was on a blog article; the next call navigated it away.)
    with a refusal, try once on a second site; two failures → stop and
    report. Never click the page's own reload to get past a refusal.
 4. **Inspect before choosing.** In `mcp__browse__execute` with `tab`:
+   pass the NUMERIC tab id from the open reply (e.g. `967310536`), never
+   the named `id` (`x-ai-news`). The name is only a `tabs new` handle.
+   A named id reached the harness as `{"tab":x-ai-news,` — unquoted, so
+   the whole call died `INVALID_TOOL_ARGUMENTS` before browse ran it,
+   and the failed turn vanished from the agent's context (2026-12-04,
+   three times). A number cannot lose its quotes; proven on the live
+   path the same night.
    `snapshot()` gives refs (`ref("e12")`), then `getByRole(...)`, then CSS.
 5. **Act, then verify with a fresh read**: `page.url()`, `page.title()`, a
    new snapshot. A click that returned is not proof.
@@ -164,6 +171,8 @@ entry. Say the cost first, and never revoke unasked.
 
 ## Traps (each cost a round on 2026-11-26)
 
+- A named tab id in `execute` fails as malformed JSON; use the numeric
+  `tab` (2026-12-04, flow step 4).
 - `browse pair --help` is not help: it starts a real pairing wait. Only
   `<tool> --help` is.
 - `chrome://` pages are refused.

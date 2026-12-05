@@ -22,13 +22,14 @@ import type { BotCommand } from 'grammy/types';
 import YAML from 'yaml';
 
 import { shapeAttachments, TELEGRAM_FILE_CAP_BYTES, type TelegramMediaLoader } from './attachments.ts';
-import { CHAT_MAP_PATH, get, keyOf, loadChatMap, saveChatMap, setCwd, setSession, type ChatMap } from './chat-map.ts';
+import { get, keyOf, loadChatMap, saveChatMap, setCwd, setSession, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
+import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow } from '@deepseek-insight/chat-bridge/dsi-client.ts';
+import { peekSlotFromStamp } from '@deepseek-insight/chat-bridge/slot.ts';
+import { startStatusListener } from '@deepseek-insight/chat-bridge/status-listener.ts';
+
 import { menuCommands, unknownCommandHint } from './commands.ts';
-import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow } from './dsi-client.ts';
 import { splitMessage, streamReply, type TelegramOut } from './reply-stream.ts';
 import { createTelegramOut } from './telegram-out.ts';
-import { peekSlotFromStamp } from './slot.ts';
-import { startStatusListener } from './status-listener.ts';
 
 /** The telegram: section of ~/.dsi/settings.yaml — same shape as DSI's telegram-config.ts. */
 export interface TelegramSettings {
@@ -38,6 +39,8 @@ export interface TelegramSettings {
 }
 
 export const DEFAULT_SETTINGS_PATH = join(homedir(), '.dsi', 'settings.yaml');
+/** This bot's chat map — the path is the face's, the file format chat-bridge's (ADR-0098 D1). */
+export const CHAT_MAP_PATH = join(homedir(), '.dsi', 'telegram-chats.json');
 /**
  * No default DSI_URL (ADR-0091 D3): the stamp names the floor — a bot without
  * one is a bot guessing. This line is the boot error when DSI_URL is missing.
@@ -418,12 +421,13 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 			? Number(slotEnv)
 			: (peekSlotFromStamp(baseUrl)?.slot ?? null);
 	const client = createDsiClient({ baseUrl, token: settings.token });
-	const map = loadChatMap(CHAT_MAP_PATH);
+	const map = loadChatMap(CHAT_MAP_PATH, 'telegram-bot');
 	const save = (m: ChatMap): void => saveChatMap(m, CHAT_MAP_PATH);
 	// Identity endpoint first (ADR-0091 D2): the floor can find this bot the
 	// moment it exists. Port 0/unset → no listener (ADR-0090 behaviour).
 	const status = startStatusListener({
 		port: env['DSI_TELEGRAM_PORT'],
+		logPrefix: 'telegram-bot',
 		status: { slot, pid: process.pid, upstream: baseUrl, startedAt: new Date().toISOString(), allowCount: settings.allowUserIds.length }
 	});
 	const statusLine = status.port === null ? 'status: off' : `status: http://127.0.0.1:${status.port}/`;

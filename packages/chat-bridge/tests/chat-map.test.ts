@@ -52,6 +52,15 @@ describe('chat-map (ADR-0090 D4/D8)', () => {
 		expect(String(warn.mock.calls[0]?.[0])).toMatch(/corrupt/);
 	});
 
+	it('the corrupt-file line carries the label (default chat-map; the bot name when given)', () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		writeFileSync(path, '{not json');
+		loadChatMap(path);
+		expect(String(warn.mock.calls[0]?.[0])).toMatch(/^\[chat-map\] chat map at .*chats\.json is corrupt /);
+		loadChatMap(path, 'whatsapp-bot');
+		expect(String(warn.mock.calls[1]?.[0])).toMatch(/^\[whatsapp-bot\] chat map at .*chats\.json is corrupt /);
+	});
+
 	it('non-object JSON (array) → empty map', () => {
 		vi.spyOn(console, 'warn').mockImplementation(() => {});
 		writeFileSync(path, '[1,2]');

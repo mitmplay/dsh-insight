@@ -1,8 +1,8 @@
 /**
  * slot — the ONLY home of the slot arithmetic (ADR-0091 D1/D3/D7, beside
  * ADR-0089 D1). Floor k owns host 3k80, UI 5k74 (build) / 5k75 (dev) and
- * Telegram 4k90. Pure: no env, no fs. Both the bot's main() and floor-cli
- * import it, so the two can never disagree.
+ * Telegram 4k90, WhatsApp 4k91 (ADR-0098 D8). Pure: no env, no fs. Both bots'
+ * main() and floor-cli import it, so they can never disagree.
  */
 
 export type SlotMode = 'dev' | 'build';
@@ -27,9 +27,19 @@ export function telegramPortForSlot(k: number): number {
 	return 4000 + 100 * assertSlot(k) + 90;
 }
 
-/** `http://127.0.0.1:4k90/` — the only address anything needs to find floor k's bot. */
+/** WhatsApp status port of floor k: 4k91 → 4191 … 4991 (ADR-0098 D8). */
+export function whatsappPortForSlot(k: number): number {
+	return 4000 + 100 * assertSlot(k) + 91;
+}
+
+/** `http://127.0.0.1:4k90/` — the only address anything needs to find floor k's Telegram bot. */
 export function statusUrl(k: number): string {
 	return `http://127.0.0.1:${telegramPortForSlot(k)}/`;
+}
+
+/** `http://127.0.0.1:4k91/` — floor k's WhatsApp bot (ADR-0098 D8). */
+export function whatsappStatusUrl(k: number): string {
+	return `http://127.0.0.1:${whatsappPortForSlot(k)}/`;
 }
 
 /** 5k75 (dev) / 5k74 (build), k = 1–9 — e.g. http://127.0.0.1:5175 */

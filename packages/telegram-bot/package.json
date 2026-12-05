@@ -15,7 +15,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/bundle-bridge.mjs",
     "start": "node dist/index.js",
     "floor": "pnpm run build && node dist/floor-cli.js",
     "test": "pnpm run build && vitest run",
@@ -30,6 +30,7 @@
     "yaml": "^2.9.0"
   },
   "devDependencies": {
+    "@deepseek-insight/chat-bridge": "workspace:*",
     "@types/node": "^24.0.0",
     "publint": "^0.3.25",
     "typescript": "^6.0.3",

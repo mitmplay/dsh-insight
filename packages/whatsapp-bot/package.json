@@ -1,0 +1,41 @@
+{
+  "name": "@deepseek-insight/whatsapp-bot",
+  "version": "0.1.0",
+  "description": "WhatsApp bridge for DeepSeek Insight — Baileys on the operator's own number through the same /api/dsh/* routes as the Telegram door, plus the two guarded bridge routes (ADR-0090, ADR-0098). Node-only; never bundled by DSI's Vite build.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "bin": {
+    "dsi-whatsapp": "bin/dsi-whatsapp.mjs"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/bundle-bridge.mjs",
+    "start": "node dist/index.js",
+    "floor": "pnpm run build && node dist/floor-cli.js",
+    "test": "pnpm run build && vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "prepack": "pnpm run build",
+    "prepublishOnly": "pnpm typecheck && pnpm test && pnpm lint:package",
+    "lint:package": "publint"
+  },
+  "dependencies": {
+    "baileys": "^7.0.2",
+    "qrcode-terminal": "^0.12.0",
+    "marked": "^18.4.0",
+    "yaml": "^2.9.0"
+  },
+  "devDependencies": {
+    "@types/qrcode-terminal": "^0.12.2",
+    "@deepseek-insight/chat-bridge": "workspace:*",
+    "@types/node": "^24.0.0",
+    "publint": "^0.3.25",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.9"
+  }
+}

@@ -29,9 +29,12 @@ export interface StatusListenerOptions {
 	status: BotStatus;
 	/** Seam for tests / the boot log. */
 	log?: (line: string) => void;
+	/** The `[<prefix>]` of the error line — the bot's name (default `bridge`). */
+	logPrefix?: string;
 }
 
 export function startStatusListener(options: StatusListenerOptions): StatusListener {
+	const logPrefix = options.logPrefix ?? 'bridge';
 	const port = typeof options.port === 'string' ? Number(options.port) : (options.port ?? 0);
 	if (!Number.isInteger(port) || port <= 0) {
 		return { port: null, close: async () => {} };
@@ -50,7 +53,7 @@ export function startStatusListener(options: StatusListenerOptions): StatusListe
 		res.end('not found');
 	});
 	server.on('error', (err) => {
-		(options.log ?? console.error)(`[telegram-bot] status listener on 127.0.0.1:${port} failed: ${err instanceof Error ? err.message : String(err)}`);
+		(options.log ?? console.error)(`[${logPrefix}] status listener on 127.0.0.1:${port} failed: ${err instanceof Error ? err.message : String(err)}`);
 	});
 	server.listen(port, '127.0.0.1');
 

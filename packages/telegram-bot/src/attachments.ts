@@ -7,8 +7,8 @@
  * Pure shaping + injected loaders: this module never calls fetch (the DSI
  * door is dsi-client; the Telegram download is injected by index.ts).
  */
-import { PROMPT_IMAGE_MEDIA_TYPES } from './dsi-client.ts';
-import type { DsiClient, PromptImageMediaType, PromptImagePart } from './dsi-client.ts';
+import { PROMPT_IMAGE_MEDIA_TYPES } from '@deepseek-insight/chat-bridge/dsi-client.ts';
+import type { DsiClient, PromptImageMediaType, PromptImagePart } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 
 /** Telegram bot getFile download ceiling (platform limit). */
 export const TELEGRAM_FILE_CAP_BYTES = 20 * 1024 * 1024;

@@ -1,5 +1,7 @@
 /**
- * chat-map — the ONLY reader/writer of ~/.dsi/telegram-chats.json (ADR-0090 D4).
+ * chat-map — the ONLY reader/writer of a bot's chat map (~/.dsi/<bot>-chats.json;
+ * ADR-0090 D4, shared by both faces since ADR-0098 D1). The caller names the path
+ * and the log label — nothing here knows a face.
  * chatId → {sessionId, cwd}. `cwd` is the NEXT /new's argument (D8): /ws
  * updates it and never touches a live session. Atomic write (tmp + rename).
  * A corrupt file starts empty with one console line — never a crash loop.
@@ -10,7 +12,6 @@ import { dirname, join } from 'node:path';
 
 /** Operator decision 2026-12-02: default workspace is ~/agentic-ai. */
 export const DEFAULT_CWD = join(homedir(), 'agentic-ai');
-export const CHAT_MAP_PATH = join(homedir(), '.dsi', 'telegram-chats.json');
 
 export interface ChatRecord {
 	/** null until the chat's first /new or first prompt. */
@@ -21,7 +22,8 @@ export interface ChatRecord {
 export type ChatMap = Record<string, ChatRecord>;
 export type ChatId = number | string;
 
-export function loadChatMap(path = CHAT_MAP_PATH): ChatMap {
+/** `label` prefixes the one corrupt-file console line. */
+export function loadChatMap(path: string, label = 'chat-map'): ChatMap {
 	let text: string;
 	try {
 		text = readFileSync(path, 'utf-8');
@@ -44,14 +46,14 @@ export function loadChatMap(path = CHAT_MAP_PATH): ChatMap {
 		return out;
 	} catch (err) {
 		console.warn(
-			`[telegram-bot] chat map at ${path} is corrupt (${err instanceof Error ? err.message : String(err)}) — starting empty`
+			`[${label}] chat map at ${path} is corrupt (${err instanceof Error ? err.message : String(err)}) — starting empty`
 		);
 		return {};
 	}
 }
 
 /** Atomic: write a sibling tmp file, then rename over the target. */
-export function saveChatMap(map: ChatMap, path = CHAT_MAP_PATH): void {
+export function saveChatMap(map: ChatMap, path: string): void {
 	mkdirSync(dirname(path), { recursive: true });
 	const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
 	writeFileSync(tmp, JSON.stringify(map, null, 2) + '\n', 'utf-8');

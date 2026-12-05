@@ -92,6 +92,6 @@ pnpm test        # vitest, node environment — one suite per module
 pnpm typecheck   # tsc --noEmit, NodeNext + strict
 ```
 
-Module map: `slot.ts` (the ONLY home of the port arithmetic — imported by `index.ts` and `floor-cli.ts`), `status-listener.ts` (the identity endpoint), `index.ts` (the bot), `floor-cli.ts` (the one command behind the skill).
+Module map: `index.ts` (the bot — socket, the pure router, the only wiring point), `reply-stream.ts` (the Telegram strategy around the shared turn loop), `markdown-telegram.ts` + `telegram-out.ts` (the rendered reply), `attachments.ts`, `commands.ts`, `floor-cli.ts` (the one command behind the skill). The platform-neutral half — `dsi-client`, `chat-map`, `turn-loop`, `slot` (the ONLY home of the port arithmetic), `status-listener`, `floor-plan` — lives in `packages/chat-bridge` (ADR-0098 D1) and is compiled into this package's `dist/chat-bridge/src/` at build time (amendment E1), so the npm tarball is self-contained.
 
 Companion docs: ADR-0090 (the bot), ADR-0091 (the slot) and ADR-0093 (the second npm package) under `dev/architectural-decission/2026-12/`; KB `dev/kb/telegram-bridge.md`; `RELEASE.md` for the version history.

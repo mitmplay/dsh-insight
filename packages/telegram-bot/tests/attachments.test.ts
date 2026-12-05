@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { shapeAttachments, TELEGRAM_FILE_CAP_BYTES, type TelegramMediaLoader } from '../src/attachments.ts';
-import { DsiClientError, type DsiClient } from '../src/dsi-client.ts';
+import { DsiClientError, type DsiClient } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 
 const PATH = '/ws/.telegram-inbox/2026-12-02T09-46-24-000Z/notes.txt';
 

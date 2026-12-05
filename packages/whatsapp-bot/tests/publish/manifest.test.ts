@@ -1,0 +1,73 @@
+import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const PKG_DIR = join(import.meta.dirname, '../..');
+
+// Task 2.1-T — the publish contract of the WhatsApp face, retargeted from telegram-bot's manifest
+// (ADR-0093 D1/D2/D3/D5 + ADR-0098 D1/E1: the bridge is compiled into dist/, a DEV dependency).
+describe('publish manifest (W2 2.1-T)', () => {
+	const pkg = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8'));
+
+	it('is public, versioned 0.1.0, with exactly baileys + qrcode-terminal (the 2.3 renderer) + marked + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (ADR-0098 D1/D2/E1)', () => {
+		expect(pkg).not.toHaveProperty('private');
+		expect(pkg.version).toBe('0.1.0');
+		expect(pkg.name).toBe('@deepseek-insight/whatsapp-bot');
+		expect(pkg.type).toBe('module');
+		expect(Object.keys(pkg.dependencies).sort()).toEqual(['baileys', 'marked', 'qrcode-terminal', 'yaml']);
+		expect(pkg.dependencies.baileys).toMatch(/\^7\./);
+		expect(pkg.devDependencies['@deepseek-insight/chat-bridge']).toBe('workspace:*');
+	});
+
+	it('bin is the shim, files is exactly dist + bin + README.md (no src), engines >= 22.19 (D3)', () => {
+		expect(pkg.bin).toEqual({ 'dsi-whatsapp': 'bin/dsi-whatsapp.mjs' });
+		expect(pkg.files).toEqual(['dist', 'bin', 'README.md']);
+		expect(pkg.engines.node).toBe('>=22.19');
+	});
+
+	it('build bundles the bridge (E1) and every script runs the COMPILED entry', () => {
+		expect(pkg.scripts.build).toBe('tsc -p tsconfig.build.json && node scripts/bundle-bridge.mjs');
+		expect(pkg.scripts.start).toBe('node dist/index.js');
+		expect(pkg.scripts.floor).toContain('node dist/floor-cli.js');
+		expect(JSON.stringify(pkg.scripts)).not.toMatch(/\btsx\b/);
+		expect(pkg.scripts.prepack).toBe('pnpm run build');
+		expect(pkg.scripts.prepublishOnly).toBe('pnpm typecheck && pnpm test && pnpm lint:package');
+		expect(pkg.scripts.test).toContain('pnpm run build');
+	});
+
+	it('R1 (risk register): baileys resolves from this package and exports the engine — installed on this platform', async () => {
+		const baileys = await import('baileys');
+		expect(typeof baileys.makeWASocket).toBe('function');
+		expect(typeof baileys.useMultiFileAuthState).toBe('function');
+		expect(typeof baileys.downloadMediaMessage).toBe('function');
+	});
+
+	it('pack gate: the tarball lists bin/ + dist/*.js + the six bridge modules + README.md, no src/*.ts, no scripts/, no tests/ or node_modules/', () => {
+		const out = JSON.parse(
+			execFileSync('npm', ['pack', '--dry-run', '--ignore-scripts', '--json'], {
+				cwd: PKG_DIR,
+				encoding: 'utf8',
+				env: { ...process.env, npm_config_cache: join(tmpdir(), 'whatsapp-bot-npm-cache') } // sandbox-safe cache
+			})
+		);
+		const paths: string[] = (out[0]?.files ?? []).map((f: { path: string }) => f.path);
+		expect(paths).toContain('bin/dsi-whatsapp.mjs');
+		expect(paths).toContain('README.md');
+		expect(paths).toContain('dist/index.js');
+		expect(paths).toContain('dist/floor-cli.js');
+		expect(paths.filter((p) => p.includes('chat-bridge')).sort()).toEqual(
+			['chat-map', 'dsi-client', 'floor-plan', 'slot', 'status-listener', 'turn-loop'].map((m) => `dist/chat-bridge/src/${m}.js`)
+		);
+		const compiled = readdirSync(join(PKG_DIR, 'dist')).filter((f) => f.endsWith('.js'));
+		for (const f of compiled) expect(paths, `pack list must contain dist/${f}`).toContain(`dist/${f}`);
+		expect(paths.filter((p) => p.startsWith('src/') || p.startsWith('scripts/') || p.endsWith('.ts'))).toEqual([]);
+		expect(paths.filter((p) => p.startsWith('tests/') || p.startsWith('node_modules/'))).toEqual([]);
+	});
+
+	it('release gate: the first ## heading of RELEASE.md equals package.json version (D5)', () => {
+		const rel = readFileSync(join(PKG_DIR, 'RELEASE.md'), 'utf8');
+		expect(rel.match(/^## (.+)$/m)?.[1]?.trim()).toBe(pkg.version);
+	});
+});

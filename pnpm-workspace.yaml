@@ -2,8 +2,10 @@ packages:
   - 'packages/*'
 
 allowBuilds:
+  baileys: false # preinstall = engine check only; needs no build (ADR-0098 W2)
   esbuild: true
   node-pty: true
+  protobufjs: false # postinstall = CLI helper, unused by baileys (ADR-0098 W2)
 minimumReleaseAgeExclude:
   - '@deepseek-insight/container-base@0.3.3'
   - '@inlang/paraglide-js@2.25.2'
@@ -14,6 +16,8 @@ minimumReleaseAgeExclude:
   - '@lix-js/sdk-win32-x64@0.16.1'
   - '@lix-js/sdk@0.16.1'
   - '@deepseek-insight/container-base@0.3.4'
+  - baileys@7.0.2
+  - libsignal@6.0.1
 overrides:
   cookie: ^0.7.0
   monaco-editor: 0.57.0

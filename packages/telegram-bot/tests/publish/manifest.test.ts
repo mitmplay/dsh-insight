@@ -12,11 +12,14 @@ const PKG_DIR = join(import.meta.dirname, '../..');
 describe('publish manifest (W1 1.1-T)', () => {
 	const pkg = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8'));
 
-	it('is public, versioned 0.2.0, with exactly grammy + marked + yaml as runtime deps (D1/D5 + marked (ADR-0097 D1))', () => {
+	// E1: the bridge is COMPILED INTO dist/ (scripts/bundle-bridge.mjs), so it is a build-time (dev) dependency;
+	// as a runtime dep the tarball would demand a private, never-published package and `npm install` would fail.
+	it('is public, versioned 0.2.0, with grammy + marked + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (D1/D5 + marked (ADR-0097 D1) + ADR-0098 D1/E1)', () => {
 		expect(pkg).not.toHaveProperty('private');
 		expect(pkg.version).toBe('0.2.0');
 		expect(pkg.type).toBe('module');
 		expect(Object.keys(pkg.dependencies).sort()).toEqual(['grammy', 'marked', 'yaml']);
+		expect(pkg.devDependencies['@deepseek-insight/chat-bridge']).toBe('workspace:*');
 	});
 
 	it('bin is the shim, files is exactly dist + bin + README.md (no src), engines >= 22.19 (D2 amended/D3)', () => {
@@ -30,7 +33,7 @@ describe('publish manifest (W1 1.1-T)', () => {
 		expect(JSON.stringify(pkg.devDependencies)).not.toMatch(/\btsx\b/);
 		expect(JSON.stringify(pkg.scripts)).not.toMatch(/\btsx\b/);
 		// both spellings run the COMPILED floor-cli; the checkout spelling builds it first
-		expect(pkg.scripts.build).toBe('tsc -p tsconfig.build.json');
+		expect(pkg.scripts.build).toBe('tsc -p tsconfig.build.json && node scripts/bundle-bridge.mjs');
 		expect(pkg.scripts.start).toBe('node dist/index.js');
 		expect(pkg.scripts.floor).toContain('node dist/floor-cli.js');
 	});
@@ -44,7 +47,7 @@ describe('publish manifest (W1 1.1-T)', () => {
 
 	it('pack gate: the dry-run tarball lists bin/ + every dist/*.js + README.md, no src/*.ts, nothing from tests/ or node_modules/', () => {
 		const out = JSON.parse(
-			execFileSync('npm', ['pack', '--dry-run', '--json'], {
+			execFileSync('npm', ['pack', '--dry-run', '--ignore-scripts', '--json'], { // dist/ is fresh from `pnpm test`'s build; no second prepack build (see install.test.ts)
 				cwd: PKG_DIR,
 				encoding: 'utf8',
 				// sandbox-safe npm cache: never touch the operator's ~/.npm
@@ -56,11 +59,17 @@ describe('publish manifest (W1 1.1-T)', () => {
 		expect(paths).toContain('README.md');
 		expect(paths).toContain('package.json');
 		const compiled = readdirSync(join(PKG_DIR, 'dist')).filter((f) => f.endsWith('.js'));
-		expect(compiled.length).toBeGreaterThanOrEqual(10);
+		// 7 since ADR-0098 D1: dsi-client, chat-map, slot and status-listener moved to chat-bridge
+		expect(compiled.length).toBeGreaterThanOrEqual(7);
 		for (const f of compiled) expect(paths, `pack list must contain dist/${f}`).toContain(`dist/${f}`);
 		// 0.2.0 (ADR-0097): the translator and the seam ride along
 		for (const f of ['dist/markdown-telegram.js', 'dist/telegram-out.js']) expect(compiled, `${f} must be compiled`).toContain(f.replace('dist/', ''));
 		expect(paths.filter((p) => p.startsWith('src/'))).toEqual([]); // the source tree stays out of the tarball
+		// E1: the bridge is stowed INSIDE dist/ — exactly the six compiled modules, never a src/*.ts nor scripts/
+		expect(paths.filter((p) => p.includes('chat-bridge')).sort()).toEqual(
+			['chat-map', 'dsi-client', 'floor-plan', 'slot', 'status-listener', 'turn-loop'].map((m) => `dist/chat-bridge/src/${m}.js`)
+		);
+		expect(paths.filter((p) => p.startsWith('scripts/') || p.endsWith('.ts'))).toEqual([]);
 		const stowaways = paths.filter((p) => p.startsWith('tests/') || p.startsWith('node_modules/'));
 		expect(stowaways).toEqual([]);
 		expect(paths.filter((p) => p.startsWith('bin/'))).toEqual(['bin/dsi-telegram.mjs']);

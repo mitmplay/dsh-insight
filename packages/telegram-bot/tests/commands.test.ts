@@ -13,7 +13,7 @@ import {
 	readTelegramSettings
 } from '../src/index.ts';
 import type { streamReply } from '../src/reply-stream.ts';
-import { DsiClientError, type DsiClient, type DsiEventsResult, type DsiSkillRow } from '../src/dsi-client.ts';
+import { DsiClientError, type DsiClient, type DsiEventsResult, type DsiSkillRow } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 
 function deps(over: Partial<BotDeps> = {}) {
 	const client = {

@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { assertSlot, peekSlotFromStamp, slotFromStamp, statusUrl, telegramPortForSlot } from '../src/slot.ts';
+import {
+	assertSlot,
+	peekSlotFromStamp,
+	slotFromStamp,
+	statusUrl,
+	telegramPortForSlot,
+	whatsappPortForSlot,
+	whatsappStatusUrl
+} from '../src/slot.ts';
 
 describe('slotFromStamp — DSI_UI is the only resolution (ADR-0091 D3)', () => {
 	it('5175 → slot 1 dev, upstream verbatim', () => {
@@ -58,5 +66,19 @@ describe('telegramPortForSlot / statusUrl — floor k owns 4k90 (ADR-0091 D1)', 
 			expect(() => telegramPortForSlot(bad), String(bad)).toThrow(/1–9/);
 			expect(() => assertSlot(bad), String(bad)).toThrow(/1–9/);
 		}
+	});
+});
+
+describe('whatsappPortForSlot / whatsappStatusUrl — floor k owns 4k91 (ADR-0098 D8)', () => {
+	it('4191 … 4991, one above the Telegram port', () => {
+		expect(whatsappPortForSlot(1)).toBe(4191);
+		expect(whatsappPortForSlot(9)).toBe(4991);
+		for (let k = 1; k <= 9; k++) expect(whatsappPortForSlot(k)).toBe(telegramPortForSlot(k) + 1);
+	});
+
+	it('whatsappStatusUrl is http://127.0.0.1:4k91/; slot 0 and 10 are rejected like Telegram', () => {
+		expect(whatsappStatusUrl(1)).toBe('http://127.0.0.1:4191/');
+		expect(whatsappStatusUrl(9)).toBe('http://127.0.0.1:4991/');
+		for (const bad of [0, 10, Number.NaN]) expect(() => whatsappPortForSlot(bad), String(bad)).toThrow(/1–9/);
 	});
 });

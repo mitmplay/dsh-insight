@@ -41,28 +41,34 @@ describe('createDsiClient — the one DSI door (ADR-0090 D1)', () => {
 		}
 	});
 
+	// Both packages' src/ are swept: dsi-client.ts now lives in chat-bridge and telegram-bot imports it (ADR-0098 D1).
+	const SRC_DIRS = [join(import.meta.dirname, '..', 'src'), join(import.meta.dirname, '..', '..', 'telegram-bot', 'src')];
+
 	it('D1 source gate: every /api/ literal in src/ lives in dsi-client.ts and starts with /api/dsh/', () => {
-		const src = join(import.meta.dirname, '..', 'src');
-		for (const file of readdirSync(src)) {
-			const text = readFileSync(join(src, file), 'utf-8');
-			for (const m of text.matchAll(/['"`](\/api\/[a-z]+)/g)) {
-				expect(file, `${file} mentions ${m[1]}`).toBe('dsi-client.ts');
-				expect(m[1]!.startsWith(API_ROOT)).toBe(true);
+		for (const src of SRC_DIRS) {
+			for (const file of readdirSync(src)) {
+				const text = readFileSync(join(src, file), 'utf-8');
+				for (const m of text.matchAll(/['"`](\/api\/[a-z]+)/g)) {
+					expect(file, `${file} mentions ${m[1]}`).toBe('dsi-client.ts');
+					expect(m[1]!.startsWith(API_ROOT)).toBe(true);
+				}
 			}
 		}
 	});
 
 	it('D1 fetch gate: only dsi-client.ts, index.ts (Telegram download) and floor-cli.ts (the bot status probe) mention fetch(', () => {
-		const src = join(import.meta.dirname, '..', 'src');
 		const offenders: string[] = [];
-		for (const file of readdirSync(src)) {
-			const text = readFileSync(join(src, file), 'utf-8');
-			if (!/\bfetch\(/.test(text)) continue;
-			if (file === 'dsi-client.ts') continue;
-			if (file === 'index.ts' && text.includes('api.telegram.org')) continue;
-			// ADR-0091 D2: floor-cli asks the bot's OWN loopback status port (statusUrl from slot.ts) — never DSI.
-			if (file === 'floor-cli.ts' && text.includes('statusUrl(slot)') && !text.includes('/api/dsh/')) continue;
-			offenders.push(file);
+		for (const src of SRC_DIRS) {
+			for (const file of readdirSync(src)) {
+				const text = readFileSync(join(src, file), 'utf-8');
+				if (!/\bfetch\(/.test(text)) continue;
+				if (file === 'dsi-client.ts') continue;
+				if (file === 'index.ts' && text.includes('api.telegram.org')) continue;
+				// ADR-0091 D2: the floor CLI (telegram-bot's floor-cli.ts + chat-bridge's floor-plan.ts) asks the bot's
+				// OWN loopback status port (statusUrl from slot.ts) — never DSI. Both NAME fetch() in a comment only.
+				if ((file === 'floor-cli.ts' || file === 'floor-plan.ts') && (text.includes('statusUrl(slot)') || text.includes('statusUrlFor(')) && !text.includes('/api/dsh/')) continue;
+				offenders.push(file);
+			}
 		}
 		expect(offenders).toEqual([]);
 	});
