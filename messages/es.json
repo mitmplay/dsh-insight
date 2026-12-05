@@ -20,6 +20,7 @@
   "close": "Cerrar",
   "promptsManager": "Gestor de prompts",
   "manageSavedPrompts": "Gestionar prompts guardados",
+  "historyMenu": "Prompts anteriores",
   "slashMenu": "Menú de barras",
   "stickToBottom": "Fijar abajo",
   "streaming": "transmitiendo",

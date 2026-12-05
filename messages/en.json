@@ -20,6 +20,7 @@
   "close": "Close",
   "promptsManager": "Prompts manager",
   "manageSavedPrompts": "Manage saved prompts",
+  "historyMenu": "Earlier prompts",
   "slashMenu": "Slash menu",
   "stickToBottom": "Stick to bottom",
   "streaming": "streaming",

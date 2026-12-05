@@ -38,6 +38,7 @@
 		slashCatalog = null,
 		onslashopen = undefined,
 		onpickcommand = undefined,
+		recallHistory = undefined,
 		focusOnMount = false,
 		onfocused = undefined,
 		focused = false
@@ -77,6 +78,10 @@
 		/** Slash Menu: execute a picked host command — pass-through
 		 *  (the BC-A3 boolean rides verbatim). */
 		onpickcommand?: (line: string) => boolean | Promise<boolean>;
+		/** Prompt recall (ADR-0099): this conversation's prompts, oldest first,
+		 *  already collapsed — pass-through to Composer (the panel derives the
+		 *  rows from its store; the footer owns no behavior). */
+		recallHistory?: readonly string[];
 		/** Focus the composer's textarea once at mount (the /new swap-focus) —
 		 *  pass-through to Composer; absent keeps ordinary mounts unfocused. */
 		focusOnMount?: boolean;
@@ -124,6 +129,7 @@
 			{slashCatalog}
 			{onslashopen}
 			{onpickcommand}
+			{recallHistory}
 			{focusOnMount}
 			{onfocused}
 		/>

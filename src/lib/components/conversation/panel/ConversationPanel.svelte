@@ -39,6 +39,7 @@
 	import { setConversationSession } from '$lib/services/conversation/session-context.svelte';
 	import { getCurrentModel } from '$lib/services/conversation/current-model';
 	import { directoryFor, type SlashDirectory } from '$lib/services/chat/slash-directory.svelte';
+	import { recallRows } from '$lib/components/composer/controller/history-controller.svelte';
 	import { macroRunner, macroRunState } from '$lib/services/chat/macro-runner.svelte';
 	import MacroBar from '$lib/components/bar/macro-bar/MacroBar.svelte';
 	import GoalBar from '$lib/components/bar/goal-bar/GoalBar.svelte';
@@ -479,6 +480,13 @@
 	let currentModel = $state<string | undefined>(undefined);
 	const totalContextLimit = $derived(contextWindowOf(currentModel));
 
+	/** Prompt recall (ADR-0099 D1/P5): this conversation's operator prompts,
+	 *  oldest → newest, consecutive repeats collapsed — the rows the
+	 *  composer's ArrowUp lists on an empty draft. Over the LOADED ledger
+	 *  window only (no fetch of older pages, by decision); meta-bearing
+	 *  entries (injected context) and blank text are not operator input. */
+	const recallHistory = $derived(recallRows(store.entries));
+
 	/** Session baseline (ADR 2026-09-08 "The Stats Bar", D2): this
 	 * panel's own pure fold over the ledger entries — turns, steps,
 	 * tool time, token totals, cache hit. Null before the first
@@ -760,6 +768,7 @@
 			{sessionId}
 			{contextTokens}
 			{totalContextLimit}
+			{recallHistory}
 			permission={store.permission}
 			{onpermission}
 			imageLimits={store.imageLimits ?? imageLimits}

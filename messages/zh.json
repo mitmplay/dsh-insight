@@ -20,6 +20,7 @@
   "close": "关闭",
   "promptsManager": "提示管理器",
   "manageSavedPrompts": "管理已保存的提示",
+  "historyMenu": "之前的提示",
   "slashMenu": "斜杠菜单",
   "stickToBottom": "固定到底部",
   "streaming": "正在输出",

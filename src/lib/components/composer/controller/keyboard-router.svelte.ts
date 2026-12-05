@@ -1,6 +1,7 @@
 import type { StripController } from './suggest-controller.svelte';
 import type { SlashController } from './slash-controller.svelte';
 import type { HelpController } from './help-controller.svelte';
+import type { HistoryController } from './history-controller.svelte';
 
 /** The router's wiring (ADR-0020 D2 as amended 2026-10-10): the shell
  *  constructs the router with the three surface controllers, the IME
@@ -10,6 +11,10 @@ export interface RouterDeps {
 	strip: StripController;
 	slash: SlashController;
 	help: HelpController;
+	/** Prompt recall (ADR-0099) — the fifth surface. */
+	history: HistoryController;
+	/** The draft is empty (whitespace only) — recall's open gate (U7). */
+	isDraftEmpty(): boolean;
 	/** IME composition state — suggest/slash/help keys pass through while
 	 *  composing (BC-8); composition input events skip the debounce too. */
 	isComposing(): boolean;
@@ -24,7 +29,8 @@ export interface RouterDeps {
  * fixed order and lets unclaimed keys submit:
  *
  *   IME pass-through → strip (row-gated, BC-6) → run-shape re-arm (BC-9)
- *   → help (shape-owned) → slash (row-gated) → submit (BC-A3).
+ *   → help (shape-owned) → slash (row-gated) → recall (open-gated,
+ *   ADR-0099) → submit (BC-A3).
  *
  * The ORDER is the composer's identity; it lives here verbatim, one
  * rung per block, so a reader sees the whole precedence at a glance and
@@ -38,8 +44,10 @@ export class KeyboardRouter {
 	}
 
 	async onKey(event: KeyboardEvent): Promise<void> {
-		const { strip, slash, help } = this.#deps;
+		const { strip, slash, help, history } = this.#deps;
 		const composing = this.#deps.isComposing();
+		const plain =
+			!composing && !event.metaKey && !event.ctrlKey && !event.altKey;
 		// ── Rung 1 — Suggest keys (BC-6: guard is EXACTLY trigger active &&
 		// rows.length > 0 — ghost absent by construction; IME passes through,
 		// BC-8). Enter press 1 accepts, press 2 sends (BC-2).
@@ -143,6 +151,42 @@ export class KeyboardRouter {
 					return;
 				}
 			}
+		}
+		// ── Rung 5 — Prompt recall (ADR-0099): sits AFTER slash so a `/` draft
+		// still reaches the menu first, BEFORE submit so a pick never sends.
+		// While the list is open its keys are owned: arrows cycle (clamped,
+		// no wrap — ↓ on the newest stays put), Tab/Enter COPY the highlighted
+		// row into the draft (press 1; the operator's own Enter is press 2),
+		// Esc dismisses. Closed, ArrowUp on an EMPTY draft with rows present
+		// opens it (U6/U7: no rows or any text → inert, the key is the
+		// textarea's). Shift+Enter while open falls through to the final rung
+		// as a newline, exactly as when closed. Same IME/modifier gate as the
+		// rungs above.
+		if (plain && history.handles()) {
+			if (event.key === 'ArrowUp') {
+				event.preventDefault();
+				history.cycle(-1);
+				return;
+			}
+			if (event.key === 'ArrowDown') {
+				event.preventDefault();
+				history.cycle(1);
+				return;
+			}
+			if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+				event.preventDefault();
+				history.pickHighlighted();
+				return;
+			}
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				history.close();
+				return;
+			}
+		} else if (plain && event.key === 'ArrowUp' && this.#deps.isDraftEmpty() && history.rows.length > 0) {
+			event.preventDefault();
+			history.openList();
+			return;
 		}
 		// ── Final rung — submit (Enter sends; Shift+Enter is a newline the
 		// textarea keeps).

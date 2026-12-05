@@ -35,12 +35,14 @@ import { DraftPersistence } from '$lib/services/chat/draft-persistence.svelte';
 	import AttachmentManager from './attachment/AttachmentManager.svelte';
 	import SuggestStrip from './menu/suggest-strip/SuggestStrip.svelte';
 	import SlashMenu from './menu/SlashMenu.svelte';
+	import HistoryMenu from './menu/HistoryMenu.svelte';
 	import CommandHelpCard from '../card/CommandHelpCard.svelte';
 	import PromptsManagerDialog from '../prompt-manager/PromptsManagerDialog.svelte';
 	import { KeyboardRouter } from './controller/keyboard-router.svelte';
 	import { HelpController } from './controller/help-controller.svelte';
 	import { SlashController } from './controller/slash-controller.svelte';
 	import { StripController } from './controller/suggest-controller.svelte';
+	import { HistoryController } from './controller/history-controller.svelte';
 
 	/**
 	 * Composer — the send surface (PRD §3.4: input → Cancel/dots UX).
@@ -65,6 +67,15 @@ import { DraftPersistence } from '$lib/services/chat/draft-persistence.svelte';
 	 * boolean), hint commands and skills land `/name ` — the operator's
 	 * Enter is press 2. Catalog state rides props (onslashopen bridge);
 	 * this component never fetches and never wakes a cold session.
+	 *
+	 * Prompt recall (ADR-0099): the FIFTH floating surface. ArrowUp on an
+	 * EMPTY box lists this conversation's prompts (recallHistory prop,
+	 * oldest → newest, newest lit); arrows cycle clamped (no wrap), Tab /
+	 * Enter COPIES the lit row into the draft with the caret at its end —
+	 * a pick never sends; the operator's own Enter is press 2. Esc
+	 * dismisses; blur, any draft write (also programmatic — the Prompt
+	 * Sync mirror) and an empty row set close it. The machine is
+	 * HistoryController; the ladder rung is the router's fifth.
 	 *
 	 * Auto-grow (OCI pattern, 2026-08-23): the textarea fits its content
 	 * and clamps at MAX_ROWS rows — height = min(scrollHeight,
@@ -113,6 +124,10 @@ import { DraftPersistence } from '$lib/services/chat/draft-persistence.svelte';
 		sending: boolean;
 		/** Session id — mounts the ModelSelector in the info row's center. */
 		sessionId?: string;
+		/** Prompt recall (ADR-0099): this conversation's prompts, oldest first,
+		 *  consecutive repeats collapsed — the rows ArrowUp lists on an empty
+		 *  draft. Pass-through from ConversationPanel via ConversationFooter. */
+		recallHistory?: readonly string[];
 		/** Context tokens consumed by the last model request (wire usage). */
 		contextTokens?: number;
 		/** Model context window size — absent on the DSH wire today. */
@@ -176,6 +191,7 @@ import { DraftPersistence } from '$lib/services/chat/draft-persistence.svelte';
 		isStreaming,
 		sending,
 		sessionId,
+		recallHistory = [],
 		contextTokens,
 		totalContextLimit,
 		permission = null,
@@ -339,6 +355,29 @@ import { DraftPersistence } from '$lib/services/chat/draft-persistence.svelte';
 			el.selectionEnd = value.length;
 			el.focus();
 		});
+	// ── Prompt recall (ADR-0099): the FIFTH floating surface — a key-triggered
+	// listbox over this conversation's prompts. The machine lives in
+	// HistoryController (open on ArrowUp over an EMPTY draft, highlight on the
+	// newest row, clamped cycle, Tab/Enter COPIES and never sends); the shell
+	// keeps the ladder rung and the wiring. Rows ride the `recallHistory`
+	// prop (Panel → Footer → here, oldest first, already collapsed).
+	const history = new HistoryController({
+		getRows: () => recallHistory,
+		getValue: () => value,
+		setValue: (v) => (value = v),
+		focusInsert
+	});
+	// Value-reactive close + rows clamp (ADR-0099 D8, P6): ANY draft write
+	// closes an open list — the Prompt Sync mirror and the sidebar's
+	// setText write `value` with no input event, so handleInput alone
+	// would miss them — and a rows change clamps the highlight (fewer
+	// rows) or closes (none). One effect reads both sources and forwards
+	// to the controller's single rule (noteInput: inert while closed).
+	$effect(() => {
+		void recallHistory;
+		void value;
+		history.noteInput();
+	});
 	const slash = new SlashController(
 		{ getValue: () => value, setValue: (v) => (value = v) },
 		() => slashCatalog,
@@ -559,6 +598,7 @@ import { DraftPersistence } from '$lib/services/chat/draft-persistence.svelte';
 	function handleInput(): void {
 		const draft = (textareaEl?.value ?? value).trim();
 		slash.noteInput();
+		history.noteInput();
 		strip.schedule();
 	}
 
@@ -567,6 +607,7 @@ import { DraftPersistence } from '$lib/services/chat/draft-persistence.svelte';
 	 *  unrelated composer steal the caret on the next restore. */
 	function handleBlur(): void {
 		textareaFocused = false;
+		history.close();
 		if (sessionId === undefined) return;
 		draftPersistence.flush(sessionId, value, false);
 	}
@@ -580,6 +621,12 @@ import { DraftPersistence } from '$lib/services/chat/draft-persistence.svelte';
 		strip,
 		slash,
 		help,
+		history,
+		// Recall's open gate: an empty draft AND an unlocked composer. A locked
+		// (sending/awaiting) textarea is disabled, so no key reaches it in a
+		// real browser — the guard makes "ArrowUp opens nothing while
+		// locked" (AC-13) structural rather than browser-dependent.
+		isDraftEmpty: () => !locked && value.trim().length === 0,
 		isComposing: () => isComposing,
 		submit
 	});
@@ -655,6 +702,20 @@ import { DraftPersistence } from '$lib/services/chat/draft-persistence.svelte';
 					onpickcommandwithhint={(name) =>
 						slash.pickInsert(`/${name} `, () => onpickcommandwithhint?.(name))}
 					onpickskill={(name) => slash.pickInsert(`/${name} `, () => onpickskill?.(name))}
+				/>
+			{/if}
+			<!-- Prompt recall (ADR-0099): the FIFTH floating surface — same
+		     geometry as the slash menu (absolute above the wrapper, never
+		     joins layout); mutually exclusive with strip/help/slash by
+		     trigger construction (those need a NON-empty draft, recall an
+		     EMPTY one). Presentational rows only: open/index ride the
+		     HistoryController, the keyboard lifecycle is the router's fifth
+		     rung; a click picks through the same pick(i). -->
+			{#if history.open}
+				<HistoryMenu
+					rows={history.rows}
+					activeIndex={history.index}
+					onpick={(i) => history.pick(i)}
 				/>
 			{/if}
 			<!-- Suggest Strip (ADR "The Suggest Strip", W2): floating above the

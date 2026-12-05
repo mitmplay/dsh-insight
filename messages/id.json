@@ -20,6 +20,7 @@
   "close": "Tutup",
   "promptsManager": "Pengelola prompt",
   "manageSavedPrompts": "Kelola prompt tersimpan",
+  "historyMenu": "Prompt sebelumnya",
   "slashMenu": "Menu slash",
   "stickToBottom": "Tempel ke bawah",
   "streaming": "sedang menyiarkan",
