@@ -99,7 +99,7 @@ telegram:
   token: "<random 48-hex secret>"  # `openssl rand -hex 24` — the password the bot uses to talk to DSI
 ```
 
-Only the numbers in `allowJids` may talk to your agents; anyone else gets `Not authorized`. (The long form `"…@s.whatsapp.net"` works too — the bot's `/id` reply shows it.)
+Only the numbers in `allowJids` may talk to your agents; anyone else gets `Not authorized`. Keep the number in quotes — unquoted, YAML reads it as a number and the bot silently ignores it. (The long form `"…@s.whatsapp.net"` works too — the bot's `/id` reply shows it.)
 
 2. Install the bot once. It is its own package, not part of DSI:
 

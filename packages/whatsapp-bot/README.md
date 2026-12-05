@@ -12,44 +12,52 @@ WhatsApp as a simple chat client for DeepSeek Harness agents — text, photos, d
 
 ## Setup
 
+Five steps, once per floor: put your phone number in the settings file, start the bot, scan a QR with your phone, tell the bot your id. After that every message from your number reaches an agent.
+
 ### 1. Add the `whatsapp:` section to `~/.dsi/settings.yaml`
 
 ```yaml
 whatsapp:
-  allowJids: ["<your number>@s.whatsapp.net"]   # your WhatsApp JID — see step 3
-  allowGroups: false                            # true = also answer inside a group when mentioned
+  allowJids: ["628123456789"]       # your WhatsApp number — country code first, no "+" needed
+  allowGroups: false                  # true = also answer inside a group when someone @mentions you
 telegram:
-  token: "<random 48-hex secret>"                 # bearer for the two guarded DSI routes — SHARED with the Telegram door
+  token: "<random 48-hex secret>"    # the password the bot uses to talk to DSI — SHARED with the Telegram door
 ```
 
-The bridge token is the same `telegram.token` the Telegram door reads (ADR-0098 D3) — no second secret. If the `telegram:` section already exists, add nothing to it. `openssl rand -hex 24` makes a token.
+- `allowJids` is **who may talk to your agents** — just phone numbers: digits only, country code first (`+62 812 3456 789` → `"628123456789"`). A leading `+`, spaces and dashes are tolerated, and WhatsApp's long form (`"628123456789@s.whatsapp.net"`) still works. **Quote the number** — an unquoted one is read by YAML as a number and silently ignored.
+- You may leave it empty (`[]`) for now. The bot then starts in **pairing mode**: it answers `/id` and refuses everything else with `Not authorized.` That is the normal path the first time, because you learn your id *from* the bot (step 4).
+- The bridge token is the **same `telegram.token`** the Telegram door reads (ADR-0098 D3) — no second secret. If the `telegram:` section already exists, add nothing to it. `openssl rand -hex 24` makes a token.
 
-### 2. Run — the sanctioned way is the `dsi-whatsapp` skill
-
-Ask any session on the floor `/dsi-whatsapp`: bare shows the status table, `--on` starts this floor's bot, `--off` stops it. Behind the skill is ONE command (ADR-0091 / ADR-0098 D8):
-
-```bash
-dsi-whatsapp <status|on|off> [--slot k]    # installed (npm i -g) — bare = status
-# in a checkout: pnpm --dir packages/whatsapp-bot floor <status|on|off> [--slot k]
-```
-
-`--on` reads the floor's own `DSI_UI` stamp, derives the slot, and spawns the bot **detached** — it outlives the terminal or agent session that started it — logging to `~/.dsi/logs/whatsapp-bot-<k>.log`.
-
-### 3. Pair by QR (first boot only)
-
-The first `on` for a floor has no credentials. The bot prints a QR to the terminal and logs one line naming the version and the raw string; **scan it with WhatsApp → Settings → Linked devices → Link with phone**. Only you can scan. The bot answers `GET 127.0.0.1:4k91/` only **after** the scan, so `on` may say the port did not answer within 5 s — that is the waiting state: read the log, scan, then run `status` again.
-
-The credentials live in `~/.dsi/whatsapp-auth-<k>/` (mode 0700), one directory per floor — pair once per floor. A logout moves the directory aside to `…logged-out-<ts>` and the bot exits; the next `on` prints a fresh QR.
-
-### 4. Find your WhatsApp JID
-
-The gate comes first, so the JID has to be in `allowJids` before the bot will answer. It is `<your number>@s.whatsapp.net` — country code, no `+`: `+62 812…` → `62812…@s.whatsapp.net`. Put it in `allowJids`; once the bot is up, its `/id` reply confirms it (`your id: …`).
-
-### 5. Install the bot (outside a checkout)
+### 2. Install the bot once (outside a checkout)
 
 ```bash
 npm i -g @deepseek-insight/whatsapp-bot
-dsi-whatsapp <status|on|off> [--slot k]
+dsi-whatsapp <status|on|off> [--slot k]    # bare = status
+```
+
+### 3. Start it and pair by QR (first boot only)
+
+The sanctioned way is the `dsi-whatsapp` skill: ask any session on the floor `/dsi-whatsapp` (bare = status table), `/dsi-whatsapp --on` starts this floor's bot, `--off` stops it. Behind the skill is ONE command (ADR-0091 / ADR-0098 D8) — the one installed above. `--on` reads the floor's own `DSI_UI` stamp, derives the slot, and spawns the bot **detached** — it outlives the terminal or agent session that started it — logging to `~/.dsi/logs/whatsapp-bot-<k>.log`.
+
+The first `on` for a floor has no credentials. The bot prints a QR to the terminal and logs one line naming the version and the raw string; **scan it with WhatsApp → Settings → Linked devices → Link with phone**. Only you can scan. The bot answers `GET 127.0.0.1:4k91/` only **after** the scan, so `on` may say the port did not answer within 5 s — that is the waiting state, not a failure: read the log, scan, then run `status` again.
+
+The credentials live in `~/.dsi/whatsapp-auth-<k>/` (mode 0700), one directory per floor — pair once per floor. A logout moves the directory aside to `…logged-out-<ts>` and the bot exits; the next `on` prints a fresh QR.
+
+### 4. Allow yourself — the `/id` step
+
+Send the bot `/id` from your phone. `/id` is the one command that answers **before** the allow-list checks anything — it is how you learn what to put in it. The reply has two lines:
+
+```
+chat id: 628123456789@s.whatsapp.net
+your id: 628123456789:13@s.whatsapp.net
+```
+
+`your id` is you in WhatsApp's addressing (the `:13` is the paired device; under LID addressing it may show `…@lid` instead). Copy the digits before the `@` into `allowJids` — or simply write your phone number, it normalises to the same thing — then **restart the bot** (`dsi-whatsapp --off`, then `--on`): the settings are read once at start, never re-read. From then on your prompts reach an agent; anyone else still gets `Not authorized.` (gate first, no DSI call).
+
+### 5. In a checkout (developers)
+
+```bash
+pnpm --dir packages/whatsapp-bot floor <status|on|off> [--slot k]
 ```
 
 The npm tarball ships **compiled JavaScript in `dist/`**, with the shared bridge modules compiled inside it (`dist/chat-bridge/src/*.js`) — the package is self-contained and never depends on a published `chat-bridge` (ADR-0098 D1 amendment E1). `pnpm publish` runs the whole ritual by itself: `prepack` builds, `prepublishOnly` = typecheck → test → publint.
