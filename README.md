@@ -28,7 +28,7 @@ Screenshot: Sidebar, Workspace-explorer, Agent, Glass-browser, Subagent
 **DSI is a web desk for [DeepSeek Harness](https://github.com/mitmplay/dsh-insight):** every conversation (agents and sub-agents) side by side in panels you can resize, with a file explorer, terminals, a browser you can watch agents work in, and managers for prompts, skills and plugins — all in one page.
 
 - **Nothing to configure to start.** One command fetches DSI, starts the Harness host and the page together, and opens your browser. Stop both with one Ctrl-C.
-- **Two optional flags.** `--zai` wires in the GLM (Z.AI) provider if you have an account — leave it off otherwise. `--tg` opens the Telegram door — *after* a one-time setup only you can do (your bot token and user id), see below.
+- **Two optional flags.** `--zai` wires in the GLM (Z.AI) provider if you have an account — leave it off otherwise. `--tg` opens the Telegram door — *after* a one-time setup only you can do (your bot token and user id), see below. WhatsApp works the same way, started from a session with `/dsi-whatsapp --on` instead of a flag — also below.
 - **Several floors on one machine?** `DSI_SLOT=2` gives the second floor its own ports with one digit; the [Ports](#ports--the-browser-brain-in-plain-words) section explains the setups.
 
 # Quick start
@@ -80,6 +80,39 @@ npx @deepseek-insight/dsi@latest dsh --sync --zai --tg
 
 What `--tg` automates: it installs `@deepseek-insight/telegram-bot` globally the first time (you watch it run), checks the three keys, and starts the bot for this floor once the page answers — it follows `DSI_PORT` / `DSI_SLOT` automatically, so a second floor gets its own bot slot. Incomplete settings → **one warning naming the missing keys**, and the floor boots without the bot. The bot is detached on purpose: Ctrl-C on the window leaves it running; stop it with `dsi-telegram off`, check it with `dsi-telegram` (bare = status). Full details, the command list (`/new`, `/skills`, …) and the manual way: the `@deepseek-insight/telegram-bot` README on npm.
 
+## Optional: talk to your agents from WhatsApp (`/dsi-whatsapp`)
+
+DSI can also reach you on **your own WhatsApp number**, the same way it does on Telegram. Two things make this door different, and both are worth knowing before you open it:
+
+- **It is unofficial.** The bot connects through [Baileys](https://github.com/WhiskeySockets/Baileys), a reverse-engineered WhatsApp Web client — not a WhatsApp product. Automating a personal account is against WhatsApp's Terms of Service, and **the number can be banned**. Use a number you can afford to lose, or your own knowing that.
+- **There is no launcher flag.** Telegram has `--tg`; for WhatsApp you start the bot from a session instead. Everything else — the settings file, the stop-it and check-it commands — works the same way.
+
+Setup is once per floor:
+
+1. Add two blocks to `~/.dsi/settings.yaml` (the file exists after your first run). The bridge `token` is the **same one the Telegram door uses** — there is no second secret, so if you already have a `telegram:` block with a `token`, keep it as it is:
+
+```yaml
+whatsapp:
+  allowJids: ["628123456789"]      # your WhatsApp number, country code first, no "+"
+  allowGroups: false               # true = also reply in a group when someone @mentions you
+telegram:
+  token: "<random 48-hex secret>"  # `openssl rand -hex 24` — the password the bot uses to talk to DSI
+```
+
+Only the numbers in `allowJids` may talk to your agents; anyone else gets `Not authorized`. (The long form `"…@s.whatsapp.net"` works too — the bot's `/id` reply shows it.)
+
+2. Install the bot once. It is its own package, not part of DSI:
+
+```bash
+npm i -g @deepseek-insight/whatsapp-bot
+```
+
+3. Start it for this floor: ask any session `/dsi-whatsapp --on` (or run `dsi-whatsapp on` in a terminal). The very first start has no phone attached yet, so it prints a **QR code** — scan it with WhatsApp → Settings → Linked devices → Link with phone. Only you can scan it. The bot comes alive only *after* the scan, so `on` may say the port did not answer within 5 s — that is not a failure, it is waiting for you: scan, then ask `/dsi-whatsapp` again to see it running.
+4. Message the bot `/id` from your phone. When it answers with your id, the door is open.
+
+From then on: one conversation per chat; send text, photos or documents as prompts; you see `typing…` while the agent works; the reply arrives as one message in WhatsApp's own formatting. The commands are the same as Telegram — `/new`, `/ws`, `/status`, `/cancel`, `/skills`, and `/1`, `/2`… to answer a question. The bot keeps running after you close the terminal or stop the floor; stop it with `dsi-whatsapp off`, check it with `dsi-whatsapp`. The pairing is saved per floor in `~/.dsi/whatsapp-auth-<k>/`, so the QR is a one-time thing.
+
+Full command table and the manual way: the `@deepseek-insight/whatsapp-bot` README.
 
 # What you get
 
@@ -175,7 +208,7 @@ Skills ship with DSI and are ready in every session:
 | **Paranoia: the host is not trusted** — agents run code I did not read | DSI/DSH inside a VM (OrbStack…), the glass brain on the Mac: `DSI_PORT=5171 DSH_PORT=3081 GLASS_BRAIN_URL=http://host.internal:9515/sse npx … dsh --sync` (inside the VM) | the harness is sandboxed; the visible browser window is born where your screen is. Only the host display can show a headed glass, so the brain stays on the Mac |
 | **Paranoia + little RAM** — a VM per floor, but one browser helper for all of them | each VM floor sets its own `DSI_PORT`/`DSH_PORT` and the **same** `GLASS_BRAIN_URL` | every floor boots its own host in its sandbox; they share one brain on the Mac (one Chromium instead of *n*) |
 
-**The rule underneath (stamp-first boot, ADR-0089 D2):** a floor writes its own addresses (`DSI_UI`, `GLASS_BRAIN_URL`) into every session it spawns. Drivers and agents — and the Telegram bot — follow that **stamp**, never a guessed port. That is why a legal break of the pattern (a shared host, a brain on another machine) simply works: the stamp carries the truth.
+**The rule underneath (stamp-first boot, ADR-0089 D2):** a floor writes its own addresses (`DSI_UI`, `GLASS_BRAIN_URL`) into every session it spawns. Drivers and agents — and the Telegram and WhatsApp bots — follow that **stamp**, never a guessed port. That is why a legal break of the pattern (a shared host, a brain on another machine) simply works: the stamp carries the truth.
 
 ```bash
 # DSI-1 — the defaults, nothing to type

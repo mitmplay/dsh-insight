@@ -1,3 +1,24 @@
+## 0.16.0
+
+Bumped from 0.15.2 — the second side door: WhatsApp walks the same choke point as Telegram on Baileys, as a sibling bot package that reuses the neutral half of telegram-bot through a new workspace-only `chat-bridge`.
+
+### Features
+- **WhatsApp door — `@deepseek-insight/whatsapp-bot`** (ADR-0098, `4452c547`; waves `729ef7e9` → `4f051fa4`) — Baileys 7 on the operator's own number, paired once per floor by QR; a JID allow-list (`whatsapp.allowJids`, mention-gated `allowGroups`) with the bridge token reused from `telegram.token`; `typing…` presence instead of edits and **one final reply**; Markdown → WhatsApp's own markers with escaped prose (the ADR-0097 renderer ported); attachments split like Telegram (images inline, documents through the file route); floor k owns `4k91`; started detached by the new `/dsi-whatsapp` skill (`dsi-whatsapp <status|on|off>`). There is no launcher flag yet — the skill is the door. 140 package tests, typecheck and publint clean; verified live on the operator's phone.
+- **`packages/chat-bridge`** (ADR-0098 D1, `34a3c373`) — the platform-neutral half of both bots (typed `/api/dsh/*` client, chat map, turn loop, slot arithmetic, status listener, floor planners), extracted from telegram-bot. `private`, workspace-only, compiled into each bot's `dist/` — never published.
+- **README + template** (`07a1ebb2`) — a WhatsApp section beside the Telegram one (settings, install, QR pairing, the `/id` green light, stop/check), written for a first-time reader; `template/dsi-preset/settings.yaml` ships an empty fail-closed `whatsapp:` block whose comment names the shared `telegram.token`.
+
+### Bug fixes
+- **QR pairing never completed** — with the stock Chrome client identity the phone accepted the first scan and the second never finished; identity is now `['dsi','whatsapp-bot',version]` with the live WAWeb version (`0e40d69a`). An empty `allowJids` boots and `/id` answers before the allow-list, because the JID cannot be known before the first scan (`06b1f99e`). Pinned: `boot.test` (allowJids not fatal), router +2.
+- **`Not authorized` for the operator, three shapes** — the sender is resolved across LID and phone-number JIDs (`72f8a573`); a self-DM whose `remoteJid` is empty falls back to `remoteJidAlt` (`8abae5bb`); `allowJids` accepts a bare phone number, matched by identity across addressing forms (`e2167069`). Each was found on the phone, each carries a router test (+4).
+- **`browse-url` skill** (`a0157cc0`) — pass the numeric tab id to `mcp__browse__execute`; a named id reached the harness unquoted and killed the whole call before browse ran it (2026-12-04, three times).
+
+### Docs & skills
+- ADR-0098 with two amendments, its spec folder and the KB note `dev/kb/whatsapp-bridge.md` (`8914a9eb`, `80dd649b`, `ab0cdca2`).
+
+### Sub-packages
+- telegram-bot 0.2.0 → **0.2.1** — self-contained `dist/`: the published 0.2.0 tarball imported `@deepseek-insight/chat-bridge` by name, a package that is not on npm, so it could not start from an npm install; the bridge is now compiled inside (installed by `--tg`, unpinned; publish operator-gated).
+- whatsapp-bot **0.1.0 — first release** (new package, `npm i -g @deepseek-insight/whatsapp-bot`; the door itself is the `/dsi-whatsapp` skill — publish operator-gated).
+- container-base — unchanged this release (root range `^0.3.4` covers it).
 ## 0.15.2
 
 Bumped from 0.15.1 — the fat files go thin: the browser registry and the five heaviest shells are decomposed to the ADR-0019 standard behind unchanged suites, a terminal reconnect resumes where it painted, and two skills reappear in the slash menu.
