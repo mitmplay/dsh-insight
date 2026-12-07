@@ -129,5 +129,5 @@ verification.
 
 The full live trace that convicted the tab-strip floor steal (instrument
 → gesture → stack frame → fix → re-trace) is in
-`dev/kb/rca/2026-10-28 - RCA — The Tab Chip That Rearranged the Room
+`dev/kb/rca/2026-10/2026-10-28 - RCA — The Tab Chip That Rearranged the Room
 (A Strip's Scroll Walked Into the Floor).md`.

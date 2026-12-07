@@ -4,8 +4,12 @@ The bracketed guidance in each section explains the depth that section owes.
 Guidance is scaffolding: it ships in the skill, never in the finished RCA.
 
 The exemplar that shows this template fully lived:
-`dev/kb/rca/2026-10-06 - RCA — The Renderer That Told the Truth Badly
+`dev/kb/rca/2026-10/2026-10-06 - RCA — The Renderer That Told the Truth Badly
 (Dull Diagrams, Single-Line Tables, Captures From the Top).md`.
+
+**File as:** `dev/kb/rca/<YYYY-MM>/<YYYY-MM-DD> - RCA — <Title>.md` — the
+month folder of the note's own date (SKILL.md §0); images go to
+`dev/kb/rca/assets/<YYYY-MM-DD>-<slug>.<ext>`, never beside the note.
 
 ---
 

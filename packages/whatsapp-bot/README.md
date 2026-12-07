@@ -90,4 +90,4 @@ Module map: `index.ts` (socket lifecycle + the router — the only wiring point)
 
 Diagnosis: `WA_BAILEYS_LOG=info` routes Baileys' own log through `[whatsapp-bot] baileys <level>:` lines (default `warn`).
 
-Companion docs: ADR-0098 (the second door), ADR-0090 (the choke point), ADR-0091 (the slot), ADR-0093 (the bot ships alone) under `dev/architectural-decission/2026-12/`; KB `dev/kb/whatsapp-bridge.md`; `RELEASE.md` for the version history.
+Companion docs: ADR-0098 (the second door), ADR-0090 (the choke point), ADR-0091 (the slot), ADR-0093 (the bot ships alone) under `dev/architectural-decission/2026-12/`; KB `dev/kb/whatsapp/whatsapp-bridge.md`; `RELEASE.md` for the version history.

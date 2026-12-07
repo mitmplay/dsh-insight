@@ -29,7 +29,7 @@ Bumped from 0.16.0 — two feature waves: Composer Prompt Recall (ArrowUp on an 
 - **Live-verified 2026-12-06 on floor 1** — two bots on one floor: the second answered `/id`, ran a turn whose catalog was `[office, ops-marker]` (no global skill), and its `--off` left the first bot's pid untouched (`dev/specs/2026-12/2026-12-06 - Many-Bot Floor/W4 - Completion Notes.md`).
 
 ### Docs & skills
-- ADR-0091 and ADR-0098 amendment entries (2026-12-06), ADR-0099 status; `dev/kb/telegram-bridge.md` gains *Many bots* (the exact sealed-preset recipe); the `dsi-telegram` skill and its mirror gain the `--bot` rows.
+- ADR-0091 and ADR-0098 amendment entries (2026-12-06), ADR-0099 status; `dev/kb/telegram/telegram-bridge.md` gains *Many bots* (the exact sealed-preset recipe); the `dsi-telegram` skill and its mirror gain the `--bot` rows.
 - `packages/telegram-bot/README.md` gains a *Many bots* section.
 
 ### Bug fixes
@@ -55,7 +55,7 @@ Bumped from 0.15.2 — the second side door: WhatsApp walks the same choke point
 - **`browse-url` skill** (`a0157cc0`) — pass the numeric tab id to `mcp__browse__execute`; a named id reached the harness unquoted and killed the whole call before browse ran it (2026-12-04, three times).
 
 ### Docs & skills
-- ADR-0098 with two amendments, its spec folder and the KB note `dev/kb/whatsapp-bridge.md` (`8914a9eb`, `80dd649b`, `ab0cdca2`).
+- ADR-0098 with two amendments, its spec folder and the KB note `dev/kb/whatsapp/whatsapp-bridge.md` (`8914a9eb`, `80dd649b`, `ab0cdca2`).
 
 ### Sub-packages
 - telegram-bot 0.2.0 → **0.2.1** — self-contained `dist/`: the published 0.2.0 tarball imported `@deepseek-insight/chat-bridge` by name, a package that is not on npm, so it could not start from an npm install; the bridge is now compiled inside (installed by `--tg`, unpinned; publish operator-gated).
@@ -82,7 +82,7 @@ Bumped from 0.15.1 — the fat files go thin: the browser registry and the five 
 
 ## 0.15.1
 
-Bumped from 0.15.0 — the patch writer learns the house dialect: `--zai` no longer prints `YAMLWarning: Unresolved tag` on every launch and no longer strips the browse bridge's `!!js` tag when it has to write (The Packaged Insight, amendment 2026-12-03, D11–D13; RCA `dev/kb/rca/2026-12-03 - RCA — The Guest Writer That Forgot the House Dialect`).
+Bumped from 0.15.0 — the patch writer learns the house dialect: `--zai` no longer prints `YAMLWarning: Unresolved tag` on every launch and no longer strips the browse bridge's `!!js` tag when it has to write (The Packaged Insight, amendment 2026-12-03, D11–D13; RCA `dev/kb/rca/2026-12/2026-12-03 - RCA — The Guest Writer That Forgot the House Dialect`).
 
 ### Bug fixes
 - **One dialect module (D11)** — `bin/lib/cordis-dialect.mjs` mirrors DSH Include's `yamlOptions` (core schema + the `tag:yaml.org,2002:js` custom tag) and is the only `bin/` file that spells the tag; `addZaiProvider` imports `parsePatchDocument` from it. The warning is gone because the tag is *taught*, not muted. Pinned by `tests/unit/dsi-cordis-dialect.test.ts` (6) and the structural pins in `tests/unit/dsi-cli.test.ts` ("the patch dialect lives in one module (D11)", +4).
@@ -461,7 +461,7 @@ Bumped from 0.10.2 — the port env names say what they mean: `DSI_PORT` for the
 - **Port env rename: `PORT`→`DSI_PORT`, `DSI_MCP_PORT`→`GLASS_PORT`, new `DSH_PORT`** — the launcher's port knobs are renamed to name their surface: `DSI_PORT` (UI, default 5174 build / 5175 dev), `GLASS_PORT` (brain MCP SSE, default 9515, read in `bin/dsi.mjs` and `src/lib/server/browser/registry.ts`), and `DSH_PORT` (host, default 3080) as the env form of `--port` — the `--port` CLI flag wins when both are set, and `DSH_PORT` is forwarded to `dsh web` as `--port` when no flag is given. Old names are ignored (clean break, no back-compat). The Stamped Floor stamps are unchanged (`DSI_UI` / `DSI_MCP_URL` still carry the new ports). Pins: `tests/unit/stamped-floor.test.ts`, `browser-registry-config.test.ts`, `dsi-cli.test.ts`, `dsi-plugin-chain.test.ts` (new: `DSI_PORT=6191` beats legacy `PORT=6190`). README port table + example updated; design doc `docs/superpowers/specs/2026-11-08-port-env-rename-design.md`; ADR amendment in the Stamped Floor note. Commit `fc0a78db`.
 
 ### Bug fixes
-- **The Probe Floor That Reached Through the Glass (RCA 2026-11-08)** — a verification floor booted with `--playwright-mcp` fired the launcher's `openBrowser` into the operator's real Chrome, and a pattern-kill teardown then severed endpoints mid-flight, erroring 15 tabs. RCA under `dev/kb/rca/2026-11-08 - RCA — The Probe Floor That Reached Through the Glass ….md`: 5-Why, flow + sequence diagrams, carry-forward rules (probe floors boot browser-less and glass-less with `--no-open`; never pattern-kill without enumerating pids; `DSI_HEADLESS_VERIFY=1` idea deferred). RCA note committed with this release, no code change.
+- **The Probe Floor That Reached Through the Glass (RCA 2026-11-08)** — a verification floor booted with `--playwright-mcp` fired the launcher's `openBrowser` into the operator's real Chrome, and a pattern-kill teardown then severed endpoints mid-flight, erroring 15 tabs. RCA under `dev/kb/rca/2026-11/2026-11-08 - RCA — The Probe Floor That Reached Through the Glass ….md`: 5-Why, flow + sequence diagrams, carry-forward rules (probe floors boot browser-less and glass-less with `--no-open`; never pattern-kill without enumerating pids; `DSI_HEADLESS_VERIFY=1` idea deferred). RCA note committed with this release, no code change.
 
 ## 0.10.2
 
@@ -864,7 +864,7 @@ Bumped from v0.6.8 — agent-preset templates survive the dsh 0.2.1 contract, fi
 
 ### Bug fixes
 
-- **app-dev preset dead on dsh 0.2.1-alpha.1 — two contract drifts** (356ac8f, RCA: dev/kb/rca/2026-10-06 — The Preset That Photographed an Older Harness) — the preset still mounted `@deepseek-ai/dsh-workflow-worker-thread`, renamed to `dsh-workflow-ptc` in 0.2.1 (row never started → "Failed to load" badge), and kept `command-compact`/`tool-result-pruner` outside the compaction group whose isolate realm they consume (join rejected with `agent-preset/invalid: Preset services require isolate realms`). Both fixed in `template/dsh-app-dev-preset/cordis.patch.yml` and the live `~/agentic-ai/app-dev-preset`; the honest `broken` reason was recovered from the `agentPresets/list` RPC the UI summarizes away.
+- **app-dev preset dead on dsh 0.2.1-alpha.1 — two contract drifts** (356ac8f, RCA: dev/kb/rca/2026-10/2026-10-06 — The Preset That Photographed an Older Harness) — the preset still mounted `@deepseek-ai/dsh-workflow-worker-thread`, renamed to `dsh-workflow-ptc` in 0.2.1 (row never started → "Failed to load" badge), and kept `command-compact`/`tool-result-pruner` outside the compaction group whose isolate realm they consume (join rejected with `agent-preset/invalid: Preset services require isolate realms`). Both fixed in `template/dsh-app-dev-preset/cordis.patch.yml` and the live `~/agentic-ai/app-dev-preset`; the honest `broken` reason was recovered from the `agentPresets/list` RPC the UI summarizes away.
 - **File-link deep fallback missed bare links under a root subdirectory** (279e338, KB 4a9af97) — the fallback chain resolved bare links only at the root, not under a root subdirectory; documented the full resolution + debugging order in `dev/kb/`.
 - **Canvas Copy full-mode captures ignored nested scroll offsets** (d17f2a4) — captures clipped content scrolled inside nested containers; offsets now compose.
 - **Anchor popup shell inflated to the column cap** (b0b3853) — `w-max` + nowrap rows made the popup grow to the longest prompt (583px box, ~350px of text); fixed `w-96` restores the old footprint. Playwright-probed (583→384px) with unit tests green.

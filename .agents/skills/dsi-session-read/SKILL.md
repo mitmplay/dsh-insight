@@ -5,7 +5,7 @@ description: Read or analyze ANY DSH session's ledger (past or current) in three
 
 # dsi-session-read — the ledger through DSI's own door
 
-Companion RCA: `dev/kb/rca/2026-12-04 - RCA — The 25-Millisecond Door the
+Companion RCA: `dev/kb/rca/2026-12/2026-12-04 - RCA — The 25-Millisecond Door the
 Agent Never Opened (A Session Read Through a Seven-Call Ritual).md` — read
 it for WHY this skill exists. Summary: DSI already serves every session's
 ledger decoded over HTTP for its browser client; an agent that does not know

@@ -2,7 +2,7 @@
 // A pid+boottime lockfile at the checkout root (.dsi-floor.lock) keeps a
 // second floor from booting vite in the same folder — the co-tenant boot-sync
 // that rewrote the shared svelte-kit generated root.svelte (evidence:
-// dev/kb/rca/2026-11-20 - RCA — The Floor That Died Quietly.md). Content is
+// dev/kb/rca/2026-11/2026-11-20 - RCA — The Floor That Died Quietly.md). Content is
 // JSON { pid, boottime, startedAt }; a holder whose pid is dead OR whose
 // boottime differs (machine rebooted, pid reused) is STALE and is broken
 // with a receipt, never a block. DSI_ALLOW_SHARED_CHECKOUT=1 is the

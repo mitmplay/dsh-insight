@@ -5,7 +5,7 @@ description: "The floor's WhatsApp bot as a declared citizen (ADR-0098 D8 — th
 
 # dsi-whatsapp — status · on · off
 
-Companions: ADR-0098 (`dev/architectural-decission/2026-12/`) for WHY there is a second door and why it is WhatsApp on the operator's own number; ADR-0100 and its 2026-12-06 D1/D2 amendment (W1: this face declares exactly one bot, `whatsapp`); ADR-0091 for the slot; ADR-0090 for the choke point; KB `dev/kb/whatsapp-bridge.md` for day to day. This skill is the DO-path: one command, read its output verbatim. Its sibling is `dsi-telegram`; the two bots are separate citizens of the same floor (Telegram 4k90, WhatsApp 4k91) and never stop each other.
+Companions: ADR-0098 (`dev/architectural-decission/2026-12/`) for WHY there is a second door and why it is WhatsApp on the operator's own number; ADR-0100 and its 2026-12-06 D1/D2 amendment (W1: this face declares exactly one bot, `whatsapp`); ADR-0091 for the slot; ADR-0090 for the choke point; KB `dev/kb/whatsapp/whatsapp-bridge.md` for day to day. This skill is the DO-path: one command, read its output verbatim. Its sibling is `dsi-telegram`; the two bots are separate citizens of the same floor (Telegram 4k90, WhatsApp 4k91) and never stop each other.
 
 ## The one recipe
 

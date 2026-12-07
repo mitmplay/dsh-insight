@@ -2,7 +2,7 @@
 // silently. Every child exit prints one line — role (host or ui), pid, and
 // exit code or signal — BEFORE the sibling is killed, so a co-tenant's kill
 // of the vite child reads on the floor's own transcript instead of costing
-// an afternoon of ps and lsof (evidence: dev/kb/rca/2026-11-20 - RCA — The
+// an afternoon of ps and lsof (evidence: dev/kb/rca/2026-11/2026-11-20 - RCA — The
 // Floor That Died Quietly.md). Our own SIGINT/SIGTERM forward speaks too.
 // Exit code stays 1 for any child exit or signal (existing semantics).
 //

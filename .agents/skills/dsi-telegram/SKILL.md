@@ -5,7 +5,7 @@ description: The floor's Telegram bot as a declared citizen (ADR-0091 The Bot Sl
 
 # dsi-telegram — status · on · off
 
-Companions: ADR-0091 (`dev/architectural-decission/2026-12/`) for WHY the bot has a slot; ADR-0100 (and its 2026-12-06 D1/D2 amendment) for MANY bots on one floor and why every bot is named; ADR-0090 for the bot itself; ADR-0093 for the bot as its own npm package (two spellings, one command); KB `dev/kb/telegram-bridge.md` for day to day. This skill is the DO-path: one command, read its output verbatim.
+Companions: ADR-0091 (`dev/architectural-decission/2026-12/`) for WHY the bot has a slot; ADR-0100 (and its 2026-12-06 D1/D2 amendment) for MANY bots on one floor and why every bot is named; ADR-0090 for the bot itself; ADR-0093 for the bot as its own npm package (two spellings, one command); KB `dev/kb/telegram/telegram-bridge.md` for day to day. This skill is the DO-path: one command, read its output verbatim.
 
 ## The one recipe
 

@@ -129,7 +129,7 @@ dsi-telegram off --bot relaywizard-bot # stop exactly that bot — no other bot'
 
 ### Skills per bot: a sealed preset
 
-`agentPreset` names an agent preset the host lists (`GET /api/dsh/presets`). For a bot that must see **only its own skills**, the preset seals the skill scan: a `skill-filesystem` row with `includeDefaultRoots: false` and `customSkillDirs: [~/.dsi/skills/<bot-name>]`. With the flag false the scanner pushes neither the project roots nor `~/.dsh/skills` nor `~/.agents/skills` — the session's `/skills` shows exactly that folder, and `/ws` cannot get around it (the flag ignores the cwd). Every session the bot creates (`/new`, a first message, a lazy `/skills`) is built from it. The full recipe — the preset row, the marker skill, how to register the bundle, and how to prove the seal by catalog — is in the KB: `dev/kb/telegram-bridge.md`, *Many bots*.
+`agentPreset` names an agent preset the host lists (`GET /api/dsh/presets`). For a bot that must see **only its own skills**, the preset seals the skill scan: a `skill-filesystem` row with `includeDefaultRoots: false` and `customSkillDirs: [~/.dsi/skills/<bot-name>]`. With the flag false the scanner pushes neither the project roots nor `~/.dsh/skills` nor `~/.agents/skills` — the session's `/skills` shows exactly that folder, and `/ws` cannot get around it (the flag ignores the cwd). Every session the bot creates (`/new`, a first message, a lazy `/skills`) is built from it. The full recipe — the preset row, the marker skill, how to register the bundle, and how to prove the seal by catalog — is in the KB: `dev/kb/telegram/telegram-bridge.md`, *Many bots*.
 
 ## Tests
 
@@ -140,4 +140,4 @@ pnpm typecheck   # tsc --noEmit, NodeNext + strict
 
 Module map: `index.ts` (the bot — socket, the pure router, the only wiring point), `reply-stream.ts` (the Telegram strategy around the shared turn loop), `markdown-telegram.ts` + `telegram-out.ts` (the rendered reply), `attachments.ts`, `commands.ts`, `floor-cli.ts` (the one command behind the skill). The platform-neutral half — `dsi-client`, `chat-map`, `turn-loop`, `slot` (the ONLY home of the port arithmetic), `status-listener`, `floor-plan` — lives in `packages/chat-bridge` (ADR-0098 D1) and is compiled into this package's `dist/chat-bridge/src/` at build time (amendment E1), so the npm tarball is self-contained.
 
-Companion docs: ADR-0090 (the bot), ADR-0091 (the slot) and ADR-0093 (the second npm package) under `dev/architectural-decission/2026-12/`; KB `dev/kb/telegram-bridge.md`; `RELEASE.md` for the version history.
+Companion docs: ADR-0090 (the bot), ADR-0091 (the slot) and ADR-0093 (the second npm package) under `dev/architectural-decission/2026-12/`; KB `dev/kb/telegram/telegram-bridge.md`; `RELEASE.md` for the version history.

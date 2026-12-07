@@ -47,8 +47,8 @@ async function devtoolsShot(pageUrl, panel, outPath) {
 }
 
 await devtoolsShot('http://localhost:5175/?profile=wh', 'storage',
-	'/Users/wharsojo/agentic-ai/deepseek-insight/dev/kb/rca/proof-dsi-5175-profile-wh.png');
+	'/Users/wharsojo/agentic-ai/deepseek-insight/dev/kb/rca/assets/proof-dsi-5175-profile-wh.png');
 await devtoolsShot('http://localhost:5176/?profile=wh', 'storage',
-	'/Users/wharsojo/agentic-ai/deepseek-insight/dev/kb/rca/proof-playground-5176-profile-wh.png');
+	'/Users/wharsojo/agentic-ai/deepseek-insight/dev/kb/rca/assets/proof-playground-5176-profile-wh.png');
 ws.close();
 console.log('BOTH SHOTS DONE');

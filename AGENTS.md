@@ -170,7 +170,7 @@ they bite hardest:
   the wire id from the badge suffix or `GET /api/terminal` — never assume
   tab position N is session `t-N` (the 2026-11-04 incident: "T1" drove
   `t-7` while `t-1` was dead; 69 keystrokes vanished; RCA
-  `dev/kb/rca/2026-11-04 - RCA — The Surface That Only Ever Said Yes (A
+  `dev/kb/rca/2026-11/2026-11-04 - RCA — The Surface That Only Ever Said Yes (A
   Label, a Receipt, and a Swap That Killed Shells).md`).
 - A `written:true` receipt is necessary, never sufficient — a dead
   session still answers it. Gate completion on ECHO + the exit marker in

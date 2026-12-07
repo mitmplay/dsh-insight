@@ -1,6 +1,6 @@
 ---
 name: dsi-rca
-description: Use when writing, reviewing, or marking done any RCA in deepseek-insight's dev/kb/rca/ — before drafting the first line and as the final self-audit before claiming the RCA is finished. Enforces the narrative standard the operator set after rejecting a copy-paste RCA — layman glossary, story-driven failure chains, and a mermaid flowchart AND sequence diagram are hard requirements, not style preferences.
+description: Use when writing, reviewing, or marking done any RCA in deepseek-insight's dev/kb/rca/ (each note is filed under its month folder, dev/kb/rca/YYYY-MM/) — before drafting the first line and as the final self-audit before claiming the RCA is finished. Enforces the narrative standard the operator set after rejecting a copy-paste RCA — layman glossary, story-driven failure chains, and a mermaid flowchart AND sequence diagram are hard requirements, not style preferences.
 ---
 
 # DeepSeek Insight RCA Standard
@@ -14,7 +14,7 @@ worst do not have mermaid flow & sequence diagram"*). Everything below is
 that rejection turned into law.
 
 The exemplar that defines the bar:
-`dev/kb/rca/2026-10-06 - RCA — The Renderer That Told the Truth Badly
+`dev/kb/rca/2026-10/2026-10-06 - RCA — The Renderer That Told the Truth Badly
 (Dull Diagrams, Single-Line Tables, Captures From the Top).md` — three bugs,
 one shared root, four mermaid diagrams, and a glossary a newcomer reads
 before any code.
@@ -28,12 +28,35 @@ before any code.
   sequence), the seven syntax gates that have each broken a real diagram,
   and the accessibility/tone rules for label text.
 
+## 0. Where the note lives (filing rule, 2026-12-08)
+
+The rca shelf is browsed by month, exactly like the ADR shelf
+(`dev/architectural-decission/YYYY-MM/`). Every RCA is saved at:
+
+```
+dev/kb/rca/<YYYY-MM>/<YYYY-MM-DD> - RCA — <Title>.md
+```
+
+- `<YYYY-MM>` is the MONTH OF THE NOTE'S OWN DATE (the `YYYY-MM-DD` in its
+  name and in its first `> RCA note,` line) — never the month it is being
+  written in if those differ, and never the rca root. A note dated
+  `2026-12-07` goes to `dev/kb/rca/2026-12/` even if drafted on 2027-01-02.
+- Images (screenshots, captures) go to `dev/kb/rca/assets/` named
+  `<YYYY-MM-DD>-<slug>.<ext>` — never beside the note, never the root.
+- Create the month folder if it is missing; do not fall back to the root
+  "just this once" — the root holds only month folders and `assets/`.
+- When an ADR, spec, KB, skill, or release note cites the RCA, cite the
+  FULL month path (`dev/kb/rca/2026-12/2026-12-07 - RCA — …md`), so the
+  reference survives the month glance and greps true.
+- Self-audit item 10 below gates this; a note at the wrong path is an
+  unfinished RCA.
+
 ## 1. RCA or ADR or plain KB?
 
 - An **ADR** (dev/architectural-decission/, see the `dsi-adr` skill) records
   a *decision and its cost* — what was chosen, what was rejected.
 - A **KB note** documents *how a surface works* today.
-- An **RCA** (dev/kb/rca/) reconstructs *how a defect came to exist and what
+- An **RCA** (dev/kb/rca/<YYYY-MM>/, see §0) reconstructs *how a defect came to exist and what
   its existence teaches*. If your draft names no decision to revisit and no
   defect to explain, it is not an RCA — rehome it. An RCA that ends without
   a carry-forward lesson is a post-mortem of the code; the lesson is the
@@ -91,6 +114,10 @@ Answer each aloud, in the transcript, yes or no:
    simulation output)?
 9. Does the note follow the `references/rca-template.md` skeleton — all
    headings present, all guidance deleted?
+10. Is the file saved at `dev/kb/rca/<YYYY-MM>/<YYYY-MM-DD - RCA — Title>.md`
+    — the month folder of its own date, not the rca root — with every
+    image under `dev/kb/rca/assets/`? (Run `ls dev/kb/rca/<YYYY-MM>/` and
+    name the file; a note at any other path is unfinished.)
 
 Any "no" is an unfinished RCA. Fix it or shrink its claim — never declare
 done with a standing "no".
