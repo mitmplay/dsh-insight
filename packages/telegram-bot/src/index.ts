@@ -21,23 +21,27 @@ import { Bot, type Context } from 'grammy';
 import type { BotCommand } from 'grammy/types';
 import YAML from 'yaml';
 
-import { chatMapPathFor, DEFAULT_BOT_NAME, parseBots, selectBot, type BotSpec } from '@deepseek-insight/chat-bridge/bots-config.ts';
+import { chatMapPathFor, parseBots, selectBot, type BotSpec } from '@deepseek-insight/chat-bridge/bots-config.ts';
 
 import { shapeAttachments, TELEGRAM_FILE_CAP_BYTES, type TelegramMediaLoader } from './attachments.ts';
 import { get, keyOf, loadChatMap, saveChatMap, setCwd, setSession, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
 import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { peekSlotFromStamp } from '@deepseek-insight/chat-bridge/slot.ts';
 import { startStatusListener, type BotStatus } from '@deepseek-insight/chat-bridge/status-listener.ts';
+import { createTurnWatcher, reverseLookup, type TurnWatcher } from '@deepseek-insight/chat-bridge/turn-watcher.ts';
 
 import { menuCommands, unknownCommandHint } from './commands.ts';
+import { routeGroupMessage, type Peer } from './mention.ts';
+
 import { splitMessage, streamReply, type TelegramOut } from './reply-stream.ts';
 import { createTelegramOut } from './telegram-out.ts';
 
 /**
  * The telegram: section of ~/.dsi/settings.yaml. `bots` is every declared bot
- * (ADR-0100 D1); `token` is the ONE bridge token, shared by every bot and both
- * faces. `botToken` / `allowUserIds` are the flat view of the `default` bot —
- * the shape DSI's telegram-config.ts reads, unchanged for a single-bot install.
+ * (ADR-0100 D1 as amended 2026-12-06: `bots[]` is mandatory — there is no flat
+ * alias). `token` is the ONE bridge token, shared by every bot and both faces.
+ * `botToken` / `allowUserIds` here are THIS process's bot's view, filled in by
+ * main() from the `--bot` entry; readTelegramSettings leaves them empty.
  */
 export interface TelegramSettings {
 	botToken: string;
@@ -52,8 +56,6 @@ export interface TelegramSettings {
 export type BotSettings = Pick<TelegramSettings, 'botToken' | 'allowUserIds' | 'token' | 'agentPreset'>;
 
 export const DEFAULT_SETTINGS_PATH = join(homedir(), '.dsi', 'settings.yaml');
-/** The default bot's chat map — the path is the face's, the file format chat-bridge's (ADR-0098 D1). A named bot's is chatMapPathFor(name). */
-export const CHAT_MAP_PATH = chatMapPathFor(DEFAULT_BOT_NAME, homedir());
 /**
  * No default DSI_URL (ADR-0091 D3): the stamp names the floor — a bot without
  * one is a bot guessing. This line is the boot error when DSI_URL is missing.
@@ -65,10 +67,11 @@ export const NOTHING_TO_ANSWER = 'nothing to answer';
 
 /**
  * Missing file / unparseable YAML → empty defaults; the boot step owns the clear
- * error. The bots themselves come from chat-bridge's one reader (ADR-0100 D1):
- * a flat block is the `default` alias, parsed exactly as the old reader did
- * (numeric-string ids coerced, the rest dropped) — a malformed `bots[]` throws
- * BotsConfigError naming the bot, so `floor on` dies loud too.
+ * error. The bots themselves come from chat-bridge's one reader (ADR-0100 D1 as
+ * amended): a flat block with no `bots[]` throws BotsConfigError naming the exact
+ * YAML to add, a malformed `bots[]` throws naming the bot — so `floor on` and the
+ * boot both die loud. `botToken` / `allowUserIds` stay empty here: they are the
+ * --bot entry's, and main() fills them from the spec.
  */
 export function readTelegramSettings(path = DEFAULT_SETTINGS_PATH): TelegramSettings {
 	let doc: Record<string, unknown> = {};
@@ -79,25 +82,29 @@ export function readTelegramSettings(path = DEFAULT_SETTINGS_PATH): TelegramSett
 	}
 	const rec = (doc['telegram'] ?? {}) as Record<string, unknown>;
 	const bots = parseBots(doc, 'telegram', 'telegram-bot');
-	const flat = bots.find((b) => b.name === DEFAULT_BOT_NAME) ?? bots[0]!;
 	return {
-		botToken: flat.botToken,
-		allowUserIds: flat.allowUserIds,
+		botToken: '',
+		allowUserIds: [],
 		token: typeof rec['token'] === 'string' ? rec['token'] : '',
 		bots
 	};
 }
 
-/** `--bot <name>` or `--bot=<name>` from the process argv (ADR-0100 D2); absent = the default bot. */
-export function botNameFromArgv(argv: readonly string[]): string {
+/** The die-loud DETAIL when a bot process is started without `--bot` — main()'s notStarting() prefixes `[telegram-bot] not starting:` and names the README. */
+export const MISSING_BOT_LINE = '--bot <name> is required — the floor starts a bot as: node dist/index.js --bot <name> (dsi-telegram --on --bot <name>)';
+
+/**
+ * `--bot <name>` or `--bot=<name>` from the process argv (ADR-0100 D2 as amended:
+ * REQUIRED — no bot is bare-named). undefined when absent; every other token is ignored.
+ */
+export function botNameFromArgv(argv: readonly string[]): string | undefined {
 	for (let i = 0; i < argv.length; i++) {
 		const a = argv[i]!;
 		if (a === '--bot') return argv[i + 1] ?? '';
 		if (a.startsWith('--bot=')) return a.slice('--bot='.length);
 	}
-	return DEFAULT_BOT_NAME;
+	return undefined;
 }
-
 /** Everything that makes THIS process one particular bot (ADR-0100 D1/D2). */
 export interface BootIdentity {
 	name: string;
@@ -118,6 +125,9 @@ export interface BootIdentity {
  */
 export function bootIdentity(argv: readonly string[], env: NodeJS.ProcessEnv, settingsPath: string, settings: TelegramSettings, home: string = homedir()): BootIdentity {
 	const name = botNameFromArgv(argv);
+	if (name === undefined) {
+		throw new Error(`${MISSING_BOT_LINE} — declared: ${settings.bots.map((b) => b.name).join(', ')}`);
+	}
 	const { spec } = selectBot(settings.bots, name, 'telegram-bot');
 	const slotEnv = env['DSI_SLOT'];
 	const slot =
@@ -141,8 +151,8 @@ function readFileUtf8(path: string): string {
 
 /** The grammY-agnostic update shape `routeUpdate` consumes (a subset of Message). */
 export interface BotUpdate {
-	from: { id: number };
-	chat: { id: number };
+	from: { id: number; username?: string; first_name?: string };
+	chat: { id: number; title?: string };
 	text?: string;
 	caption?: string;
 	photo?: Array<{ file_id: string }>;
@@ -160,6 +170,35 @@ export interface BotDeps {
 	load: TelegramMediaLoader;
 	/** Seam for tests; defaults to streamReply. */
 	stream?: typeof streamReply;
+	/** Group routing (ADR-0100 D5): my Telegram username and every other declared bot's. Absent → groups behave as before. */
+	group?: { me: string; peers: string[] };
+	/**
+	 * Turn ownership (ADR-0101 D7): promptAndStream claims its session for the duration of its
+	 * own turn so the turn watcher never streams that turn a second time (R3). One per process,
+	 * created in main(); absent → no marking (a router test without a watcher).
+	 */
+	ownership?: TurnOwnership;
+}
+
+/** Who is streaming what: the local prompt path claims a session before it prompts and releases it in `finally`. */
+export interface TurnOwnership {
+	claim(sessionId: string): void;
+	release(sessionId: string): void;
+	isOwned(sessionId: string): boolean;
+}
+
+/** The process-wide ownership registry of one bot (ADR-0101 D7). */
+export function createTurnOwnership(): TurnOwnership {
+	const owned = new Set<string>();
+	return {
+		claim: (id) => {
+			owned.add(id);
+		},
+		release: (id) => {
+			owned.delete(id);
+		},
+		isOwned: (id) => owned.has(id)
+	};
 }
 
 function replyText(deps: BotDeps, text: string): Promise<unknown> {
@@ -227,23 +266,84 @@ export function matchSkill(skills: readonly DsiSkillRow[], name: string): DsiSki
 	return skills.find((s) => s.name.toLowerCase() === wanted);
 }
 
-/** The prompt tail the plain-prompt path and a skill run share: prompt → busy line → stream (ADR-0090 D6 / ADR-0092 D6). */
+/**
+ * The prompt tail the plain-prompt path and a skill run share: prompt → busy line → stream
+ * (ADR-0090 D6 / ADR-0092 D6). ADR-0101 D7: the session is OWNED from just before the prompt
+ * until the stream ends (released in `finally` — a refused busy prompt or a thrown stream
+ * never leaves it claimed), so the turn watcher never double-streams this turn (R3).
+ */
 async function promptAndStream(
 	deps: BotDeps,
 	sessionId: string,
 	input: Parameters<DsiClient['prompt']>[1]
 ): Promise<void> {
+	deps.ownership?.claim(sessionId);
 	try {
-		await deps.client.prompt(sessionId, input);
-	} catch (err) {
-		const busy = busyLine(err);
-		if (busy) {
-			await replyText(deps, busy);
-			return;
+		try {
+			await deps.client.prompt(sessionId, input);
+		} catch (err) {
+			const busy = busyLine(err);
+			if (busy) {
+				await replyText(deps, busy);
+				return;
+			}
+			throw err;
 		}
-		throw err;
+		await (deps.stream ?? streamReply)({ client: deps.client, sessionId, out: deps.out });
+	} finally {
+		deps.ownership?.release(sessionId);
 	}
-	await (deps.stream ?? streamReply)({ client: deps.client, sessionId, out: deps.out });
+}
+
+/** The mapped sessions the watcher polls: every chat's live session, once (a chat with no session yet is not a session). */
+export function mappedSessions(map: ChatMap, ownership: TurnOwnership): Array<{ sessionId: string; owned: () => boolean }> {
+	const out: Array<{ sessionId: string; owned: () => boolean }> = [];
+	for (const rec of Object.values(map)) {
+		const id = rec.sessionId;
+		if (id !== null && !out.some((s) => s.sessionId === id)) out.push({ sessionId: id, owned: () => ownership.isOwned(id) });
+	}
+	return out;
+}
+
+/**
+ * The foreign-turn strategy (ADR-0101 D7): a turn the local prompt path did not start on one of
+ * my mapped sessions is streamed — with the ordinary strategy — to EVERY chat mapped to that
+ * session (two chats → both; V1 accepts). Re-reads the map per turn, so /new between turns is honoured.
+ */
+export function foreignTurnStrategy(deps: {
+	client: Pick<DsiClient, 'turn' | 'events'>;
+	map: ChatMap;
+	stream?: typeof streamReply;
+	makeOut: (chatId: number) => TelegramOut;
+	log?: (line: string) => void;
+}): (sessionId: string) => Promise<void> {
+	const stream = deps.stream ?? streamReply;
+	const log = deps.log ?? console.error;
+	return async (sessionId) => {
+		for (const chatId of reverseLookup(deps.map, sessionId)) {
+			try {
+				await stream({ client: deps.client, sessionId, out: deps.makeOut(chatId) });
+			} catch (err) {
+				log(`[telegram-bot] streaming a foreign turn on ${sessionId} to chat ${chatId} failed: ${err instanceof Error ? err.message : String(err)}`);
+			}
+		}
+	};
+}
+
+/** Start the turn watcher of one bot process (ADR-0101 D7); `intervalMs` is the R4 seam. */
+export function startTurnWatcher(deps: {
+	client: Pick<DsiClient, 'turn' | 'events'>;
+	map: ChatMap;
+	ownership: TurnOwnership;
+	strategy: (sessionId: string) => Promise<void>;
+	intervalMs?: number;
+}): TurnWatcher {
+	return createTurnWatcher({
+		client: deps.client,
+		sessions: () => mappedSessions(deps.map, deps.ownership),
+		onForeignTurn: deps.strategy,
+		...(deps.intervalMs === undefined ? {} : { intervalMs: deps.intervalMs })
+	});
 }
 
 /** `/skills` — the single door (ADR-0092 D4-D8): lazy session, catalog per invocation, list or run. */
@@ -285,15 +385,49 @@ async function skillsCommand(deps: BotDeps, arg: string): Promise<void> {
 	await promptAndStream(deps, sessionId, { text: `/${skill.name}${rest.length > 0 ? ` ${rest.join(' ')}` : ''}` });
 }
 
+/* ===================== ADR-0100 D5 — @mention routing in a shared group ===================== */
+
+/** `Wharsojo (@wharsojo)` — who a group message is from. */
+export function senderLabel(u: Pick<BotUpdate, 'from'>): string {
+	const name = u.from.first_name ?? '';
+	const at = u.from.username === undefined ? '' : ` (@${u.from.username})`;
+	return name.length > 0 || at.length > 0 ? `${name}${at}` : `Telegram user ${u.from.id}`;
+}
+
+/** What a GROUP message becomes in the agent's session: one line of who and where, then the text. */
+export function groupPromptText(u: Pick<BotUpdate, 'from' | 'chat'>, text: string): string {
+	return `From ${senderLabel(u)} in the Telegram group "${u.chat.title ?? `chat ${u.chat.id}`}" (sender id ${u.from.id}):\n${text}`;
+}
+
 /** Pure router: one update → zero or more DSI calls → zero or more replies. */
 export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<void> {
-	if (!deps.settings.allowUserIds.includes(update.from.id)) {
+	const isGroup = deps.chatId < 0;
+	const raw = (update.text ?? update.caption ?? '').trim();
+	const isCommand = raw.startsWith('/');
+	// ADR-0100 D5 — the three group rules: no leading @ → EVERY bot answers; @me → only I answer;
+	// any other leading @name (another bot, a human, unknown) → nobody here answers.
+	let groupText: string | undefined;
+	const allowed = deps.settings.allowUserIds.includes(update.from.id);
+	if (isGroup && deps.group !== undefined && !isCommand) {
+		const route = routeGroupMessage(raw, deps.group.me);
+		if (route.kind === 'other') return;
+		if (!allowed) {
+			if (route.kind === 'plain') return; // a stranger's plain group message gets silence, not spam
+			await replyText(deps, NOT_AUTHORIZED);
+			return;
+		}
+		if (route.kind === 'mine' && route.prompt.length === 0 && update.photo === undefined && update.document === undefined) {
+			await replyText(deps, `say something after @${deps.group.me}`);
+			return;
+		}
+		groupText = route.kind === 'mine' ? route.prompt : raw;
+	} else if (!allowed) {
 		await replyText(deps, NOT_AUTHORIZED);
 		return;
 	}
+	if (isGroup && raw.length === 0 && update.photo === undefined && update.document === undefined) return;
 	const { client, map } = deps;
 	const rec = get(map, deps.chatId);
-	const raw = (update.text ?? update.caption ?? '').trim();
 	const hasMedia = update.photo !== undefined || update.document !== undefined;
 
 	if (raw.startsWith('/')) {
@@ -379,7 +513,7 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 	}
 
 	let images: Parameters<DsiClient['prompt']>[1]['images'] = [];
-	let text = raw;
+	let text = groupText === undefined ? raw : groupPromptText(update, groupText);
 	if (hasMedia) {
 		const photoSizes = update.photo ?? [];
 		const shaped = await shapeAttachments({
@@ -392,7 +526,7 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 						fileSize: update.document.file_size
 					}
 				: undefined,
-			caption: raw,
+			caption: text, // the ROUTED text (ADR-0100 D5: a mention's prompt, not the whole caption)
 			client,
 			sessionId,
 			load: deps.load
@@ -428,8 +562,8 @@ export async function pushCommandMenu(api: MenuApi, log: (line: string) => void 
 export function toBotUpdate(ctx: Context & { msg?: Record<string, unknown> }): BotUpdate | null {
 	const msg = ctx.msg as
 		| {
-				from?: { id: number };
-				chat: { id: number };
+				from?: { id: number; username?: string; first_name?: string };
+				chat: { id: number; title?: string };
 				text?: string;
 				caption?: string;
 				photo?: Array<{ file_id: string }>;
@@ -438,8 +572,8 @@ export function toBotUpdate(ctx: Context & { msg?: Record<string, unknown> }): B
 		| undefined;
 	if (!msg || !msg.from) return null;
 	return {
-		from: { id: msg.from.id },
-		chat: { id: msg.chat.id },
+		from: { id: msg.from.id, ...(msg.from.username === undefined ? {} : { username: msg.from.username }), ...(msg.from.first_name === undefined ? {} : { first_name: msg.from.first_name }) },
+		chat: { id: msg.chat.id, ...(msg.chat.title === undefined ? {} : { title: msg.chat.title }) },
 		...(msg.text === undefined ? {} : { text: msg.text }),
 		...(msg.caption === undefined ? {} : { caption: msg.caption }),
 		...(msg.photo === undefined ? {} : { photo: msg.photo }),
@@ -457,6 +591,25 @@ export function telegramMediaLoader(bot: Bot, token: string): TelegramMediaLoade
 		const bytes = Buffer.from(await res.arrayBuffer());
 		return { bytes, size: file.file_size ?? bytes.length };
 	};
+}
+
+/**
+ * Every declared bot's Telegram username, asked from Telegram with that bot's own token
+ * (ADR-0100 D5). Best effort and never fatal: a bot Telegram will not name is simply absent.
+ */
+export async function resolveBotUsernames(bots: readonly BotSpec[], getMe: (botToken: string) => Promise<{ username?: string; id?: number }>): Promise<Record<string, Peer>> {
+	const out: Record<string, Peer> = {};
+	await Promise.all(
+		bots.map(async (b) => {
+			try {
+				const me = await getMe(b.botToken);
+				if (me.username !== undefined && me.username.length > 0) out[b.name] = { name: b.name, username: me.username, ...(me.id === undefined ? {} : { id: me.id }) };
+			} catch {
+				/* absent */
+			}
+		})
+	);
+	return out;
 }
 
 /** Boot: clear error line + exit 1 on a missing/half telegram section — no crash loop. */
@@ -516,6 +669,29 @@ export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly 
 
 	const bot = new Bot(settings.botToken);
 	const load = telegramMediaLoader(bot, settings.botToken);
+	// ADR-0101 D7: every turn on my mapped sessions is streamed to its chat, whoever started it
+	// (a dispatch steer, a report-back). promptAndStream owns its own turns; the watcher streams the rest.
+	const ownership = createTurnOwnership();
+	const watcher = startTurnWatcher({
+		client,
+		map,
+		ownership,
+		strategy: foreignTurnStrategy({ client, map, makeOut: (chatId) => createTelegramOut(bot.api, chatId) })
+	});
+	// ADR-0100 D5: who is who on Telegram. Every declared bot's username is asked from Telegram itself
+	// with that bot's own token (best effort, once) — no file, nothing remembered, nothing to go stale.
+	const identities = await resolveBotUsernames(settings.bots, (t) => new Bot(t).api.getMe());
+	const me = identities[ident.name]?.username;
+	// ADR-0100 D5: who is who on Telegram — asked from Telegram with each bot's own token; no file, nothing remembered.
+	const group: BotDeps['group'] =
+		me === undefined
+			? undefined
+			: { me, peers: Object.values(identities).filter((p) => p.name !== ident.name).map((p) => p.username) };
+	console.log(
+		me === undefined
+			? '[telegram-bot] group mentions off (Telegram did not name this bot)'
+				: `[telegram-bot] group mentions on: me @${me}${group!.peers.length > 0 ? `; other bots ${group!.peers.map((p) => `@${p}`).join(' ')}` : ''} — a plain message is answered by every bot, an @mention by the named bot only`
+	);
 	await pushCommandMenu(bot.api); // ADR-0092 D1 — before the first poll, never fatal
 
 	bot.on('message', async (ctx) => {
@@ -523,7 +699,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly 
 		if (!update) return;
 		const chatId = update.chat.id;
 		const out: TelegramOut = createTelegramOut(ctx.api, chatId);
-		const deps: BotDeps = { settings, client, map, save, chatId, out, load };
+		const deps: BotDeps = { settings, client, map, save, chatId, out, load, ownership, ...(group === undefined ? {} : { group }) };
 		try {
 			await routeUpdate(update, deps);
 		} catch (err) {
@@ -533,10 +709,19 @@ export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly 
 	});
 
 	bot.catch((err) => console.error('[telegram-bot] bot error:', err));
+
+	watcher.start();
+	const watched = mappedSessions(map, ownership).length;
+	console.log(`[telegram-bot] turn watcher on: ${watched} mapped session${watched === 1 ? '' : 's'} — every turn on them is streamed, whoever started it (ADR-0101 D7)`);
 	console.log(`[telegram-bot] bridging Telegram → ${baseUrl} (${ident.label}; chats: ${chatMapPath}; ${statusLine})`);
-	await bot.start({
-		onStart: () => console.log('[telegram-bot] long-polling — send /id to any chat to see your id')
-	});
+	try {
+		await bot.start({
+			onStart: () => console.log('[telegram-bot] long-polling — send /id to any chat to see your id')
+		});
+	} finally {
+		// bot.start() resolves when grammY stops (SIGINT/SIGTERM): the watcher stops with the bot.
+		await watcher.stop();
+	}
 }
 
 const isMain = (() => {

@@ -12,6 +12,9 @@ importers:
 
   .:
     dependencies:
+      '@deepseek-insight/chat-bridge':
+        specifier: workspace:^
+        version: link:packages/chat-bridge
       '@deepseek-insight/container-base':
         specifier: ^0.3.4
         version: 0.3.4(html-to-image@1.11.13)(svelte@5.56.10)
@@ -125,6 +128,9 @@ importers:
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.4
+      publint:
+        specifier: ^0.3.25
+        version: 0.3.25
       typescript:
         specifier: ^6.0.3
         version: 6.0.3

@@ -1,25 +1,35 @@
 {
   "name": "@deepseek-insight/chat-bridge",
   "version": "0.1.0",
-  "description": "The platform-neutral half of the floor's chat bots (ADR-0098 D1): typed /api/dsh/* client, chat map, turn loop, slot arithmetic, status listener and floor planners. Workspace-only this spec — never published; both bots import its TypeScript source.",
+  "description": "The platform-neutral half of the floor's chat bots (ADR-0098 D1): typed /api/dsh/* client, chat map, turn loop, slot arithmetic, status listener and floor planners. Ships COMPILED (./*.js from dist/) for the plain-Node launcher (ADR-0102 D1) and as TypeScript SOURCE (./*.ts from src/) for the bots, which bundle it at build.",
   "type": "module",
-  "private": true,
   "engines": {
     "node": ">=22.19"
   },
   "exports": {
-    "./*.ts": "./src/*.ts"
+    "./*.ts": "./src/*.ts",
+    "./*.js": "./dist/*.js"
   },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "RELEASE.md"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "test": "pnpm run build && vitest run",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "prepack": "pnpm run build",
+    "prepublishOnly": "pnpm typecheck && pnpm test && pnpm lint:package",
+    "lint:package": "publint"
   },
   "dependencies": {
     "yaml": "^2.9.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "publint": "^0.3.25",
     "typescript": "^6.0.3",
     "vitest": "^4.1.9"
   }

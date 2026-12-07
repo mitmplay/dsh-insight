@@ -3,22 +3,41 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { parse } from 'yaml';
+// The REAL parser, from dist/ — the thing the launcher loads (ADR-0102 D1; R4: never an alias to src/).
+import { parseBots } from '@deepseek-insight/chat-bridge/bots-config.js';
 import {
 	TELEGRAM_BOT_PKG,
 	ensureTelegramBot,
-	missingTelegramKeys,
+	parseTg,
 	planTelegramDoor,
+	readTelegramBots,
 	startTelegramBot,
 	telegramSettingsWarning
 } from '../../bin/lib/telegram-door.mjs';
 
-const GOOD = 'telegram:\n  botToken: "1:abc"\n  allowUserIds: [42]\n  token: deadbeef\n';
+// The amended shape (ADR-0100 D1/D2): a bridge token and a bots[] list — two bots, in this order.
+const GOOD = [
+	'telegram:',
+	'  token: deadbeef',
+	'  bots:',
+	'    - name: relaywizard-bot',
+	'      botToken: "1:aaa"',
+	'      allowUserIds: [42]',
+	'    - name: whezagl-bot',
+	'      botToken: "2:bbb"',
+	'      allowUserIds: [7, 42]',
+].join('\n');
+// The retired flat shape — what the door used to call complete.
+const FLAT = 'telegram:\n  botToken: "1:abc"\n  allowUserIds: [42]\n  token: deadbeef\n';
+const NAMES = ['relaywizard-bot', 'whezagl-bot'];
 const bin = join(import.meta.dirname, '..', '..', 'bin', 'dsi.mjs');
+const doorSrc = readFileSync(join(import.meta.dirname, '..', '..', 'bin', 'lib', 'telegram-door.mjs'), 'utf8');
 
 /** Fake shell: records every call; answers `command -v` from `onPath` (only after
  *  an `npm i -g` call when revealOnInstall is set — a fresh install reveals the bin),
- *  everything else exit 0. */
-function fakeSh(onPath: string | null, { revealOnInstall = false } = {}) {
+ *  `dsi-telegram on --bot <name>` from `onExit` (default 0), everything else exit 0. */
+function fakeSh(onPath: string | null, { revealOnInstall = false, onExit = {} as Record<string, number> } = {}) {
 	const calls: Array<{ args: string[]; opts: any }> = [];
 	let visible = !revealOnInstall;
 	const sh = (args: string[], opts: any = {}) => {
@@ -27,38 +46,78 @@ function fakeSh(onPath: string | null, { revealOnInstall = false } = {}) {
 		if (args[0] === '-c' && args[1] === 'command -v dsi-telegram') {
 			return onPath && visible ? { status: 0, stdout: onPath + '\n' } : { status: 1, stdout: '' };
 		}
+		const m = /^dsi-telegram on --bot '([a-z0-9-]+)'$/.exec(String(args[1]));
+		if (m) return { status: onExit[m[1]] ?? 0, stdout: '' };
 		return { status: 0, stdout: '' };
 	};
-	return { sh, calls };
+	const ons = () => calls.filter((c) => String(c.args[1]).startsWith('dsi-telegram on'));
+	return { sh, calls, ons };
 }
 
-describe('missingTelegramKeys / planTelegramDoor — pure over the settings text (D7)', () => {
-	it('a complete telegram: section → nothing missing', () => {
-		expect(missingTelegramKeys(GOOD)).toEqual([]);
+function settingsWith(text: string) {
+	const dir = mkdtempSync(join(tmpdir(), 'tg-door-'));
+	const settingsPath = join(dir, 'settings.yaml');
+	writeFileSync(settingsPath, text);
+	return settingsPath;
+}
+
+describe('the fixture is the REAL shape — carry-forward #2 (the door\'s tests run the real parser)', () => {
+	it('parseBots(parse(GOOD), telegram) names the two declared bots in order', () => {
+		expect(parseBots(parse(GOOD) as Record<string, unknown>, 'telegram').map((b) => b.name)).toEqual(NAMES);
 	});
 
-	it('absent section, empty strings and empty lists each name their key', () => {
-		expect(missingTelegramKeys('')).toEqual(['botToken', 'allowUserIds', 'token']);
-		expect(missingTelegramKeys('telegram:\n  botToken: ""\n  allowUserIds: []\n  token: x\n')).toEqual(['botToken', 'allowUserIds']);
-		expect(missingTelegramKeys('dsh:\n  authToken: t\n')).toEqual(['botToken', 'allowUserIds', 'token']);
-	});
-
-	it('the plan installs only when the bin is missing and starts only when the settings are complete', () => {
-		expect(planTelegramDoor({ settingsText: GOOD, binPath: '/usr/local/bin/dsi-telegram' })).toEqual({ install: false, start: true, missing: [] });
-		expect(planTelegramDoor({ settingsText: GOOD, binPath: null })).toEqual({ install: true, start: true, missing: [] });
-		expect(planTelegramDoor({ settingsText: 'telegram:\n  botToken: ""\n', binPath: null })).toEqual({ install: true, start: false, missing: ['botToken', 'allowUserIds', 'token'] });
-	});
-
-	it('the warning names the missing keys, the file and the fix', () => {
-		const w = telegramSettingsWarning(['allowUserIds'], '/home/op/.dsi/settings.yaml');
-		expect(w).toContain('/home/op/.dsi/settings.yaml');
-		expect(w).toContain('allowUserIds missing or empty');
-		expect(w).toContain('dsi-telegram on');
-		expect(w.split('\n')).toHaveLength(3);
+	it('the retired flat shape is NOT complete — the real parser throws', () => {
+		expect(() => parseBots(parse(FLAT) as Record<string, unknown>, 'telegram')).toThrow(/no bots list/);
 	});
 });
 
-describe('ensureTelegramBot — install only when the bin is missing', () => {
+describe('readTelegramBots / planTelegramDoor / parseTg — pure over the settings text (D7, D1)', () => {
+	it('declared bots come back in order; a flat block is an error quoting the parser', () => {
+		expect(readTelegramBots(GOOD)).toEqual({ bots: NAMES });
+		const flat = readTelegramBots(FLAT);
+		expect('error' in flat).toBe(true);
+		expect((flat as { error: string }).error).toContain('bots');
+	});
+
+	it('an invalid YAML text is an error too, never a throw', () => {
+		const r = readTelegramBots('telegram: [unclosed');
+		expect('error' in r).toBe(true);
+		expect((r as { error: string }).error).toMatch(/not valid YAML/);
+	});
+
+	it('the plan installs only when the bin is missing; starts on good settings; refuses on a parser error or an undeclared name', () => {
+		expect(planTelegramDoor({ settingsText: GOOD, binPath: '/usr/local/bin/dsi-telegram' })).toEqual({ install: false, start: true, bots: NAMES, only: null, error: null });
+		expect(planTelegramDoor({ settingsText: GOOD, binPath: null, only: 'whezagl-bot' })).toEqual({ install: true, start: true, bots: NAMES, only: 'whezagl-bot', error: null });
+		const bad = planTelegramDoor({ settingsText: FLAT, binPath: null });
+		expect(bad.start).toBe(false);
+		expect(bad.install).toBe(true);
+		expect(bad.error).toMatch(/no bots list/);
+		const ghost = planTelegramDoor({ settingsText: GOOD, binPath: null, only: 'ghost' });
+		expect(ghost.start).toBe(false);
+		expect(ghost.error).toBe('no bot named "ghost" is declared — declared: relaywizard-bot, whezagl-bot');
+		expect(planTelegramDoor({ settingsText: GOOD, binPath: null, only: '' }).start).toBe(false); // --tg= is undeclared, never "all"
+	});
+
+	it('the warning is two lines: the parser\'s own message with the path, then the named spelling to run', () => {
+		const w = telegramSettingsWarning('telegram has no bots list — wrap the block in bots:', '/home/op/.dsi/settings.yaml');
+		const lines = w.split('\n');
+		expect(lines).toHaveLength(2);
+		expect(lines[0]).toBe('dsi dsh: --tg — /home/op/.dsi/settings.yaml: telegram has no bots list — wrap the block in bots: — the bot is NOT started');
+		expect(lines[1]).toContain('dsi-telegram on --bot <name>');
+		expect(w).not.toContain('botToken');
+	});
+
+	it('(h) parseTg table: bare = every bot, --tg=<v> = that one, --tg= is empty (= undeclared), nothing = off, a value beats a bare flag', () => {
+		expect(parseTg(['--tg'])).toEqual({ flag: true, only: null });
+		expect(parseTg(['--dev', '--tg=ops', '--port', '3180'])).toEqual({ flag: true, only: 'ops' });
+		expect(parseTg(['--tg='])).toEqual({ flag: true, only: '' });
+		expect(parseTg(['--dev', '--ov'])).toEqual({ flag: false, only: null });
+		expect(parseTg(['--tg', '--tg=x'])).toEqual({ flag: true, only: 'x' });
+		expect(parseTg(['--tg=a', '--tg=b'])).toEqual({ flag: true, only: 'b' }); // the last value wins
+	});
+});
+
+describe('ensureTelegramBot — install only when the bin is missing (D7, unchanged)', () => {
 	it('bin on PATH → no npm call', () => {
 		const f = fakeSh('/opt/bin/dsi-telegram');
 		const lines: string[] = [];
@@ -80,7 +139,7 @@ describe('ensureTelegramBot — install only when the bin is missing', () => {
 		expect(lines[0]).toContain('installing it globally');
 	});
 
-	it('a failed install is one loud line, never a throw', () => {
+	it('a failed install is one loud line, never a throw — and its hint names the bot (--bot)', () => {
 		const f = fakeSh(null);
 		const sh = (args: string[], opts: any = {}) => (String(args[1]).startsWith('npm i -g') ? { status: 1, stdout: '' } : f.sh(args, opts));
 		const lines: string[] = [];
@@ -89,76 +148,137 @@ describe('ensureTelegramBot — install only when the bin is missing', () => {
 		expect(r.ranInstall).toBe(true);
 		expect(lines).toHaveLength(2);
 		expect(lines[1]).toContain('failed (exit 1)');
+		expect(lines[1]).toContain('dsi-telegram on --bot <name>');
 	});
 });
 
-describe('startTelegramBot — the floor stamp is the upstream (ADR-0091 D3)', () => {
-	it('complete settings → `dsi-telegram on` with DSI_UI = this floor, inherited stdio', () => {
-		const dir = mkdtempSync(join(tmpdir(), 'tg-door-'));
-		const settingsPath = join(dir, 'settings.yaml');
-		writeFileSync(settingsPath, GOOD);
-		const f = fakeSh('/usr/local/bin/dsi-telegram');
-		const r = startTelegramBot({ uiPort: '5174', settingsPath, env: { HOME: '/home/op' }, sh: f.sh, log: () => {} });
-		const on = f.calls.find((c) => c.args[1] === 'dsi-telegram on');
-		expect(on?.opts).toEqual({ env: { HOME: '/home/op', DSI_UI: 'http://127.0.0.1:5174' } });
-		expect(r).toBe('started');
-	});
-
-	it('incomplete settings → the warning, no `on` call, verdict warned', () => {
-		const dir = mkdtempSync(join(tmpdir(), 'tg-door-'));
-		const settingsPath = join(dir, 'settings.yaml');
-		writeFileSync(settingsPath, 'telegram:\n  botToken: "1:abc"\n');
+describe('startTelegramBot — every declared bot by name, the floor stamp as upstream (ADR-0102 D2/D3/D4, ADR-0091 D3)', () => {
+	it('(a) bare --tg → one `on --bot <name>` per declared bot, in declared order, each with DSI_UI = this floor', () => {
 		const f = fakeSh('/usr/local/bin/dsi-telegram');
 		const lines: string[] = [];
-		const r = startTelegramBot({ uiPort: '5174', settingsPath, sh: f.sh, log: (l) => lines.push(l) });
-		expect(r).toBe('warned');
-		expect(f.calls.some((c) => c.args[1] === 'dsi-telegram on')).toBe(false);
-		expect(lines[0]).toContain('(allowUserIds, token missing or empty)');
-		expect(lines[0]).not.toMatch(/\((botToken|.*botToken)/); // the complete key is not named in the missing list
+		const r = startTelegramBot({ uiPort: '5174', settingsPath: settingsWith(GOOD), env: { HOME: '/home/op' }, sh: f.sh, log: (l) => lines.push(l) });
+		expect(f.ons().map((c) => c.args[1])).toEqual(["dsi-telegram on --bot 'relaywizard-bot'", "dsi-telegram on --bot 'whezagl-bot'"]);
+		for (const c of f.ons()) expect(c.opts).toEqual({ env: { HOME: '/home/op', DSI_UI: 'http://127.0.0.1:5174' } });
+		expect(r).toEqual({ verdicts: [{ bot: 'relaywizard-bot', verdict: 'started' }, { bot: 'whezagl-bot', verdict: 'started' }] });
+		// (BC-10) the announce precedes the first spawn and names every bot plus the --tg=<name> spelling
+		expect(lines).toHaveLength(1);
+		expect(lines[0]).toBe('dsi dsh: --tg — starting 2 bot(s) for this floor: relaywizard-bot, whezagl-bot — one only: --tg=<name>; stop one: dsi-telegram off --bot <name>');
 	});
 
-	it('page not up / bin missing → not started, each with its own line', () => {
-		const dir = mkdtempSync(join(tmpdir(), 'tg-door-'));
-		const settingsPath = join(dir, 'settings.yaml');
-		writeFileSync(settingsPath, GOOD);
-		const a: string[] = [];
-		expect(startTelegramBot({ uiPort: '5174', settingsPath, sh: fakeSh('/x/dsi-telegram').sh, log: (l) => a.push(l), pageUp: false })).toBe('no-page');
-		const b: string[] = [];
-		expect(startTelegramBot({ uiPort: '5174', settingsPath, sh: fakeSh(null).sh, log: (l) => b.push(l) })).toBe('no-bin');
-		expect(a[0]).toContain('did not answer in time');
-		expect(b[0]).toContain('not on PATH');
+	it('(b) flat block → warned, zero on calls, the warning quotes the parser (names bots, never names botToken as missing)', () => {
+		const f = fakeSh('/usr/local/bin/dsi-telegram');
+		const lines: string[] = [];
+		const r = startTelegramBot({ uiPort: '5174', settingsPath: settingsWith(FLAT), sh: f.sh, log: (l) => lines.push(l) });
+		expect(r).toBe('warned');
+		expect(f.ons()).toHaveLength(0);
+		expect(lines).toHaveLength(1);
+		expect(lines[0]).toContain('no bots list');
+		expect(lines[0]).toContain('the bot is NOT started');
+		expect(lines[0]).not.toMatch(/botToken[^\n]*(missing|empty)/);
+		// the parser's own 6 lines (its header + the 5-line YAML to add) ride verbatim, then the fix line
+		expect(lines[0].split('\n')).toHaveLength(7);
+	});
+
+	it('(c) --tg=<declared name> → exactly one call, for that bot', () => {
+		const f = fakeSh('/usr/local/bin/dsi-telegram');
+		const lines: string[] = [];
+		const r = startTelegramBot({ uiPort: '5175', settingsPath: settingsWith(GOOD), sh: f.sh, log: (l) => lines.push(l), only: 'whezagl-bot' });
+		expect(f.ons().map((c) => c.args[1])).toEqual(["dsi-telegram on --bot 'whezagl-bot'"]);
+		expect(r).toEqual({ verdicts: [{ bot: 'whezagl-bot', verdict: 'started' }] });
+		expect(lines[0]).toContain('starting 1 bot(s) for this floor: whezagl-bot');
+	});
+
+	it('(d) --tg=ghost → unknown, zero calls, one line listing every declared name — before any spawn', () => {
+		const f = fakeSh('/usr/local/bin/dsi-telegram');
+		const lines: string[] = [];
+		const r = startTelegramBot({ uiPort: '5174', settingsPath: settingsWith(GOOD), sh: f.sh, log: (l) => lines.push(l), only: 'ghost' });
+		expect(r).toBe('unknown');
+		expect(f.ons()).toHaveLength(0);
+		expect(lines).toHaveLength(1);
+		expect(lines[0]).toBe('dsi dsh: --tg — no bot named "ghost" is declared — declared: relaywizard-bot, whezagl-bot — nothing started (one only: --tg=<name>)');
+		expect(startTelegramBot({ uiPort: '5174', settingsPath: settingsWith(GOOD), sh: f.sh, log: () => {}, only: '' })).toBe('unknown'); // --tg= is undeclared
+	});
+
+	it('(e) first bot refuses (exit 1), second starts → verdicts refused, started — both were called (BC-7)', () => {
+		const f = fakeSh('/usr/local/bin/dsi-telegram', { onExit: { 'relaywizard-bot': 1 } });
+		const r = startTelegramBot({ uiPort: '5174', settingsPath: settingsWith(GOOD), sh: f.sh, log: () => {} });
+		expect(f.ons()).toHaveLength(2);
+		expect(r).toEqual({ verdicts: [{ bot: 'relaywizard-bot', verdict: 'refused' }, { bot: 'whezagl-bot', verdict: 'started' }] });
+	});
+
+	it('(f) page not up → no-page, zero calls, the hint names --bot', () => {
+		const f = fakeSh('/usr/local/bin/dsi-telegram');
+		const lines: string[] = [];
+		const r = startTelegramBot({ uiPort: '5174', settingsPath: settingsWith(GOOD), sh: f.sh, log: (l) => lines.push(l), pageUp: false });
+		expect(r).toBe('no-page');
+		expect(f.ons()).toHaveLength(0);
+		expect(lines[0]).toContain('did not answer in time');
+		expect(lines[0]).toContain('dsi-telegram on --bot <name>');
+	});
+
+	it('(g) bin missing → no-bin, zero calls', () => {
+		const f = fakeSh(null);
+		const lines: string[] = [];
+		expect(startTelegramBot({ uiPort: '5174', settingsPath: settingsWith(GOOD), sh: f.sh, log: (l) => lines.push(l) })).toBe('no-bin');
+		expect(f.ons()).toHaveLength(0);
+		expect(lines[0]).toContain('not on PATH');
+	});
+
+	it('(j) a declared name carrying a quote is refused before any shell — the parser rejects it, zero sh calls', () => {
+		const f = fakeSh('/usr/local/bin/dsi-telegram');
+		const evil = GOOD.replace('name: whezagl-bot', "name: \"ev'il; rm -rf /\"");
+		const lines: string[] = [];
+		const r = startTelegramBot({ uiPort: '5174', settingsPath: settingsWith(evil), sh: f.sh, log: (l) => lines.push(l) });
+		expect(r).toBe('warned');
+		expect(f.ons()).toHaveLength(0);
+		expect(lines[0]).toMatch(/name must match/);
+		// and the door re-checks the name inside the loop, BEFORE the shell (R7)
+		const loop = doorSrc.slice(doorSrc.indexOf('for (const name of targets)'));
+		expect(loop.indexOf('DOOR_NAME_RE.test(name)')).toBeGreaterThan(-1);
+		expect(loop.indexOf('DOOR_NAME_RE.test(name)')).toBeLessThan(loop.indexOf("sh(['-c', \"dsi-telegram on --bot '"));
+	});
+
+	it('(i) BC-4 — the module names no settings key and no bare command', () => {
+		expect(doorSrc).not.toContain('botToken');
+		expect(doorSrc).not.toContain('allowUserIds');
+		expect(doorSrc).not.toMatch(/'dsi-telegram on'(?! --bot)/);
+		for (const m of doorSrc.matchAll(/dsi-telegram on/g)) expect(doorSrc.slice(m.index, m.index + 24)).toMatch(/^dsi-telegram on --bot/);
+		expect(doorSrc).not.toMatch(/\b[45]\d90\b/); // no typed port
 	});
 });
 
-describe('launcher wiring — --tg in both branches (ADR-0093 D7)', () => {
-	it('imports the module, not a copy', () => {
-		const src = readFileSync(bin, 'utf8');
-		expect(src).toMatch(/import \{ ensureTelegramBot, startTelegramBot \} from '\.\/lib\/telegram-door\.mjs'/);
+describe('launcher wiring — --tg / --tg=<name> in both branches (ADR-0093 D7, ADR-0102 D3)', () => {
+	const src = readFileSync(bin, 'utf8');
+
+	it('imports the module (with parseTg), not a copy', () => {
+		expect(src).toMatch(/import \{ ensureTelegramBot, startTelegramBot, parseTg \} from '\.\/lib\/telegram-door\.mjs'/);
+		expect(src).not.toContain("rest.includes('--tg')");
 	});
 
-	it('the --sync branch and the web branch both read --tg, install early, and start after the page listens', () => {
-		const src = readFileSync(bin, 'utf8');
+	it('the --sync branch parses via parseTg, installs early, and threads flag + name through runSyncedPair', () => {
 		const syncBranch = src.slice(src.indexOf("if (flag === '--sync')"), src.indexOf("else if (flag === '--plugin'"));
-		expect(syncBranch).toContain("rest.includes('--tg')");
-		expect(syncBranch.indexOf('if (withTg) ensureTelegramBot()')).toBeLessThan(syncBranch.indexOf('runSyncedPair('));
-		expect(syncBranch).toMatch(/telegram: withTg/);
-		const webBranch = src.slice(src.indexOf("if (command === 'web')"));
-		expect(webBranch).toContain("rest.includes('--tg')");
-		expect(webBranch).toContain("arg !== '--tg'");
-		expect(webBranch.indexOf('if (withTg) ensureTelegramBot()')).toBeLessThan(webBranch.indexOf('startDsiServer()'));
-		expect(webBranch).toContain('startTelegramBot(');
+		expect(syncBranch).toContain('const tg = parseTg(rest)');
+		expect(syncBranch.indexOf('if (tg.flag) ensureTelegramBot()')).toBeLessThan(syncBranch.indexOf('runSyncedPair('));
+		expect(syncBranch).toContain('telegram: tg.flag, telegramOnly: tg.only');
 	});
 
-	it('runSyncedPair starts the bot only after the UI port answers', () => {
-		const src = readFileSync(bin, 'utf8');
+	it('runSyncedPair starts the bot(s) only after the UI port answers, passing the name', () => {
 		const pair = src.slice(src.indexOf('async function runSyncedPair'), src.indexOf('async function killOrphans'));
-		expect(pair).toMatch(/waitPortListening\(uiPort, [\d_]+\)\.then\(\(up\) => startTelegramBot\(\{ uiPort, pageUp: up \}\)\)/);
+		expect(pair).toMatch(/waitPortListening\(uiPort, [\d_]+\)\.then\(\(up\) => startTelegramBot\(\{ uiPort, pageUp: up, only: opts\.telegramOnly \}\)\)/);
+		expect(pair).toContain('if (opts.telegram === true)');
 	});
 
-	it('--tg never reaches the host: parseDevArg strips it beside --zai/--ov; USAGE names it', () => {
-		const dev = readFileSync(join(import.meta.dirname, '..', '..', 'bin', 'lib', 'dev-mode.mjs'), 'utf8');
-		expect(dev).toMatch(/arg === '--zai' \|\| arg === '--ov' \|\| arg === '--tg'/);
-		const src = readFileSync(bin, 'utf8');
-		expect(src).toMatch(/'\s*--tg\s+install the Telegram bot package/);
+	it('the web branch: same parseTg, --tg=<name> admitted by the unknown-flag filter, name passed through', () => {
+		const webBranch = src.slice(src.indexOf("if (command === 'web')"));
+		expect(webBranch).toContain('const tg = parseTg(rest)');
+		expect(webBranch).toContain("arg !== '--tg' && !arg.startsWith('--tg=')");
+		expect(webBranch.indexOf('if (tg.flag) ensureTelegramBot()')).toBeLessThan(webBranch.indexOf('startDsiServer()'));
+		expect(webBranch).toContain('startTelegramBot({ uiPort, pageUp: up, only: tg.only })');
+	});
+
+	it('USAGE names --tg[=<name>] and telegram.bots[]', () => {
+		expect(src).toMatch(/'\s*--tg\[=<name>\]'/);
+		expect(src).toContain('start every declared Telegram bot (or just <name>)');
+		expect(src).toContain('telegram.bots[]');
 	});
 });

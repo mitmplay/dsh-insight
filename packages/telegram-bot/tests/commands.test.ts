@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import { COMMANDS, menuCommands, unknownCommandHint } from '../src/commands.ts';
-import { formatSkillList, matchSkill, routeUpdate } from '../src/index.ts';
+import { formatSkillList, groupPromptText, matchSkill, routeUpdate, senderLabel } from '../src/index.ts';
 import {
 	NOT_AUTHORIZED,
 	NOTHING_TO_ANSWER,
@@ -12,8 +12,8 @@ import {
 	type BotUpdate,
 	readTelegramSettings
 } from '../src/index.ts';
-import type { streamReply } from '../src/reply-stream.ts';
 import { DEFAULT_CWD } from '@deepseek-insight/chat-bridge/chat-map.ts';
+import type { streamReply } from '../src/reply-stream.ts';
 import { DsiClientError, type DsiClient, type DsiEventsResult, type DsiSkillRow } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 
 function deps(over: Partial<BotDeps> = {}) {
@@ -467,5 +467,120 @@ describe('agentPreset on create (ADR-0100 D3)', () => {
 		expect(ops.out.sendMessage).toHaveBeenLastCalledWith('chat id: 7\nuser id: 7');
 		await routeUpdate(upd({ text: '/id' }), ops.d); // 42 is on default, not on ops
 		expect(ops.out.sendMessage).toHaveBeenLastCalledWith(NOT_AUTHORIZED);
+	});
+});
+
+describe('group chats — @mention routing (ADR-0100 D5)', () => {
+	const GROUP = { id: -1001234567890, title: 'Dsi' };
+	const DEF = { me: 'whezagl_bot', peers: ['Relaywizard_bot'] };
+	const OPS = { me: 'Relaywizard_bot', peers: ['whezagl_bot'] };
+	/** routeUpdate reads the chat from the bot's deps (main() sets it from the update). */
+	const g = (group: typeof DEF) => deps({ group, chatId: GROUP.id });
+	const HUMAN = { id: 42, username: 'wharsojo', first_name: 'Wharsojo' };
+	const gmsg = (o: Partial<BotUpdate> = {}) => upd({ from: HUMAN, chat: GROUP, ...o });
+	const FROM = 'From Wharsojo (@wharsojo) in the Telegram group "Dsi" (sender id 42):\n';
+
+	it('RULE 1 — a message with no @ is answered by EVERY bot, and each session sees who sent it and from where', async () => {
+		for (const group of [DEF, OPS]) {
+			const { d, client } = g(group);
+			await routeUpdate(gmsg({ text: 'hello team' }), d);
+			expect(client.prompt, group.me).toHaveBeenCalledTimes(1);
+			expect(client.prompt).toHaveBeenCalledWith('s-new', { text: FROM + 'hello team' });
+		}
+	});
+
+	it('RULE 2 — "@Relaywizard_bot reply with pong": Relaywizard answers (prompt without the mention); whezagl says nothing', async () => {
+		const ops = g(OPS);
+		await routeUpdate(gmsg({ text: '@Relaywizard_bot reply with pong' }), ops.d);
+		expect(ops.client.prompt).toHaveBeenCalledWith('s-new', { text: FROM + 'reply with pong' });
+		const def = g(DEF);
+		await routeUpdate(gmsg({ text: '@Relaywizard_bot reply with pong' }), def.d);
+		expect(replies(def.out)).toEqual([]);
+		for (const fn of Object.values(def.client)) expect(fn).not.toHaveBeenCalled();
+		expect(def.stream).not.toHaveBeenCalled();
+	});
+
+	it('RULE 3 — "@whezagl_bot who are you": whezagl answers; Relaywizard says nothing', async () => {
+		const def = g(DEF);
+		await routeUpdate(gmsg({ text: '@whezagl_bot who are you' }), def.d);
+		expect(def.client.prompt).toHaveBeenCalledWith('s-new', { text: FROM + 'who are you' });
+		const ops = g(OPS);
+		await routeUpdate(gmsg({ text: '@whezagl_bot who are you' }), ops.d);
+		for (const fn of Object.values(ops.client)) expect(fn).not.toHaveBeenCalled();
+		expect(replies(ops.out)).toEqual([]);
+	});
+
+	it('a leading @name that is neither bot (a human, unknown) → nobody answers', async () => {
+		for (const group of [DEF, OPS]) {
+			const { d, client, out } = g(group);
+			await routeUpdate(gmsg({ text: '@some_human coffee?' }), d);
+			await routeUpdate(gmsg({ text: '@some_other_bot status' }), d);
+			for (const fn of Object.values(client)) expect(fn).not.toHaveBeenCalled();
+			expect(replies(out)).toEqual([]);
+		}
+	});
+
+	it('@me with nothing after it gets one hint and no DSI call', async () => {
+		const { d, client, out } = g(OPS);
+		await routeUpdate(gmsg({ text: '@Relaywizard_bot' }), d);
+		expect(replies(out)).toEqual(['say something after @Relaywizard_bot']);
+		for (const fn of Object.values(client)) expect(fn).not.toHaveBeenCalled();
+	});
+
+	it('a stranger: a plain group message gets SILENCE; @me and /id keep the one fixed reply', async () => {
+		const { d, client, out } = g(DEF);
+		await routeUpdate(gmsg({ from: { id: 999 }, text: 'hello team' }), d);
+		expect(replies(out)).toEqual([]);
+		await routeUpdate(gmsg({ from: { id: 999 }, text: '@whezagl_bot do it' }), d);
+		await routeUpdate(gmsg({ from: { id: 999 }, text: '/id' }), d);
+		expect(replies(out)).toEqual([NOT_AUTHORIZED, NOT_AUTHORIZED]);
+		for (const fn of Object.values(client)) expect(fn).not.toHaveBeenCalled();
+	});
+
+	it('an empty message in a GROUP (a sticker) gets no reply; in a private chat it keeps today\'s line', async () => {
+		const { d, out } = g(DEF);
+		await routeUpdate(gmsg({}), d);
+		expect(replies(out)).toEqual([]);
+	});
+
+	it('/id in the group answers with the group id; commands are never treated as mentions', async () => {
+		const { d } = g(OPS);
+		await routeUpdate(gmsg({ text: '/id' }), d);
+		expect(d.out.sendMessage).toHaveBeenCalledWith(`chat id: ${GROUP.id}\nuser id: 42`);
+	});
+
+	it('private chats are unchanged: no "From" line, the whole text is the prompt (BC-4)', async () => {
+		const { d, client } = deps({ group: OPS, chatId: 7 });
+		await routeUpdate(upd({ text: 'hello' }), d);
+		expect(client.prompt).toHaveBeenCalledWith('s-new', { text: 'hello' });
+	});
+
+	it('no group info (Telegram did not name this bot) → a group message behaves exactly as before', async () => {
+		const { d, client } = deps({ chatId: GROUP.id });
+		await routeUpdate(gmsg({ text: '@Relaywizard_bot x' }), d);
+		expect(client.prompt).toHaveBeenCalledWith('s-new', { text: '@Relaywizard_bot x' });
+	});
+
+	it('a photo whose caption is "@Relaywizard_bot what is this" keeps the image and prompts with the rest', async () => {
+		const { d, client } = g(OPS);
+		await routeUpdate(gmsg({ caption: '@Relaywizard_bot what is this', photo: [{ file_id: 'f1' }] }), d);
+		const body = (client.prompt.mock.calls[0] as unknown[])[1] as { text: string; images?: unknown[] };
+		expect(body.text).toBe(FROM + 'what is this');
+		expect(body.images).toHaveLength(1);
+	});
+});
+
+describe('senderLabel / groupPromptText — the one line a session sees above a group message', () => {
+	it('name + username, name only, username only, neither', () => {
+		expect(senderLabel({ from: { id: 42, username: 'wharsojo', first_name: 'Wharsojo' } })).toBe('Wharsojo (@wharsojo)');
+		expect(senderLabel({ from: { id: 42, first_name: 'Wharsojo' } })).toBe('Wharsojo');
+		expect(senderLabel({ from: { id: 42, username: 'wharsojo' } })).toBe(' (@wharsojo)');
+		expect(senderLabel({ from: { id: 42 } })).toBe('Telegram user 42');
+	});
+
+	it('the line names the sender, the group title (or the chat id) and the sender id', () => {
+		const u = { from: { id: 42, username: 'wharsojo', first_name: 'Wharsojo' }, chat: { id: -100, title: 'Dsi' } };
+		expect(groupPromptText(u, 'hi')).toBe('From Wharsojo (@wharsojo) in the Telegram group "Dsi" (sender id 42):\nhi');
+		expect(groupPromptText({ ...u, chat: { id: -100 } }, 'hi')).toBe('From Wharsojo (@wharsojo) in the Telegram group "chat -100" (sender id 42):\nhi');
 	});
 });

@@ -58,7 +58,8 @@ describe('publish manifest (W2 2.1-T)', () => {
 		expect(paths).toContain('dist/index.js');
 		expect(paths).toContain('dist/floor-cli.js');
 		expect(paths.filter((p) => p.includes('chat-bridge')).sort()).toEqual(
-			['bots-config', 'chat-map', 'dsi-client', 'floor-plan', 'slot', 'status-listener', 'turn-loop'].map((m) => `dist/chat-bridge/src/${m}.js`)
+			// 8 since ADR-0101 D7 (2026-12-06): turn-watcher rides in every face's dist (lockstep, shared bridge)
+			['bots-config', 'chat-map', 'dsi-client', 'floor-plan', 'slot', 'status-listener', 'turn-loop', 'turn-watcher'].map((m) => `dist/chat-bridge/src/${m}.js`)
 		);
 		const compiled = readdirSync(join(PKG_DIR, 'dist')).filter((f) => f.endsWith('.js'));
 		for (const f of compiled) expect(paths, `pack list must contain dist/${f}`).toContain(`dist/${f}`);

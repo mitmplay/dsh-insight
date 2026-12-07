@@ -46,7 +46,12 @@ describe('dsi-whatsapp skill — three copies, one quoted description (W4 4.3-T,
 
 	it('the skill names the one command, both spellings, the QR handoff, and that the Telegram bot is never stopped', () => {
 		const { body } = frontmatter(COPIES['repo']!);
-		expect(body).toContain('dsi-whatsapp <status|on|off> [--slot k]');
+		// ADR-0100 D2 as amended (2026-12-06): the one bot is named — the recipe carries --bot whatsapp on on/off
+		expect(body).toContain('dsi-whatsapp <status|on|off> --bot whatsapp [--slot k]');
+		expect(body).not.toMatch(/dsi-whatsapp <status\|on\|off> \[--slot k\]/); // the bare recipe is gone
+		expect(body).toContain('`floor on --bot whatsapp`');
+		expect(body).toContain('`floor off --bot whatsapp`');
+		expect(body).toContain('--bot <name> is required — which bot? declared: whatsapp');
 		expect(body).toContain('pnpm --dir packages/whatsapp-bot floor');
 		expect(body).toMatch(/Pairing is a handoff/);
 		expect(body).toMatch(/never stop the Telegram bot to test WhatsApp/);

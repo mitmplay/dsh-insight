@@ -1,20 +1,21 @@
 /**
  * floor-plan — the pure half of the ONE command behind the dsi-telegram /
  * dsi-whatsapp skills (ADR-0091 D3–D6; extracted per ADR-0098 D1; many bots
- * per floor per ADR-0100 D2).
+ * per floor per ADR-0100 D2 as amended 2026-12-06: no bot is bare-named).
  *
  *   status [--slot k] [--bot name]   one row per declared bot: running · pid · uptime · upstream — exit 0 always (D6)
- *   on    [--slot k] [--bot name]    slot from the DSI_UI stamp (or --slot), spawn that bot detached, poll ITS port (D3/D4, ADR-0100 D2)
- *   off   [--slot k] [--bot name]    ask the bot's port for the pid, verify the command line AND the --bot name, SIGTERM (D5, ADR-0100 D2)
+ *   on    --bot name [--slot k]      slot from the DSI_UI stamp (or --slot), spawn THAT bot detached, poll ITS port (D3/D4, ADR-0100 D2)
+ *   off   --bot name [--slot k]      ask the bot's port for the pid, verify the command line AND the --bot name, SIGTERM (D5, ADR-0100 D2)
  *
  * Face-neutral: the bot's name, its status port arithmetic and its status URL
  * arrive as a FaceConfig; the side effects (probe, spawn, ps, kill, clock) are
  * FloorEffects. Nothing is scanned, nothing is remembered, nothing is typed —
  * and nothing is ever killed unverified. ADR-0100 D2: bot i lives on the i-th
  * port of the face's band and carries `--bot <name>` on its command line, so a
- * named bot's kill can never take the default bot's process, nor vice versa.
- * The declared bots arrive as a FaceConfig seam (`botsFor`) — this module never
- * reads settings and never imports bots-config.
+ * kill can never take another bot's process. The declared bots arrive as a
+ * FaceConfig seam (`botsFor`, required: every face declares its bots — a
+ * one-bot face declares one) — this module never reads settings and never
+ * imports bots-config.
  */
 import { get as httpGetRaw } from 'node:http';
 
@@ -23,21 +24,18 @@ import type { BotStatus } from './status-listener.ts';
 
 export type Verb = 'status' | 'on' | 'off';
 
-/** The one bot a face without `botsFor` declares. */
-export const DEFAULT_BOT = 'default';
-
 export interface FloorArgs {
 	verb: Verb;
 	/** null = derive from the stamp (on/off) or sweep 1–9 (status). */
 	slot: number | null;
-	/** ADR-0100 D2: which declared bot. Default = the one bot of a flat settings block. */
-	bot: string;
+	/** ADR-0100 D2 as amended: which declared bot. null = --bot absent — required by on/off, optional for status. */
+	bot: string | null;
 }
 
 export class UsageError extends Error {}
 
 /** The face-neutral fallback; a face passes its own USAGE so the die-loud line names its real spelling. */
-export const DEFAULT_USAGE = 'usage: floor <status|on|off> [--slot k] [--bot name]';
+export const DEFAULT_USAGE = 'usage: floor <status|on|off> --bot name [--slot k]';
 
 /** A declared bot and its place in the band (= its index in the settings list). */
 export interface DeclaredBot {
@@ -47,14 +45,15 @@ export interface DeclaredBot {
 
 /**
  * What makes a bot a face: its package name (the ps check, D5) and where its
- * status ports live. `botsFor` is the many-bot seam (ADR-0100 D1/D2): the FACE
- * reads its settings and injects the declared bots; absent = a one-bot face.
+ * status ports live. `botsFor` is the many-bot seam (ADR-0100 D1/D2 as amended
+ * 2026-12-06): the FACE reads its settings and injects the declared bots. It is
+ * REQUIRED — every face declares its bots; a one-bot face declares exactly one.
  */
 export interface FaceConfig {
 	pkgName: string;
 	portForSlot(slot: number, index?: number): number;
 	statusUrlFor(slot: number, index?: number): string;
-	botsFor?(env: Record<string, string | undefined>, slot: number): DeclaredBot[];
+	botsFor(env: Record<string, string | undefined>, slot: number): DeclaredBot[];
 }
 
 /** A bot name is a settings key, an argv token and a file name — same rule as bots-config's BOT_NAME_RE. */
@@ -68,7 +67,7 @@ export function parseArgs(argv: string[], usage: string = DEFAULT_USAGE): FloorA
 	else if (head === 'status' || head === 'on' || head === 'off') verb = head;
 	else throw new UsageError(`unknown command "${head}" — ${usage}`);
 	let slot: number | null = null;
-	let bot = DEFAULT_BOT;
+	let bot: string | null = null;
 	let botGiven = false;
 	for (let i = 0; i < rest.length; i++) {
 		const arg = rest[i]!;
@@ -110,18 +109,14 @@ export interface OnPlan {
 	/** = DSI_UI verbatim — the stamp names the port the bot dials (D3). */
 	upstream: string;
 	logPath: string;
-	/**
-	 * Set ONLY for a named bot (ADR-0100 D2): its name and its index in the band.
-	 * Absent = the default bot at index 0 — the plan, and so the spawn, is
-	 * byte-identical to a single-bot install's (BC-7).
-	 */
-	bot?: string;
-	index?: number;
+	/** ADR-0100 D2 as amended (2026-12-06): ALWAYS set — the bot's name and its index in the band. No bot is bare-named. */
+	bot: string;
+	index: number;
 }
 
-/** The bots a face declares on a floor; a face without the seam declares exactly the default bot. */
+/** The bots a face declares on a floor; a face that declares none dies loud. */
 function declaredBots(face: FaceConfig, env: Record<string, string | undefined>, slot: number): DeclaredBot[] {
-	const bots = face.botsFor === undefined ? [{ name: DEFAULT_BOT, index: 0 }] : face.botsFor(env, slot);
+	const bots = face.botsFor(env, slot);
 	if (bots.length === 0) throw new Error(`slot ${slot}: the face declares no bots`);
 	return bots;
 }
@@ -136,26 +131,15 @@ function botIndexFor(face: FaceConfig, env: Record<string, string | undefined>, 
 	return found.index;
 }
 
-type LogPathFor = (slot: number, bot?: string) => string;
+type LogPathFor = (slot: number, bot: string) => string;
 
 /**
  * on: DSI_UI is ALWAYS the upstream (unset → die loud, naming the stamp).
  * --slot overrides only WHICH slot the bot is filed under; --bot names WHICH
- * declared bot, and so which port of the band it answers on (ADR-0100 D2).
- * The 4-argument form is the one-bot face's (ADR-0098 D1): the default bot.
+ * declared bot — always required — and so which port of the band it answers on
+ * (ADR-0100 D2). The plan always carries `bot` and `index`.
  */
-export function planOn(env: Record<string, string | undefined>, slotArg: number | null, logPathFor: LogPathFor, face: FaceConfig): OnPlan;
-export function planOn(env: Record<string, string | undefined>, slotArg: number | null, bot: string, logPathFor: LogPathFor, face: FaceConfig): OnPlan;
-export function planOn(
-	env: Record<string, string | undefined>,
-	slotArg: number | null,
-	...rest: [logPathFor: LogPathFor, face: FaceConfig] | [bot: string, logPathFor: LogPathFor, face: FaceConfig]
-): OnPlan {
-	const [first, second, third] = rest;
-	const legacy = third === undefined;
-	const bot = legacy ? DEFAULT_BOT : (first as string);
-	const logPathFor = (legacy ? first : second) as LogPathFor;
-	const face = (legacy ? second : third) as FaceConfig;
+export function planOn(env: Record<string, string | undefined>, slotArg: number | null, bot: string, logPathFor: LogPathFor, face: FaceConfig): OnPlan {
 	const upstream = env['DSI_UI'];
 	if (upstream === undefined || upstream.trim() === '') {
 		// Reuse slot.ts's die-loud line — no second copy of the message.
@@ -164,8 +148,7 @@ export function planOn(
 	}
 	const slot = slotArg ?? slotFromStamp(upstream).slot;
 	const index = botIndexFor(face, env, slot, bot);
-	const plan: OnPlan = { slot, port: face.portForSlot(slot, index), upstream: upstream.trim(), logPath: logPathFor(slot, bot) };
-	return bot === DEFAULT_BOT ? plan : { ...plan, bot, index };
+	return { slot, port: face.portForSlot(slot, index), upstream: upstream.trim(), logPath: logPathFor(slot, bot), bot, index };
 }
 
 /** off/status --slot absent: the stamp says which floor. Unstamped → die loud. */
@@ -199,7 +182,7 @@ export type Probe =
 	| { kind: 'status'; status: StatusBody }
 	| { kind: 'foreign'; detail: string };
 
-/** The identity body; `bot` is present since ADR-0100 D2 (absent on a pre-0100 bot and on WhatsApp). */
+/** The identity body; `bot` is present since ADR-0100 D2 on every face (absent only on a pre-0100 bot). */
 export type StatusBody = BotStatus & { ok: true; bot?: string };
 
 /** Strict shape check: anything that is not exactly the identity body is foreign. */
@@ -236,11 +219,11 @@ export function parseStatusBody(text: string): StatusBody | null {
  * the source tree, 0.1.1 RELEASE D4). floor-cli itself is excluded so the CLI can
  * never qualify as the bot.
  *
- * ADR-0100 D2 — the --bot clause: with a NAMED bot the line must also carry
- * `--bot <name>` as a whole argument; with the default bot it must carry NO
- * `--bot` at all. So a kill is never ambiguous: default's --off cannot take a
- * named bot's process and a named bot's --off cannot take default's. (Still a
- * test on the ps line, as the base check is — the pidfile is another ADR's.)
+ * ADR-0100 D2 as amended (2026-12-06) — the --bot clause is UNIFORM: with a bot
+ * name the line must carry `--bot <name>` as a whole argument, for every bot on
+ * every face (a bot called `default` too). So a kill is never ambiguous: one
+ * bot's --off cannot take another's process. (Still a test on the ps line, as the
+ * base check is — the pidfile is another ADR's.)
  */
 export function isBotCommand(command: string | null | undefined, pkgName: string, botName?: string): boolean {
 	if (!command) return false;
@@ -249,7 +232,6 @@ export function isBotCommand(command: string | null | undefined, pkgName: string
 		(command.includes('dist/index.js') || command.includes('src/index.ts')) &&
 		!command.includes('floor-cli');
 	if (!base || botName === undefined) return base;
-	if (botName === DEFAULT_BOT) return !/(?:^|\s)--bot(?:\s|=)/.test(command);
 	const escaped = botName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 	return new RegExp(`(?:^|\\s)--bot(?:\\s|=)${escaped}(?:\\s|$)`).test(command);
 }
@@ -257,9 +239,8 @@ export function isBotCommand(command: string | null | undefined, pkgName: string
 export interface FloorEffects {
 	env: Record<string, string | undefined>;
 	/**
-	 * Ask a status port of the face's band: bot `index` on slot `slot` (index 0 =
-	 * the single-bot port). 1 s timeout in production; a refused connection is
-	 * `down` (D6).
+	 * Ask a status port of the face's band: bot `index` on slot `slot`. 1 s timeout
+	 * in production; a refused connection is `down` (D6).
 	 */
 	probe(slot: number, index?: number): Promise<Probe>;
 	spawnBot(plan: OnPlan): number;
@@ -269,8 +250,8 @@ export interface FloorEffects {
 	isAlive(pid: number): boolean;
 	sleep(ms: number): Promise<void>;
 	now(): number;
-	/** The log of bot `bot` on a slot (absent = the default bot's, unchanged). */
-	logPathFor(slot: number, bot?: string): string;
+	/** The log of bot `bot` on a slot — always suffixed with the bot's name. */
+	logPathFor(slot: number, bot: string): string;
 	say(line: string): void;
 }
 
@@ -279,7 +260,7 @@ export const ON_POLL_MS = 5000;
 export const SLOTS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 
 /** Verified = the port says it is the bot AND the pid command line agrees — for THIS bot (ADR-0100 D2). */
-async function verifiedBot(e: FloorEffects, status: StatusBody, face: FaceConfig, bot: string = DEFAULT_BOT): Promise<boolean> {
+async function verifiedBot(e: FloorEffects, status: StatusBody, face: FaceConfig, bot: string): Promise<boolean> {
 	return isBotCommand(e.psCommand(status.pid), face.pkgName, bot);
 }
 
@@ -304,7 +285,7 @@ export function formatUptime(ms: number): string {
 	return `${h}h${String(m % 60).padStart(2, '0')}m`;
 }
 
-export async function rowFor(e: FloorEffects, slot: number, face: FaceConfig, bot: DeclaredBot = { name: DEFAULT_BOT, index: 0 }): Promise<StatusRow> {
+export async function rowFor(e: FloorEffects, slot: number, face: FaceConfig, bot: DeclaredBot): Promise<StatusRow> {
 	const p = await e.probe(slot, bot.index);
 	const row = (over: Omit<StatusRow, 'slot' | 'bot'>): StatusRow => ({ slot, bot: bot.name, ...over });
 	if (p.kind === 'down') return row({ state: 'down', pid: null, uptimeMs: null, upstream: null, note: '' });
@@ -344,11 +325,11 @@ export async function rowFor(e: FloorEffects, slot: number, face: FaceConfig, bo
 
 /**
  * The status table. The `bot` column appears only where there is something to
- * tell apart: a face that declares MORE THAN ONE bot (ADR-0100 D2). A
- * one-bot face keeps the exact table it always printed (BC-7) — a column that
- * reads "default" on every row is noise, and other one-bot faces own their pins.
+ * tell apart: a face that declares MORE THAN ONE bot (ADR-0100 D2) — derived
+ * from the list, never from a word. A one-bot face passes `showBot=false`
+ * explicitly and keeps the exact table it always printed.
  */
-export function renderTable(rows: StatusRow[], showBot: boolean = rows.some((r) => r.bot !== DEFAULT_BOT)): string {
+export function renderTable(rows: StatusRow[], showBot: boolean): string {
 	const head = showBot ? ['slot', 'bot', 'running', 'pid', 'uptime', 'upstream'] : ['slot', 'running', 'pid', 'uptime', 'upstream'];
 	const cells = rows.map((r) => [
 		String(r.slot),
@@ -361,7 +342,7 @@ export function renderTable(rows: StatusRow[], showBot: boolean = rows.some((r) 
 	const widths = head.map((h, i) => Math.max(h.length, ...cells.map((c) => c[i]!.length)));
 	const line = (c: string[]): string => c.map((v, i) => v.padEnd(widths[i]!)).join('  ').trimEnd();
 	const out = [line(head), line(widths.map((w) => '-'.repeat(w))), ...cells.map(line)];
-	for (const r of rows) if (r.note) out.push(`slot ${r.slot}${r.bot === DEFAULT_BOT ? '' : ` ${r.bot}`}: ${r.note}`);
+	for (const r of rows) if (r.note) out.push(`slot ${r.slot} ${r.bot}: ${r.note}`);
 	return out.join('\n');
 }
 
@@ -399,7 +380,38 @@ export async function runStatus(e: FloorEffects, slotArg: number | null, face: F
 	return 0; // D6: a report, never a gate
 }
 
-export async function runOn(e: FloorEffects, slotArg: number | null, face: FaceConfig, bot: string = DEFAULT_BOT): Promise<number> {
+/** `--bot` absent on on/off: the usage error names the declared bots so the operator knows what to type. */
+function botRequired(e: FloorEffects, slotArg: number | null, face: FaceConfig): string | null {
+	let slot: number | null = null;
+	const here = e.env['DSI_UI'];
+	if (slotArg !== null) slot = slotArg;
+	else if (here !== undefined && here.trim() !== '') {
+		try {
+			slot = slotFromStamp(here).slot;
+		} catch {
+			slot = null;
+		}
+	}
+	if (slot === null) {
+		e.say('--bot <name> is required — which bot? Pass --slot k too when the floor is unstamped');
+		return null;
+	}
+	let names: string;
+	try {
+		names = declaredBots(face, e.env, slot).map((b) => b.name).join(', ');
+	} catch (err) {
+		e.say(`--bot <name> is required — which bot? (${err instanceof Error ? err.message : String(err)})`);
+		return null;
+	}
+	e.say(`--bot <name> is required — which bot? declared: ${names}`);
+	return null;
+}
+
+export async function runOn(e: FloorEffects, slotArg: number | null, face: FaceConfig, bot: string | null): Promise<number> {
+	if (bot === null) {
+		botRequired(e, slotArg, face);
+		return 1;
+	}
 	let plan: OnPlan;
 	try {
 		plan = planOn(e.env, slotArg, bot, e.logPathFor, face);
@@ -407,9 +419,9 @@ export async function runOn(e: FloorEffects, slotArg: number | null, face: FaceC
 		e.say(`not starting: ${err instanceof Error ? err.message : String(err)}`);
 		return 1;
 	}
-	const index = plan.index ?? 0;
+	const index = plan.index;
 	const at = face.statusUrlFor(plan.slot, index);
-	const where = `slot ${plan.slot}${plan.bot === undefined ? '' : `, bot ${plan.bot}`}`;
+	const where = `slot ${plan.slot}, bot ${plan.bot}`;
 	// Own port first.
 	const own = await e.probe(plan.slot, index);
 	if (own.kind === 'foreign') {
@@ -437,7 +449,7 @@ export async function runOn(e: FloorEffects, slotArg: number | null, face: FaceC
 	for (const { s, p } of others) {
 		if (p.kind === 'status' && (await verifiedBot(e, p.status, face, bot))) {
 			e.say(
-				`not starting: another floor's bot${bot === DEFAULT_BOT ? '' : ` ${bot}`} is already running -- slot ${s}, pid ${p.status.pid}, upstream ${p.status.upstream}. One Telegram token = one live bot (ADR-0091 D6); --off slot ${s}${bot === DEFAULT_BOT ? '' : ` --bot ${bot}`} first.`
+				`not starting: another floor's bot ${bot} is already running -- slot ${s}, pid ${p.status.pid}, upstream ${p.status.upstream}. One Telegram token = one live bot (ADR-0091 D6); --off slot ${s} --bot ${bot} first.`
 			);
 			return 1;
 		}
@@ -458,7 +470,11 @@ export async function runOn(e: FloorEffects, slotArg: number | null, face: FaceC
 	return 1;
 }
 
-export async function runOff(e: FloorEffects, slotArg: number | null, face: FaceConfig, bot: string = DEFAULT_BOT): Promise<number> {
+export async function runOff(e: FloorEffects, slotArg: number | null, face: FaceConfig, bot: string | null): Promise<number> {
+	if (bot === null) {
+		botRequired(e, slotArg, face);
+		return 1;
+	}
 	let slot: number;
 	let index: number;
 	try {
@@ -471,7 +487,7 @@ export async function runOff(e: FloorEffects, slotArg: number | null, face: Face
 	const at = face.statusUrlFor(slot, index);
 	const p = await e.probe(slot, index);
 	if (p.kind === 'down') {
-		e.say(`no bot for this floor (slot ${slot} -- ${at} closed)`);
+		e.say(`no bot for this floor (slot ${slot}, bot ${bot} -- ${at} closed)`);
 		return 0; // D5: a no-op, exit 0
 	}
 	if (p.kind === 'foreign') {
@@ -481,7 +497,7 @@ export async function runOff(e: FloorEffects, slotArg: number | null, face: Face
 	const { pid } = p.status;
 	const cmd = e.psCommand(pid);
 	if (!isBotCommand(cmd, face.pkgName, bot)) {
-		e.say(`refusing: ${at} names pid ${pid} but that process is not the bot${bot === DEFAULT_BOT ? '' : ` ${bot}`} -- ${cmd ?? 'no such process'} (ADR-0091 D5)`);
+		e.say(`refusing: ${at} names pid ${pid} but that process is not the bot ${bot} -- ${cmd ?? 'no such process'} (ADR-0091 D5)`);
 		return 1;
 	}
 	e.kill(pid, 'SIGTERM');
@@ -491,7 +507,7 @@ export async function runOff(e: FloorEffects, slotArg: number | null, face: Face
 		e.kill(pid, 'SIGKILL');
 		e.say(`SIGTERM was ignored for ${OFF_TIMEOUT_MS / 1000} s -- sent SIGKILL to pid ${pid}`);
 	}
-	e.say(`stopped (slot ${slot}${bot === DEFAULT_BOT ? '' : `, bot ${bot}`}, pid ${pid})`);
+	e.say(`stopped (slot ${slot}, bot ${bot}, pid ${pid})`);
 	return 0;
 }
 
@@ -506,7 +522,7 @@ export async function main(argv: string[], e: FloorEffects, face: FaceConfig, us
 	}
 	switch (args.verb) {
 		case 'status':
-			return runStatus(e, args.slot, face, args.bot === DEFAULT_BOT ? null : args.bot);
+			return runStatus(e, args.slot, face, args.bot);
 		case 'on':
 			return runOn(e, args.slot, face, args.bot);
 		case 'off':

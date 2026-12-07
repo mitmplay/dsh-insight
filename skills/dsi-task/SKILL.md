@@ -167,6 +167,13 @@ Check off each item as it completes: `[✅]` done, `[🔄]` current, `[ ]` remai
 - **After each code-writing task: run unit tests for the affected module** (`npx node --test dist/{module}/`). Do NOT proceed to the next task if tests fail.
 - If a task spawns a sub-agent: follow Step 4 (Sub-Agent Safety)
 
+### Step 3.4: Live-Verify Gate — the No-FAFO pre-flight ⛔
+
+When a wave verifies on a live surface (operator's browser, glass tab), declare the
+pre-flight BEFORE the first browser tool call (AGENTS.md Live-Verify Gate): H1 hypothesis,
+F1 environment fingerprint first, P1 probe plan of ≤5 named calls, S1 two-strike stop,
+R1 verdict-only return. The declared plan is part of the wave's completion evidence.
+
 ### Step 3.5: Acceptance Scenarios Are the Contract ⛔
 
 When verification disagrees with user-stated acceptance scenarios:

@@ -1,20 +1,20 @@
 /**
- * bots-config — the bots[] reader (ADR-0100 D1). One settings section declares
- * N bots; a flat section with no `bots` key is a one-element alias named
- * `default`, so a single-bot install parses exactly as it always did.
+ * bots-config — the bots[] reader (ADR-0100 D1 as amended 2026-12-06: no bot
+ * is bare-named). Every settings section declares its bots as a `bots[]`
+ * list — there is no flat alias. A bot's name is its identity everywhere:
+ * its chat map (`telegram-chats.<name>.json`), its argv token (`--bot <name>`),
+ * and its log file all carry it. A bot may be *called* `default`; it is then
+ * an ordinary named bot like any other.
  *
  * Pure: no fs, no env, no YAML — the face reads the file and hands the parsed
  * document in. The shape is platform-neutral (a later face passes its own
  * section name); only the section name is the face's (ADR-0098 D1). Every
- * error names the offending bot; nothing is guessed.
+ * error names the offending bot or the exact YAML to add; nothing is guessed.
  */
-
-/** A bot's name becomes a file name and an argv token, so it is restricted like a subagent name. */
-export const BOT_NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
-
-/** The name of the one bot a flat section declares. */
-export const DEFAULT_BOT_NAME = 'default';
-
+ 
+ /** A bot's name becomes a file name and an argv token, so it is restricted like a subagent name. */
+ export const BOT_NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
+ 
 export interface BotSpec {
 	name: string;
 	botToken: string;
@@ -62,15 +62,31 @@ export function parseBots(doc: Record<string, unknown>, section: string, label: 
 	const raw = doc[section];
 	const rec = (raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
 	if (!('bots' in rec) || rec['bots'] === undefined || rec['bots'] === null) {
-		return [{ name: DEFAULT_BOT_NAME, botToken: text(rec['botToken']) ?? '', allowUserIds: coerceIds(rec['allowUserIds']) }];
+		// ADR-0100 D1 as amended (2026-12-06): no flat alias. A flat block is a config
+		// error that names the exact shape to add — never a silently synthesized bot.
+		throw new BotsConfigError([
+			`${label} has no bots list — wrap the block in bots:`,
+			`${label}:`,
+			`  bots:`,
+			`    - name: <name>`,
+			`      botToken: …`,
+			`      allowUserIds: […]`
+		].join('\n'));
 	}
 	const list = rec['bots'];
-	if (!Array.isArray(list)) {
-		throw new BotsConfigError(`${label}.bots must be a list (got ${typeof list})`);
-	}
-	if (list.length === 0) {
-		throw new BotsConfigError(`${label}.bots is empty — zero bots is a config error; remove the key to use the flat block, or declare a bot`);
-	}
+ 	if (!Array.isArray(list)) {
+ 		throw new BotsConfigError(`${label}.bots must be a list (got ${typeof list})`);
+ 	}
+ 	if (list.length === 0) {
+		throw new BotsConfigError([
+			`${label}.bots is empty — zero bots is a config error; declare at least one bot:`,
+			`${label}:`,
+			`  bots:`,
+			`    - name: <name>`,
+			`      botToken: …`,
+			`      allowUserIds: […]`
+		].join('\n'));
+ 	}
 	const byName = new Map<string, number>();
 	const byToken = new Map<string, number>();
 	return list.map((entry, i) => {
@@ -133,10 +149,11 @@ export function selectBot(specs: readonly BotSpec[], name: string, label: string
 }
 
 /**
- * The chat map of bot `name`: `<home>/.dsi/telegram-chats.json` for `default`
- * (unchanged), `<home>/.dsi/telegram-chats.<name>.json` for any other bot.
+ * The chat map of bot `name`: always `<home>/.dsi/telegram-chats.<name>.json` —
+ * every bot is named, so every map is suffixed (ADR-0100 D2 as amended
+ * 2026-12-06). A bot called `default` gets `telegram-chats.default.json`.
  */
 export function chatMapPathFor(name: string, home: string): string {
 	const base = home.replace(/\/+$/, '');
-	return name === DEFAULT_BOT_NAME ? `${base}/.dsi/telegram-chats.json` : `${base}/.dsi/telegram-chats.${name}.json`;
+	return `${base}/.dsi/telegram-chats.${name}.json`;
 }

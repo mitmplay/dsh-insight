@@ -55,13 +55,72 @@ and with two profiles paired it was the older pairing (KB C8). So:
 - **Which one:** read `~/.dsi/resources/browse-profiles.json`. Use the
   profile the prompt names (match `chromeName`, then `alias`, then
   `chromeDir`); names that differ only by case must match exactly, and if
-  two profiles fit, ask. No profile named → `defaultAlias`.
+  two profiles fit, ask.
+- **No profile named → the operator's CURRENT Chrome.** Not a registry
+  default. Find the active profile in `Local State`
+  (`profile.last_active_profiles`) and use the connected browser id for it.
+  One browser connected and the operator is using it → that one, no
+  questions. Do not offer other profiles, do not ask which to use, do not
+  mention profiles the operator never named (2026-12-07: twice offered
+  "whezagl" on a bare request; the operator never asked for it).
+  Ask only when two or more browsers are connected and `Local State` does
+  not settle which is in front.
 - **The registry is a name map, not the truth about pairing.** Check the id
   against `mcp__browse__status` before using it.
 - **A different profile is a different human identity.** If the wanted
   profile is missing there, or its entry has `browser: null`, do not fall
   back to another one on your own: say which profile is missing and go to
   "Add or switch a Chrome profile" below.
+- **A stale id is not a missing profile — diagnose it before reporting.**
+  A re-pairing gives the profile a NEW browser id; the registry keeps the
+  old one. Then `status` shows a connected browser, `tabs new` with the
+  registry id fails `No connected browser is called "<old id>"`, and
+  reporting "profile not connected, open Chrome" is wrong and wastes the
+  operator's round (2026-12-07: mitmplay was recorded as `chrome-192`; the
+  live id was `chrome-widis-mac-mini-549`, which X showed logged in as
+  `@mitm_play`). When the named profile's id is refused, walk the steps in
+  "A stale browser id" below. Only after those fail is the profile truly
+  unreachable.
+
+## A stale browser id (registry id refused, some browser connected)
+
+Run these in one pass; stop at the first that settles it.
+
+1. **Confirm the refusal, not the absence.** `mcp__browse__status`: a
+   browser IS connected, and its id is not the registry's. List the ids.
+2. **Let Chrome say which profile is live.** Read
+   `~/Library/Application Support/Google/Chrome/Local State`:
+   `profile.last_active_profiles` and `profile.info_cache` (`name`,
+   `user_name` per folder). If the operator says the wanted profile is the
+   one they are using now, and Chrome names that folder active, the
+   connected browser is that profile under a new id.
+3. **Try the connected id once.** `tabs new` with it. Refused again, or
+   `status` now lists nothing → the profile is closed or asleep: ask.
+4. **Prove the identity in the tab.** Open the task URL and read who is
+   logged in (X: the handle in the sidebar; other sites: the account menu
+   or a profile page). It matches the wanted profile → continue the task
+   on this id. It is a different identity → close the tab and ask.
+5. **Fix the registry, say so.** Point that profile's entry at the live
+   `browser` id, and note any other entry that claimed the same id (one
+   id cannot be two profiles; the other entry is the stale one).
+
+Never stop at "not connected" while `status` lists a connected browser.
+
+## Site search (X, Hacker News, LinkedIn)
+
+"search X / Hacker News / LinkedIn for …": open the search URL directly
+with the query in the URL — never type into the box first, never work
+the URL out by hand. The URL per site, the fallback input, the readiness
+wait and the output rules are in `references/site-search.md`.
+
+The result is consumed in WhatsApp or Telegram, so the output is a
+Markdown list of linked subjects only: cap 10, topic matches, no ads,
+replies, reposts, scores or commentary.
+
+A follow-up asking **price, features or pros vs cons** about a thing
+already identified goes to DeepSeek chat (`https://chat.deepseek.com/`),
+not to memory: web search on for price, country only if the user named
+one. Same reference file, section "DeepSeek chat".
 
 ## The flow — inspect, act, verify
 
@@ -163,8 +222,9 @@ and it is written down in the registry.
 **Switch:**
 
 - **For one request:** use that profile's `browser` id (Rule 2).
-- **For good:** set `defaultAlias` in the registry. To change the default,
-  never revoke other profiles: a revoke costs that profile a new pairing.
+- **For good:** nothing to set — an unnamed request follows the current
+  Chrome. To revoke a profile, say the cost first (a new pairing); never
+  revoke unasked.
 
 **Remove:** `browse pair --revoke <id>`, then set `browser` to `null` in the
 entry. Say the cost first, and never revoke unasked.
@@ -181,8 +241,9 @@ entry. Say the cost first, and never revoke unasked.
   (flow step 3).
 - The operator can take your tab between two calls: re-check `tabs list`
   before the next one.
-- The registry says paired and `status` says not connected: that profile's
-  Chrome is closed or asleep. Ask the operator to open it.
+- The registry says paired and `status` says not connected: FIRST rule out
+  a stale id ("A stale browser id") when any browser is connected; only
+  then is that profile's Chrome closed or asleep (2026-12-07).
 - A registry note from an earlier session that agrees with your fresh wrong
   probe is the same mistake written down, not corroboration (2026-11-26: the
   "no browse extension" note and the failed `ls` were one error twice).

@@ -42,6 +42,15 @@ describe('parseDevArg (D4 — --dev optional value)', () => {
     expect(r.rest).toEqual(['--port', '3081']);
   });
 
+  it('--tg and --tg=<name> never reach the host (ADR-0093 D7; ADR-0102 D3 for the named form)', () => {
+    expect(parseDevArg(['--tg', '--port', '3081'])).toEqual({ mode: 'build', rest: ['--port', '3081'] });
+    expect(parseDevArg(['--tg=ops', '--port', '3081'])).toEqual({ mode: 'build', rest: ['--port', '3081'] });
+    expect(parseDevArg(['--tg=', '--dev', 'in-process', '--port', '3081'])).toEqual({ mode: 'in-process', rest: ['--port', '3081'] });
+    expect(parseDevArg(['--tgx'])).toEqual({ mode: 'build', rest: ['--tgx'] }); // a look-alike flag is NOT ours
+    const dev = readFileSync(join(dsiRoot, 'bin', 'lib', 'dev-mode.mjs'), 'utf8');
+    expect(dev).toContain("arg === '--tg' || arg.startsWith('--tg=')");
+  });
+
   it('no --dev at all is build', () => {
     expect(parseDevArg(['--port', '3081'])).toEqual({ mode: 'build', rest: ['--port', '3081'] });
   });
@@ -134,7 +143,9 @@ describe('dsi.mjs source contract (wiring pins)', () => {
     // contract (extractInspectArgs on the mcp-stripped rest) is unchanged.
     // VERDICT (2026-12-03, ADR-0093 D7): --tg rides the same opts (telegram: withTg);
     // the mcp contract itself is unchanged.
-    expect(src.includes('runSyncedPair(hostArgs, mode, inspectExecArgv, { playwrightMcp: withPlaywrightMcp, telegram: withTg })')).toBe(true);
+    // VERDICT (2026-12-07, ADR-0102 D3): the flag is parsed by the door's parseTg and
+    // the optional NAME rides beside it (telegramOnly) — the bot is always started by name.
+    expect(src.includes('runSyncedPair(hostArgs, mode, inspectExecArgv, { playwrightMcp: withPlaywrightMcp, telegram: tg.flag, telegramOnly: tg.only })')).toBe(true);
   });
 
   it('teardown tolerates a null host (in-process: vite close hook owns the host)', () => {

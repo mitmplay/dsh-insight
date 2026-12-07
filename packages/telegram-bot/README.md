@@ -3,7 +3,7 @@
 Telegram as a simple chat client for DeepSeek Harness agents — text, photos, documents — bridged **through DSI** (ADR-0090, *The Side Door*). The bot is an ordinary HTTP client of the routes the browser already uses (`/api/dsh/*`) plus two guarded additions (`POST /api/dsh/session/:id/file`, `GET /api/dsh/session/:id/turn`). It never talks to the DSH host itself.
 
 - Node-only ESM package, run as its own process beside DSI (ADR-0090 D7). DSI's Vite build does not bundle it; nothing under `src/` imports it. It ships as its **own npm package** — `@deepseek-insight/telegram-bot`, installed on its own (ADR-0093, *The Bot Ships Alone*).
-- One session per Telegram chat, persisted in `~/.dsi/telegram-chats.json` (D4).
+- One session per Telegram chat, persisted in `~/.dsi/telegram-chats.<name>.json` — one chat map per bot, every bot named (D4; ADR-0100 D2 as amended 2026-12-06).
 - Replies stream into **one edited message** (≈1 edit/s); long replies split on Markdown block boundaries at 4 000 visible chars; reasoning text is never forwarded (D6).
 - Replies are **rendered**: the agent's Markdown becomes Telegram HTML (bold, italic, strike, code with language, quotes, links; headings bold; lists and tables as text) with `parse_mode: HTML`; link previews are off; chunks are cut on Markdown block boundaries at 4 000 visible chars; a Telegram parse rejection resends the same chunk as plain text (ADR-0097).
 - The bot is a *declared citizen of its floor* (ADR-0091, *The Bot Slot*): floor k's bot answers its identity on `GET 127.0.0.1:4k90/`, is started detached by the `dsi-telegram` skill, and is found — never remembered.
@@ -95,7 +95,7 @@ One floor can run several Telegram bots — a different door for different peopl
 telegram:
   token: <the ONE bridge token — shared by every bot and both faces>
   bots:
-    - name: default            # the bot you already had
+    - name: relaywizard-bot     # the bot's name = its Telegram username, lowercased and hyphenated
       botToken: <token 1>
       allowUserIds: ["7349902759"]
     - name: ops                # a second door, for the ops group
@@ -104,28 +104,28 @@ telegram:
       agentPreset: telegram-ops  # optional: the blueprint its sessions are built from
 ```
 
-- A settings file with **no `bots` key is exactly what it always was**: one bot named `default`, read from the flat `botToken` / `allowUserIds` keys. Nothing to migrate.
-- `name` is `^[a-z][a-z0-9-]{0,31}$` — it becomes a file name and a command-line token. A duplicate name, a duplicate token, or a bot without `botToken` / `allowUserIds` is a **config error**: `floor on` (and the bot) print one line naming the bot and exit 1.
+- **`bots[]` is mandatory — there is no flat block any more** (ADR-0100 D1 as amended 2026-12-06). A `telegram:` section with no `bots` key is a **config error** that prints the exact YAML to add: `telegram-bot has no bots list — wrap the block in bots:` … **Breaking for older installs:** wrap the flat `botToken` / `allowUserIds` in a `bots[]` entry and give the bot a real name. A bot may still be *called* `default` — it is then an ordinary named bot like any other.
+- A bot's name is its Telegram username, lowercased and hyphenated (`Relaywizard_bot` → `relaywizard-bot`); it must match `^[a-z][a-z0-9-]{0,31}$` — it becomes a file name and a command-line token. A duplicate name, a duplicate token, or a bot without `botToken` / `allowUserIds` is a **config error**: `floor on` (and the bot) print one line naming the bot and exit 1.
 - `bots: []` is an error too — zero bots is a config error.
 
 ### Start, stop, look — per bot
 
 ```bash
 dsi-telegram                          # one row per declared bot (a `bot` column appears once there are two)
-dsi-telegram on --bot ops             # start ONE bot; bare `on` is still the default bot
-dsi-telegram off --bot ops            # stop exactly that bot — the default bot's pid is never touched
+dsi-telegram on --bot relaywizard-bot  # start ONE bot — --bot is REQUIRED; bare `on` spawns nothing and names the declared bots
+dsi-telegram off --bot relaywizard-bot # stop exactly that bot — no other bot's pid is ever touched
 ```
 
-| | default bot | a named bot (`ops`) |
+| | `bots[0]` (e.g. `relaywizard-bot`) | a later bot (`ops`) |
 |---|---|---|
-| command line | `node …/telegram-bot/dist/index.js` | `… /dist/index.js --bot ops` |
+| command line | `node …/telegram-bot/dist/index.js --bot relaywizard-bot` | `… /dist/index.js --bot ops` — every bot carries `--bot` |
 | status port, floor *k* | `4k90` | `4k92` for `bots[1]`, `4k93` … `4k97` for the next (seven bots per floor; `4k91` is WhatsApp's) |
-| status body | `{…, bot: "default"}` | `{…, bot: "ops"}` |
-| chat map | `~/.dsi/telegram-chats.json` | `~/.dsi/telegram-chats.ops.json` |
-| log | `~/.dsi/logs/telegram-bot-<k>.log` | `~/.dsi/logs/telegram-bot-<k>-ops.log` |
+| status body | `{…, bot: "relaywizard-bot"}` | `{…, bot: "ops"}` |
+| chat map | `~/.dsi/telegram-chats.relaywizard-bot.json` | `~/.dsi/telegram-chats.ops.json` |
+| log | `~/.dsi/logs/telegram-bot-<k>-relaywizard-bot.log` | `~/.dsi/logs/telegram-bot-<k>-ops.log` |
 | allow-list | its own `allowUserIds` — a user on `ops` but not on `default` is `Not authorized.` on `default` |
 
-`off --bot <name>` verifies the pid's command line carries **that** `--bot` name (and the default bot's carries none), so one bot's `--off` can never take the other's process. `on --bot <name>` for a name that is not declared exits 1 naming the declared bots. Another floor already running **the same bot** (same token) refuses, as before.
+`off --bot <name>` verifies the pid's command line carries **that** `--bot` name — uniformly, for every bot — so one bot's `--off` can never take another's. `on` / `off` **without `--bot`** exit 1 naming the declared bots and spawn nothing; `on --bot <name>` for a name that is not declared exits 1 naming the declared bots too. Another floor already running **the same bot** (same token) refuses, as before. The pre-amendment bare `~/.dsi/logs/telegram-bot-<k>.log` and `telegram-chats.json` files are history — nothing writes them now; nothing deletes them either.
 
 ### Skills per bot: a sealed preset
 

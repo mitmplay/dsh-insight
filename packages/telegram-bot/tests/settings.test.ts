@@ -3,27 +3,38 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+import { BotsConfigError } from '@deepseek-insight/chat-bridge/bots-config.ts';
 import { readTelegramSettings } from '../src/index.ts';
 
-describe('readTelegramSettings — parity with DSI telegram-config.ts', () => {
-	it('accepts a quoted user id (operator wrote allowUserIds: ["7349902759"]) and coerces it', () => {
+const BOTS_YAML = ['telegram:', '  token: deadbeef', '  bots:', '    - name: main', '      botToken: "1:abc"', '      allowUserIds: ["7349902759"]'].join('\n');
+const FLAT_SHAPE = /^telegram-bot has no bots list — wrap the block in bots:\ntelegram-bot:\n  bots:\n    - name: <name>\n      botToken: …\n      allowUserIds: \[…\]$/;
+
+describe('readTelegramSettings — parity with DSI telegram-config.ts (ADR-0100 D1 as amended: bots[] is mandatory)', () => {
+	it('accepts a quoted user id (operator wrote allowUserIds: ["7349902759"]) and coerces it — per declared bot; token is the bridge token', () => {
 		const path = join(mkdtempSync(join(tmpdir(), 'tg-settings-')), 'settings.yaml');
-		writeFileSync(path, 'telegram:\n  botToken: "1:abc"\n  allowUserIds: ["7349902759"]\n  token: deadbeef\n');
-		// ADR-0100 D1 / BC-6: the flat block IS the one-element `default` alias — token and ids byte-identical.
+		writeFileSync(path, BOTS_YAML);
 		expect(readTelegramSettings(path)).toEqual({
-			botToken: '1:abc',
-			allowUserIds: [7349902759],
+			botToken: '',
+			allowUserIds: [],
 			token: 'deadbeef',
-			bots: [{ name: 'default', botToken: '1:abc', allowUserIds: [7349902759] }]
+			bots: [{ name: 'main', botToken: '1:abc', allowUserIds: [7349902759] }]
 		});
 	});
 
-	it('mixed list: numbers and numeric strings ride, junk is dropped; missing section → empty', () => {
+	it('mixed list: numbers and numeric strings ride, junk is dropped; a missing telegram section and a missing file both die loud the same way', () => {
 		const path = join(mkdtempSync(join(tmpdir(), 'tg-settings-')), 'settings.yaml');
-		writeFileSync(path, 'telegram:\n  allowUserIds: [5, " 6 ", "x", true, null]\n');
-		expect(readTelegramSettings(path).allowUserIds).toEqual([5, 6]);
+		writeFileSync(path, BOTS_YAML.replace('allowUserIds: ["7349902759"]', 'allowUserIds: [5, " 6 ", "x", true, null]'));
+		expect(readTelegramSettings(path).bots[0]!.allowUserIds).toEqual([5, 6]);
+		// no telegram section at all — and no file at all — are the same flat block: die loud naming the fix
 		writeFileSync(path, 'dsh:\n  sessionsRoot: /x\n');
-		expect(readTelegramSettings(path)).toEqual({ botToken: '', allowUserIds: [], token: '', bots: [{ name: 'default', botToken: '', allowUserIds: [] }] });
-		expect(readTelegramSettings(join(path, '..', 'nope.yaml')).allowUserIds).toEqual([]);
+		expect(() => readTelegramSettings(path)).toThrow(/^telegram-bot has no bots list — wrap the block in bots:/);
+		expect(() => readTelegramSettings(join(path, '..', 'nope.yaml'))).toThrow(/^telegram-bot has no bots list — wrap the block in bots:/);
+	});
+
+	it('a FLAT telegram: block (no bots key) throws BotsConfigError naming the exact YAML to add — never a silently synthesized bot', () => {
+		const path = join(mkdtempSync(join(tmpdir(), 'tg-settings-')), 'settings.yaml');
+		writeFileSync(path, 'telegram:\n  botToken: "1:abc"\n  allowUserIds: [42]\n  token: deadbeef\n');
+		expect(() => readTelegramSettings(path)).toThrow(BotsConfigError);
+		expect(() => readTelegramSettings(path)).toThrow(FLAT_SHAPE);
 	});
 });

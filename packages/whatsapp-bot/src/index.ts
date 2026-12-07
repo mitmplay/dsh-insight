@@ -15,7 +15,9 @@ import { get, loadChatMap, saveChatMap, setCwd, setSession, type ChatMap } from 
 import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow, type PromptImagePart } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { NO_REPLY, runTurn } from '@deepseek-insight/chat-bridge/turn-loop.ts';
 import { peekSlotFromStamp } from '@deepseek-insight/chat-bridge/slot.ts';
-import { startStatusListener } from '@deepseek-insight/chat-bridge/status-listener.ts';
+
+import { WHATSAPP_BOT_NAME } from './floor-cli.ts';
+import { startStatusListener, type BotStatus } from '@deepseek-insight/chat-bridge/status-listener.ts';
 
 import { authDirForSlot, moveAside, openAuth } from './auth.ts';
 import { composePrompt, landFiles, readInboundMedia, shapeInbound, type MediaDownloader } from './attachments.ts';
@@ -49,7 +51,23 @@ export interface WhatsAppSettings {
 
 export const DEFAULT_SETTINGS_PATH = join(homedir(), '.dsi', 'settings.yaml');
 /** This bot's chat map — the path is the face's, the file format chat-bridge's (ADR-0098 D1). */
-export const CHAT_MAP_PATH = join(homedir(), '.dsi', 'whatsapp-chats.json');
+export const CHAT_MAP_PATH = join(homedir(), '.dsi', 'whatsapp-chats.json'); // unchanged: a one-bot face's map is not renamed (ADR-0098 D4, BC-6)
+
+/** The die-loud DETAIL when this bot is started without `--bot whatsapp`; main() prefixes `[whatsapp-bot] not starting:`. */
+export const MISSING_BOT_LINE = '--bot whatsapp is required — the floor starts this bot as: node dist/index.js --bot whatsapp';
+
+/**
+ * `--bot <name>` or `--bot=<name>` from the process argv (ADR-0100 D2 as amended). undefined when
+ * absent; every other token is ignored — a bot started by hand with extra Node flags still boots.
+ */
+export function botNameFromArgv(argv: readonly string[]): string | undefined {
+	for (let i = 0; i < argv.length; i++) {
+		const a = argv[i]!;
+		if (a === '--bot') return argv[i + 1] ?? '';
+		if (a.startsWith('--bot=')) return a.slice('--bot='.length);
+	}
+	return undefined;
+}
 /**
  * No default DSI_URL (ADR-0091 D3): the stamp names the floor — a bot without one is a bot guessing.
  * This line is the boot error when DSI_URL is missing.
@@ -514,6 +532,17 @@ export function baileysLogger(level: BaileysLogLevel = 'warn', log: (line: strin
 /** Boot: clear error line + exit 1 on missing settings — no crash loop; the status listener answers before the socket exists. */
 export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> {
 	const log = (line: string): void => console.error(line);
+	// W1 (ADR-0100 D5′): this process is THE bot `whatsapp` — it must be started with `--bot whatsapp`.
+	// Dies loud only when --bot is absent or names another bot; unknown extra argv tokens are ignored (BC-8).
+	const botName = botNameFromArgv(process.argv.slice(2));
+	if (botName === undefined) {
+		log(LOG_PREFIX + ' not starting: ' + MISSING_BOT_LINE);
+		process.exit(1);
+	}
+	if (botName !== WHATSAPP_BOT_NAME) {
+		log(LOG_PREFIX + ' not starting: --bot ' + botName + ' is not this face' + "'" + 's bot — this face declares one bot: --bot ' + WHATSAPP_BOT_NAME);
+		process.exit(1);
+	}
 	const settingsPath = env['DSI_CONFIG_PATH'] ?? DEFAULT_SETTINGS_PATH;
 	const settings = readWhatsAppSettings(settingsPath);
 	const missing: string[] = [];
@@ -549,11 +578,13 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 	const map = loadChatMap(CHAT_MAP_PATH, 'whatsapp-bot');
 	const save = (m: ChatMap): void => saveChatMap(m, CHAT_MAP_PATH);
 
-	// Identity endpoint first (ADR-0091 D2): the floor can find this bot the moment it exists.
+	// Identity endpoint first (ADR-0091 D2): the floor can find this bot the moment it exists —
+	// and, since ADR-0100 D2 as amended (W1), tell it by name: the status body carries `bot` on every face.
+	const statusBody: BotStatus & { bot: string } = { slot, pid: process.pid, upstream: baseUrl, startedAt: new Date().toISOString(), allowCount: settings.allowJids.length, bot: WHATSAPP_BOT_NAME };
 	const status = startStatusListener({
 		port: env['DSI_WHATSAPP_PORT'],
 		logPrefix: 'whatsapp-bot',
-		status: { slot, pid: process.pid, upstream: baseUrl, startedAt: new Date().toISOString(), allowCount: settings.allowJids.length }
+		status: statusBody
 	});
 	const statusLine = status.port === null ? 'status: off' : 'status: http://127.0.0.1:' + status.port + '/';
 
@@ -630,7 +661,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 		});
 	};
 
-	console.log(LOG_PREFIX + ' bridging WhatsApp → ' + baseUrl + ' (slot ' + slot + '; auth: ' + authDir + '; chats: ' + CHAT_MAP_PATH + '; ' + statusLine + ')');
+	console.log(LOG_PREFIX + ' bridging WhatsApp → ' + baseUrl + ' (slot ' + slot + '; bot: ' + WHATSAPP_BOT_NAME + '; auth: ' + authDir + '; chats: ' + CHAT_MAP_PATH + '; ' + statusLine + ')');
 	await connect();
 }
 

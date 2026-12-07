@@ -25,7 +25,7 @@
 		"prepare": "svelte-kit sync || echo '' && node --experimental-strip-types scripts/sync-theme-applier.mjs || echo ''",
 		"check": "svelte-kit sync && node --experimental-strip-types scripts/sync-theme-applier.mjs && svelte-check --tsconfig ./tsconfig.json && svelte-check --tsconfig ./packages/container-base/tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-		"test": "vitest run",
+		"test": "pnpm --dir packages/chat-bridge run build && vitest run",
 		"test:live": "DSH_LIVE=1 vitest run tests/live",
 		"test:coverage": "vitest run --coverage",
 		"start": "node build",
@@ -79,6 +79,7 @@
 		"ws": "^8.21.3"
 	},
 	"dependencies": {
+		"@deepseek-insight/chat-bridge": "workspace:^",
 		"@deepseek-insight/container-base": "^0.3.4",
 		"@git-diff-view/svelte": "^0.1.7",
 		"@modelcontextprotocol/sdk": "1.25.2",

@@ -45,7 +45,7 @@ import { ensureGlassBrowser } from './lib/glass-browser-bootstrap.mjs';
 import { acquireFloorLock, releaseFloorLock } from './lib/floor-lock.mjs';
 import { wireFloorTeardown } from './lib/floor-teardown.mjs';
 import { sweepOrphans } from './lib/floor-sweep.mjs';
-import { ensureTelegramBot, startTelegramBot } from './lib/telegram-door.mjs';
+import { ensureTelegramBot, startTelegramBot, parseTg } from './lib/telegram-door.mjs';
 import { applySlotSugar } from './lib/slot-sugar.mjs';
 import { isDevFloorAlive, devFloorPid, floorCommand, readFloorEnv } from './lib/dev-floor-procs.mjs';
 import { dsiConfigPath, ensureDsiConfig, setDshAuthToken } from './lib/dsi-config.mjs';
@@ -96,10 +96,13 @@ const USAGE = [
 	'      --ov    install the OpenViking memory plugin into the active dsh',
 	'              profile (dsh plugin ... add). Client only — the memory',
 	'              server itself is set up separately (dsi-ov-setup skill)',
-	'      --tg    install the Telegram bot package (@deepseek-insight/telegram-bot)',
-	'              when it is missing, then start this floor\'s bot once the page',
-	'              answers (ADR-0093 D7). Needs the telegram: section in',
-	'              ~/.dsi/settings.yaml — incomplete → one warning, no bot',
+	'      --tg[=<name>]',
+	'              start every declared Telegram bot (or just <name>) once the',
+	'              page answers (ADR-0093 D7, ADR-0102 D2/D3); installs the bot',
+	'              package (@deepseek-insight/telegram-bot) when it is missing.',
+	'              Reads telegram.bots[] in ~/.dsi/settings.yaml — invalid → one',
+	'              warning, no bot. --tg=<name> for an undeclared name → one',
+	'              line naming the declared bots, nothing started',
 	'      --plugin <add|remove> <pkg> [--profile <p>]',
 	'              run the dsh plugin command, then bounce the floor:',
 	'              killOrphans + token re-sync + re-serve (The Plugin Rack',
@@ -204,9 +207,11 @@ if (command === 'dsh') {
 		const rest = process.argv.slice(4);
 		const withZai = rest.includes('--zai');
 		const withOv = rest.includes('--ov');
-		// ADR-0093 D7 (--tg): install the bot package before anything boots (so
-		// the operator watches the install), start the bot after the page answers.
-		const withTg = rest.includes('--tg');
+		// ADR-0093 D7 (--tg), amended by ADR-0102 D2/D3: --tg = every declared
+		// bot, --tg=<name> = just that one. Install the bot package before
+		// anything boots (so the operator watches the install); start after the
+		// page answers. The flag is parsed HERE, in the door's own parseTg.
+		const tg = parseTg(rest);
 		// The Glass Browser (ADR-0029 D7, amendment A6 D7c): --playwright-mcp
 		// opts ANY floor into the in-process MCP brain — a dsi-side flag,
 		// stripped before the host spawn (dsh web would refuse it) and carried
@@ -221,7 +226,7 @@ if (command === 'dsh') {
 		}
 		if (withZai) addZaiProvider();
 		if (withOv) runOvPlugin();
-		if (withTg) ensureTelegramBot();
+		if (tg.flag) ensureTelegramBot();
 		runSkillsMirror();
 		applyDshPathSugar();
 		applyDshVersionSugar();
@@ -244,7 +249,7 @@ if (command === 'dsh') {
 		// DSI_SLOT (ADR-0094 D1): fill the floor's three ports from one digit —
 		// after the mode is known (build → 5k74, dev → 5k75), before the pair reads them.
 		if (!applySlotSugar(mode)) process.exit(64);
-		runSyncedPair(hostArgs, mode, inspectExecArgv, { playwrightMcp: withPlaywrightMcp, telegram: withTg });
+		runSyncedPair(hostArgs, mode, inspectExecArgv, { playwrightMcp: withPlaywrightMcp, telegram: tg.flag, telegramOnly: tg.only });
 	} else if (flag === '--plugin' || flag === '--plugin-restart') {
 		// The Plugin Rack ADR (2026-09-27, D3/D5): the dsh CLI is the writer,
 		// dsi owns the bounce. Install/remove delegates to the launcher rule
@@ -542,7 +547,7 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 	// ADR-0093 D7 (--tg): the bot dials the page, so it starts only after the
 	// page answers — the stamp names this floor (5174 build / 5175 dev → slot 1).
 	if (opts.telegram === true) {
-		void waitPortListening(uiPort, 60_000).then((up) => startTelegramBot({ uiPort, pageUp: up }));
+		void waitPortListening(uiPort, 60_000).then((up) => startTelegramBot({ uiPort, pageUp: up, only: opts.telegramOnly }));
 	}
 	// ADR-0082 D1 (The Loud Floor): every child exit SPEAKS — role, pid,
 	// exit code or signal — before the sibling dies; our own signal forward
@@ -770,7 +775,7 @@ if (command === 'web') {
 	const withZai = rest.includes('--zai');
 	const withDev = rest.includes('--dev');
 	const withOv = rest.includes('--ov');
-	const withTg = rest.includes('--tg');
+	const tg = parseTg(rest);
 	const tokenIdx = rest.indexOf('--token');
 	let token;
 	if (tokenIdx !== -1) {
@@ -781,7 +786,7 @@ if (command === 'web') {
 		}
 	}
 	const unknown = rest.filter((arg, i) =>
-		arg !== '--zai' && arg !== '--ov' && arg !== '--dev' && arg !== '--tg'
+		arg !== '--zai' && arg !== '--ov' && arg !== '--dev' && arg !== '--tg' && !arg.startsWith('--tg=')
 		&& arg !== '--token' && !(tokenIdx !== -1 && i === tokenIdx + 1)
 	);
 	if (unknown.length > 0) {
@@ -791,15 +796,15 @@ if (command === 'web') {
 	}
 	if (withZai) addZaiProvider();
 	if (withOv) runOvPlugin();
-	if (withTg) ensureTelegramBot();
+	if (tg.flag) ensureTelegramBot();
 	if (!applySlotSugar(withDev ? 'pair' : 'build')) process.exit(64);
 	if (token !== undefined) setDshAuthToken(token);
 	runSkillsMirror();
 	const child = withDev ? startDsiDevServer() : startDsiServer();
 	// ADR-0093 D7 (--tg): same contract as the pair — the bot follows the page.
-	if (withTg) {
+	if (tg.flag) {
 		const uiPort = process.env.DSI_PORT ?? (withDev ? '5175' : '5174');
-		void waitPortListening(Number(uiPort), 60_000).then((up) => startTelegramBot({ uiPort, pageUp: up }));
+		void waitPortListening(Number(uiPort), 60_000).then((up) => startTelegramBot({ uiPort, pageUp: up, only: tg.only }));
 	}
 	// Same browser-follows-the-UI contract as the pair (runSyncedPair): open
 	// the default browser at the serving port — --dev's Vite server takes

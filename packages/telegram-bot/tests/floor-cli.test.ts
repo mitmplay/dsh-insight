@@ -16,12 +16,12 @@ describe('floor-cli — the Telegram face (ADR-0093 D2/D4 as amended by 0.1.1)',
 		const src = FACE_SRC[0]!;
 		expect(src).not.toMatch(/--import/);
 		expect(src).not.toMatch(/\btsx\b/);
-		// ADR-0100 D2: the entry is still argv[0]; a named bot's `--bot <name>` is appended AFTER it (BC-7: never for default)
-		expect(src).toMatch(/spawn\(\s*process\.execPath,\s*\[join\(PKG_ROOT, 'dist', 'index\.js'\), \.\.\.\(plan\.bot === undefined \? \[\] : \['--bot', plan\.bot\]\)/);
+		// ADR-0100 D2 as amended: --bot <name> is ALWAYS appended after the entry — no bare-named bot (BC-7′)
+		expect(src).toMatch(/spawn\(\s*process\.execPath,\s*\[join\(PKG_ROOT, 'dist', 'index\.js'\), '--bot', plan\.bot\]/);
 	});
 
 	it('the USAGE line names the checkout spelling and the face the CLI belongs to', () => {
-		expect(USAGE).toBe('usage: pnpm --dir packages/telegram-bot floor <status|on|off> [--slot k] [--bot name]'); // ADR-0100 D2
+		expect(USAGE).toBe('usage: pnpm --dir packages/telegram-bot floor <status|on|off> --bot <name> [--slot k]'); // ADR-0100 D2 as amended: --bot is required
 	});
 
 	it('the production probe never uses fetch() — the WHATWG blocklist would blind slot 1', () => {
@@ -33,8 +33,8 @@ describe('floor-cli — the Telegram face (ADR-0093 D2/D4 as amended by 0.1.1)',
 	});
 });
 
-// ADR-0100 D2 / BC-7: one process per bot. A named bot is spawned with `--bot <name>`, answers on ITS port of
-// the band, and logs to ITS file; the default bot's spawn is exactly what it always was.
+// ADR-0100 D2 as amended (BC-7′): one process per bot. EVERY bot is spawned with `--bot <name>`, answers on ITS port of
+// the band, and logs to ITS file — a bot called default included.
 describe('floor-cli — spawn with --bot, per-bot port and log (ADR-0100 D2)', () => {
 	type Spawned = { file: string; args: string[]; env: Record<string, string | undefined> };
 
@@ -49,7 +49,7 @@ describe('floor-cli — spawn with --bot, per-bot port and log (ADR-0100 D2)', (
 			return { pid: 4242, on: () => {}, unref: () => {} };
 		}) as unknown as typeof nodeSpawn;
 		const effects = defaultEffects({ DSI_UI: 'http://127.0.0.1:5175' }, fakeSpawn);
-		effects.logPathFor = (slot, bot = 'default') => join(logsDir, `telegram-bot-${slot}${bot === 'default' ? '' : `-${bot}`}.log`);
+		effects.logPathFor = (slot, bot = 'default') => join(logsDir, `telegram-bot-${slot}-${bot}.log`);
 		effects.spawnBot({ ...plan, logPath: effects.logPathFor(plan.slot, plan.bot) });
 		return { spawned, logsDir };
 	}
@@ -65,25 +65,25 @@ describe('floor-cli — spawn with --bot, per-bot port and log (ADR-0100 D2)', (
 		expect(readFileSync(join(logsDir, 'telegram-bot-1-ops.log'), 'utf8')).toMatch(/\(slot 1, bot ops, upstream http:\/\/127\.0\.0\.1:5175\)/);
 	});
 
-	it('spawnBot for default: argv is just the entry (NO --bot) and port 4190 - the single-bot spawn, byte-identical (BC-7)', () => {
-		const { spawned, logsDir } = capture({ slot: 1, port: 4190, upstream: 'http://127.0.0.1:5175', logPath: '' });
-		expect(spawned!.args).toHaveLength(1);
-		expect(spawned!.args.join(' ')).not.toContain('--bot');
+	it('spawnBot for --bot default (slot 1, index 0): argv is the entry + --bot default, DSI_TELEGRAM_PORT=4190, the log is telegram-bot-1-default.log (BC-7′: default is an ordinary name)', () => {
+		const { spawned, logsDir } = capture({ slot: 1, port: 4190, upstream: 'http://127.0.0.1:5175', logPath: '', bot: 'default', index: 0 });
+		expect(spawned!.args[0]).toMatch(/telegram-bot[/\\]dist[/\\]index\.js$/);
+		expect(spawned!.args.slice(1)).toEqual(['--bot', 'default']);
 		expect(spawned!.env['DSI_TELEGRAM_PORT']).toBe('4190');
-		expect(readdirSync(logsDir)).toEqual(['telegram-bot-1.log']);
+		expect(readdirSync(logsDir)).toEqual(['telegram-bot-1-default.log']);
+		expect(readFileSync(join(logsDir, 'telegram-bot-1-default.log'), 'utf8')).toMatch(/\(slot 1, bot default, upstream http:\/\/127\.0\.0\.1:5175\)/);
 		const e = defaultEffects({});
-		expect(e.logPathFor(1)).toBe(join(homedir(), '.dsi', 'logs', 'telegram-bot-1.log'));
-		expect(e.logPathFor(1, 'default')).toBe(join(homedir(), '.dsi', 'logs', 'telegram-bot-1.log'));
+		expect(e.logPathFor(1, 'default')).toBe(join(homedir(), '.dsi', 'logs', 'telegram-bot-1-default.log'));
 		expect(e.logPathFor(2, 'ops')).toBe(join(homedir(), '.dsi', 'logs', 'telegram-bot-2-ops.log'));
 	});
 
-	it('the face declares every bots[] entry in order (botsFor), from the file the env names; a malformed list dies loud here', () => {
+	it('the face declares every bots[] entry in order (botsFor), from the file the env names; a malformed list AND a flat block die loud here', () => {
 		const settingsPath = join(mkdtempSync(join(tmpdir(), 'tg-face-')), 'settings.yaml');
 		writeFileSync(settingsPath, OPS_YAML);
 		expect(TELEGRAM_FACE.botsFor!({ DSI_CONFIG_PATH: settingsPath }, 1)).toEqual([{ name: 'default', index: 0 }, { name: 'ops', index: 1 }]);
 		const flat = join(mkdtempSync(join(tmpdir(), 'tg-face-')), 'settings.yaml');
 		writeFileSync(flat, 'telegram:\n  botToken: a\n  allowUserIds: [1]\n  token: t\n');
-		expect(TELEGRAM_FACE.botsFor!({ DSI_CONFIG_PATH: flat }, 1)).toEqual([{ name: 'default', index: 0 }]);
+		expect(() => TELEGRAM_FACE.botsFor!({ DSI_CONFIG_PATH: flat }, 1)).toThrow(/has no bots list — wrap the block in bots:/); // no flat alias (ADR-0100 D1 as amended)
 		writeFileSync(settingsPath, OPS_YAML.replace('name: ops', 'name: default').replace('botToken: b', 'botToken: c'));
 		expect(() => TELEGRAM_FACE.botsFor!({ DSI_CONFIG_PATH: settingsPath }, 1)).toThrow(/duplicate bot name "default"/);
 		expect(TELEGRAM_FACE.portForSlot(1, 1)).toBe(4192);

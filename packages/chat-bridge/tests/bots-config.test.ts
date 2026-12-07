@@ -25,18 +25,24 @@ function two(): Record<string, unknown> {
 	};
 }
 
-describe('parseBots — the flat telegram: block is a one-element alias named default (ADR-0100 D1, BC-6)', () => {
-	it('(a) a flat block with no bots key yields exactly one spec named default carrying the flat token/ids, byte for byte', () => {
-		const specs = parseBots({ telegram: { botToken: SECRET, allowUserIds: [7349902759], token: 'bridge-secret' } }, 'telegram', 'telegram-bot');
-		expect(specs).toEqual([{ name: 'default', botToken: SECRET, allowUserIds: [7349902759] }]);
-		// the alias never invents a preset or a cwd
-		expect('agentPreset' in specs[0]!).toBe(false);
-		expect('cwd' in specs[0]!).toBe(false);
+	describe('parseBots — a flat block dies loud: bots[] is mandatory, no bot is bare-named (ADR-0100 D1 as amended 2026-12-06)', () => {
+	// The die-loud message names the section and prints the exact YAML to add (BC-4).
+	const SHAPE = /^telegram-bot has no bots list — wrap the block in bots:\ntelegram-bot:\n  bots:\n    - name: <name>\n      botToken: …\n      allowUserIds: \[…\]$/;
+
+	it('a clean flat block (botToken + allowUserIds, no bots key) throws BotsConfigError naming the section and printing the bots: shape', () => {
+		const doc = { telegram: { botToken: SECRET, allowUserIds: [7349902759], token: 'bridge-secret' } };
+		expect(() => parseBots(doc, 'telegram', 'telegram-bot')).toThrow(BotsConfigError);
+		expect(() => parseBots(doc, 'telegram', 'telegram-bot')).toThrow(SHAPE);
+		try {
+			parseBots(doc, 'telegram', 'telegram-bot');
+		} catch (err) {
+			expect((err as Error).message).not.toContain(SECRET);
+		}
 	});
 
-	// 2.3 / R1: the operator's real ~/.dsi/settings.yaml telegram block, SHAPE verbatim (a block-style list, a
-	// QUOTED id, no bots key) with the values redacted. The alias must read it exactly as the old reader did.
-	it('(a′) the real file\'s shape — flat block, block-style allowUserIds, quoted id, no bots key → one default spec, id coerced', () => {
+	// The operator's pre-amendment ~/.dsi/settings.yaml telegram block, SHAPE verbatim with the values
+	// redacted: a block-style list, a QUOTED id, no bots key. It must die loud — never silently become a bot.
+	it("the real file's shape (flat block, block-style allowUserIds, quoted id, no bots key) throws naming the fix, never a token", () => {
 		const REAL_SHAPE = [
 			'jobs:',
 			'  autoClose: 20m',
@@ -50,17 +56,15 @@ describe('parseBots — the flat telegram: block is a one-element alias named de
 			'    - "<redacted>"'
 		].join('\n');
 		const doc = YAML.parse(REAL_SHAPE) as Record<string, unknown>;
-		const specs = parseBots(doc, 'telegram', 'telegram-bot');
-		expect(specs).toEqual([{ name: 'default', botToken: '<redacted>', allowUserIds: [7349902759] }]);
-		expect(specs[0]!.allowUserIds).toEqual(coerceIds((doc['telegram'] as { allowUserIds: unknown }).allowUserIds));
+		expect(() => parseBots(doc, 'telegram', 'telegram-bot')).toThrow(BotsConfigError);
+		expect(() => parseBots(doc, 'telegram', 'telegram-bot')).toThrow(SHAPE);
 	});
 
-	it('the alias is not validated — a missing/half section parses to empty fields, exactly as the old reader did (the boot step owns that error)', () => {
-		expect(parseBots({}, 'telegram')).toEqual([{ name: 'default', botToken: '', allowUserIds: [] }]);
-		expect(parseBots({ telegram: null }, 'telegram')).toEqual([{ name: 'default', botToken: '', allowUserIds: [] }]);
-		expect(parseBots({ telegram: 'junk' }, 'telegram')).toEqual([{ name: 'default', botToken: '', allowUserIds: [] }]);
-		expect(parseBots({ telegram: { bots: null } }, 'telegram')).toEqual([{ name: 'default', botToken: '', allowUserIds: [] }]);
-		expect(parseBots({ telegram: { botToken: 42, allowUserIds: '7349902759' } }, 'telegram')).toEqual([{ name: 'default', botToken: '', allowUserIds: [] }]);
+	it('a half section (token only, ids only, junk, null, an absent section) all throw the same shape — the alias is gone', () => {
+		for (const doc of [{}, { telegram: null }, { telegram: 'junk' }, { telegram: { bots: null } }, { telegram: { botToken: 42, allowUserIds: '7349902759' } }, { telegram: { token: 'bridge-secret' } }]) {
+			expect(() => parseBots(doc, 'telegram', 'telegram'), JSON.stringify(doc)).toThrow(BotsConfigError);
+			expect(() => parseBots(doc, 'telegram', 'telegram'), JSON.stringify(doc)).toThrow(/telegram has no bots list/);
+		}
 	});
 
 	it('(b) bots[] order is preserved and the flat keys (except token) are ignored; optional fields are absent, not empty', () => {
@@ -75,7 +79,7 @@ describe('parseBots — the flat telegram: block is a one-element alias named de
 	it('a non-list bots and an empty bots[] die loud (zero bots is a config error)', () => {
 		expect(() => parseBots({ telegram: { bots: 'ops' } }, 'telegram', 'telegram')).toThrow(BotsConfigError);
 		expect(() => parseBots({ telegram: { bots: 'ops' } }, 'telegram', 'telegram')).toThrow(/telegram\.bots must be a list \(got string\)/);
-		expect(() => parseBots({ telegram: { bots: [] } }, 'telegram', 'telegram')).toThrow(/telegram\.bots is empty — zero bots is a config error/);
+		expect(() => parseBots({ telegram: { bots: [] } }, 'telegram', 'telegram')).toThrow(/^telegram\.bots is empty — zero bots is a config error; declare at least one bot:\ntelegram:\n  bots:\n    - name: <name>\n      botToken: …\n      allowUserIds: \[…\]$/);
 		expect(() => parseBots({ telegram: { bots: ['ops'] } }, 'telegram', 'telegram')).toThrow(/telegram\.bots\[0\] must be a mapping \(got string\)/);
 	});
 
@@ -184,8 +188,8 @@ describe('selectBot / chatMapPathFor — the named bot, and where its chats live
 		expect(() => selectBot(specs, 'ghost', 'telegram.bots')).toThrow(/no bot named "ghost" in telegram\.bots — declared: default, ops/);
 	});
 
-	it('chatMapPathFor: default keeps telegram-chats.json (unchanged); any other bot gets telegram-chats.<name>.json', () => {
-		expect(chatMapPathFor('default', '/Users/op')).toBe('/Users/op/.dsi/telegram-chats.json');
+	it('chatMapPathFor: every bot is suffixed — default is an ordinary name (BC-7′), ops and qa-2 too; trailing-slash home', () => {
+		expect(chatMapPathFor('default', '/Users/op')).toBe('/Users/op/.dsi/telegram-chats.default.json');
 		expect(chatMapPathFor('ops', '/Users/op')).toBe('/Users/op/.dsi/telegram-chats.ops.json');
 		expect(chatMapPathFor('qa-2', '/Users/op/')).toBe('/Users/op/.dsi/telegram-chats.qa-2.json');
 	});

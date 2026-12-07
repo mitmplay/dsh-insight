@@ -52,24 +52,26 @@ Every flag means the same thing on any command that accepts it:
 <tr><td><code>dsh</code></td><td>starts <strong>DSH</strong> (<code>dsh web</code>) and <strong>DSI</strong> together, as one pair and runs it</td></tr>
 <tr><td><code>--sync</code></td><td>copies the DSH token into DSI's config — <strong>one window, one Ctrl-C stops both</strong></td></tr>
 <tr><td><code>--zai</code></td><td><strong>optional.</strong> Bootstraps the GLM (Z.AI) provider into the harness settings (<code>~/.dsh/settings.yaml</code>). <strong>No GLM account? Leave it off</strong> — DSI uses whatever provider your harness already has</td></tr>
-<tr><td><code>--tg</code></td><td><strong>optional, needs a one-time setup.</strong> Installs the Telegram bot package (<code>@deepseek-insight/telegram-bot</code>, once) and starts this floor's bot once the page is up. Reads <code>telegram:</code> in <code>~/.dsi/settings.yaml</code>; if it is missing, one warning and the floor boots without the bot</td></tr>
+<tr><td><code>--tg[=&lt;name&gt;]</code></td><td><strong>optional, needs a one-time setup.</strong> Installs the Telegram bot package (<code>@deepseek-insight/telegram-bot</code>, once) and starts every bot declared under <code>telegram.bots[]</code> in <code>~/.dsi/settings.yaml</code> once the page is up — or just <code>&lt;name&gt;</code>. Invalid settings → one warning and the floor boots without the bot</td></tr>
 <tr><td><code>DSI_SLOT=2</code> <em>(env)</em></td><td>a second floor on this machine with one digit — fills the page, host and browser-brain ports from the slot table. See <em>Ports</em> below</td></tr>
 </table>
 </details>
 
 ## Optional: talk to your agents from Telegram (`--tg`)
 
-The Telegram bot is **not zero-config, and cannot be** — two of the three things it needs exist only after *you* make them: a bot token from [@BotFather](https://t.me/BotFather), and your own Telegram user id (so nobody else can drive your agents). Do this **once**, then `--tg` does the rest every time you start a floor:
+The Telegram bot is **not zero-config, and cannot be** — two of the things it needs exist only after *you* make them: a bot token from [@BotFather](https://t.me/BotFather), and your own Telegram user id (so nobody else can drive your agents). Do this **once**, then `--tg` does the rest every time you start a floor:
 
 1. In Telegram, message **@BotFather** → `/newbot` → copy the token.
 2. Message [@userinfobot](https://t.me/userinfobot) → it replies with your `Id`.
-3. Add this to `~/.dsi/settings.yaml` (the file exists after your first run; create the `telegram:` block if it is not there). The bridge `token` is any random secret — `openssl rand -hex 24`:
+3. Add this to `~/.dsi/settings.yaml` (the file exists after your first run; create the `telegram:` block if it is not there). Every bot is **declared** under `bots[]` with a name — its Telegram username, lowercased and hyphenated (ADR-0100). The bridge `token` is any random secret — `openssl rand -hex 24`:
 
 ```yaml
 telegram:
-  botToken: "1234567890:AA..."      # from @BotFather
-  allowUserIds: [123456789]        # your Telegram USER id
   token: "<random 48-hex secret>"  # bearer for two guarded DSI routes
+  bots:
+    - name: my-bot                 # your bot's Telegram username, lowercased, hyphenated
+      botToken: "1234567890:AA..." # from @BotFather
+      allowUserIds: [123456789]    # your Telegram USER id
 ```
 
 4. Start the floor with `--tg`:
@@ -78,7 +80,9 @@ telegram:
 npx @deepseek-insight/dsi@latest dsh --sync --zai --tg
 ```
 
-What `--tg` automates: it installs `@deepseek-insight/telegram-bot` globally the first time (you watch it run), checks the three keys, and starts the bot for this floor once the page answers — it follows `DSI_PORT` / `DSI_SLOT` automatically, so a second floor gets its own bot slot. Incomplete settings → **one warning naming the missing keys**, and the floor boots without the bot. The bot is detached on purpose: Ctrl-C on the window leaves it running; stop it with `dsi-telegram off`, check it with `dsi-telegram` (bare = status). Full details, the command list (`/new`, `/skills`, …) and the manual way: the `@deepseek-insight/telegram-bot` README on npm.
+What `--tg` automates: it installs `@deepseek-insight/telegram-bot` globally the first time (you watch it run), reads the bots declared under `telegram.bots[]`, and starts **each of them** for this floor once the page answers — it follows `DSI_PORT` / `DSI_SLOT` automatically, so a second floor gets its own bot slots. Want just one? `--tg=<name>` starts that bot alone (a name you did not declare → one line naming the declared bots, nothing started). Invalid settings → **one warning quoting the parser** — it prints the exact YAML to add — and the floor boots without the bot. The bot is detached on purpose: Ctrl-C on the window leaves it running; stop one with `dsi-telegram off --bot <name>`, check them with `dsi-telegram` (bare = status). Full details, the command list (`/new`, `/skills`, …) and the manual way: the `@deepseek-insight/telegram-bot` README on npm.
+
+> **Prerequisite for installed copies (ADR-0102):** the launcher reads the declared bots through `@deepseek-insight/chat-bridge`, so `--tg` from an `npx` install needs that package on npm (0.1.0 — its first publish). From a checkout it resolves through the workspace link and works today.
 
 ## Optional: talk to your agents from WhatsApp (`/dsi-whatsapp`)
 

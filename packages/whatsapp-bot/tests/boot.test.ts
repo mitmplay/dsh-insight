@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,10 +10,10 @@ import { MISSING_DSI_URL_LINE, MISSING_SLOT_LINE, baileysLogger, createLifecycle
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Boot the real entry (node, child process — native type stripping, ADR-0093 D2) against a tmp settings file; never reaches WhatsApp. */
-function boot(env: Record<string, string | undefined>, settings = 'telegram:\n  token: deadbeef\nwhatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n'): { code: number | null; stdout: string; stderr: string } {
+function boot(env: Record<string, string | undefined>, settings = 'telegram:\n  token: deadbeef\nwhatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n', argv: string[] = ['--bot', 'whatsapp']): { code: number | null; stdout: string; stderr: string } {
 	const settingsPath = join(mkdtempSync(join(tmpdir(), 'wa-boot-')), 'settings.yaml');
 	writeFileSync(settingsPath, settings);
-	const r = spawnSync(process.execPath, ['src/index.ts'], {
+	const r = spawnSync(process.execPath, ['src/index.ts', ...argv], {
 		cwd: pkgRoot,
 		env: { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? '', DSI_CONFIG_PATH: settingsPath, ...env },
 		encoding: 'utf8',
@@ -52,6 +52,29 @@ describe('boot — one clear line, exit 1, no crash loop (W2 2.5-T)', () => {
 		expect(r.code).toBe(1);
 		expect(r.stderr.trim().split('\n')).toHaveLength(1);
 		expect(r.stderr).toContain(MISSING_SLOT_LINE);
+	});
+	it('no --bot → exit 1, ONE line naming --bot whatsapp and the exact command, before settings are read (W1 of ADR-0100 D1/D2 as amended, BC-8)', () => {
+		const r = boot({ DSI_URL: 'http://127.0.0.1:5175' }, undefined, []);
+		expect(r.code).toBe(1);
+		expect(r.stderr.trim().split('\n')).toHaveLength(1);
+		expect(r.stderr.trim()).toBe('[whatsapp-bot] not starting: --bot whatsapp is required — the floor starts this bot as: node dist/index.js --bot whatsapp');
+		expect(r.stdout).not.toMatch(/bridging/);
+	});
+
+	it('--bot ops → exit 1, ONE line naming the one bot this face declares; extra unknown argv tokens are ignored, never fatal', () => {
+		const r = boot({ DSI_URL: 'http://127.0.0.1:5175' }, undefined, ['--bot', 'ops']);
+		expect(r.code).toBe(1);
+		expect(r.stderr.trim().split('\n')).toHaveLength(1);
+		expect(r.stderr.trim()).toMatch(/^\[whatsapp-bot\] not starting: --bot ops is not this face's bot — this face declares one bot: --bot whatsapp$/);
+		// a hand start with extra Node flags still boots past the guard (it dies later on a missing DSI_URL here, not on --bot)
+		const ok = boot({ DSI_URL: undefined }, undefined, ['--trace-warnings', '--bot=whatsapp']);
+		expect(ok.stderr).toContain(MISSING_DSI_URL_LINE);
+		expect(ok.stderr).not.toMatch(/--bot whatsapp is required/);
+	});
+
+	it('the boot log line names the bot: (slot N; bot: whatsapp; …) — source pin', () => {
+		const src = readFileSync(join(pkgRoot, 'src/index.ts'), 'utf8');
+		expect(src).toContain("'; bot: ' + WHATSAPP_BOT_NAME + '; auth: '");
 	});
 });
 

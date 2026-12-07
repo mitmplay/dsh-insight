@@ -67,7 +67,7 @@ describe('publish manifest (W1 1.1-T)', () => {
 		expect(paths.filter((p) => p.startsWith('src/'))).toEqual([]); // the source tree stays out of the tarball
 		// E1: the bridge is stowed INSIDE dist/ — exactly the six compiled modules, never a src/*.ts nor scripts/
 		expect(paths.filter((p) => p.includes('chat-bridge')).sort()).toEqual(
-			['bots-config', 'chat-map', 'dsi-client', 'floor-plan', 'slot', 'status-listener', 'turn-loop'].map((m) => `dist/chat-bridge/src/${m}.js`)
+			['bots-config', 'chat-map', 'dsi-client', 'floor-plan', 'slot', 'status-listener', 'turn-loop', 'turn-watcher'].map((m) => `dist/chat-bridge/src/${m}.js`)
 		);
 		expect(paths.filter((p) => p.startsWith('scripts/') || p.endsWith('.ts'))).toEqual([]);
 		const stowaways = paths.filter((p) => p.startsWith('tests/') || p.startsWith('node_modules/'));

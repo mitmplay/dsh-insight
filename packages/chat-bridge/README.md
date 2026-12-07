@@ -1,0 +1,32 @@
+# @deepseek-insight/chat-bridge
+
+The platform-neutral half of the floor's chat bots (ADR-0098 D1): a typed `/api/dsh/*` client, the
+chat map, the turn loop, slot arithmetic, the status listener and the floor planners. It knows how to
+talk to a DSI floor; it knows no messenger. Telegram lives in `@deepseek-insight/telegram-bot`,
+WhatsApp in `@deepseek-insight/whatsapp-bot` — both are thin faces over this bridge.
+
+## Two spellings, two readers (ADR-0102 D1/D5)
+
+| Export | Resolves to | Who imports it | Why |
+|---|---|---|---|
+| `@deepseek-insight/chat-bridge/<module>.ts` | `src/<module>.ts` | the bots, at build time | `scripts/bundle-bridge.mjs` compiles the bridge from source and stows it inside each bot's `dist/` — the bot tarball never depends on this package |
+| `@deepseek-insight/chat-bridge/<module>.js` | `dist/<module>.js` | the plain-Node launcher (`bin/lib/telegram-door.mjs` in the `dsi` package) | Node refuses to strip types under `node_modules` (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`, ADR-0093 D8) — the launcher needs real JavaScript |
+
+The one contract both readers share is `parseBots(doc, 'telegram')` in `bots-config` — the function
+that answers "which bots are declared?" from `~/.dsi/settings.yaml`. Import it; never copy its key
+names (RCA 2026-12-07, *The Door That Kept the Old Names*).
+
+```js
+import { parseBots, BotsConfigError } from '@deepseek-insight/chat-bridge/bots-config.js';
+const bots = parseBots(yaml.parse(text), 'telegram'); // BotSpec[] or throws BotsConfigError
+```
+
+## Build, test, publish
+
+- `pnpm run build` — `tsc -p tsconfig.build.json` → `dist/*.js` (nine modules). `dist/` is gitignored;
+  `prepack` rebuilds it.
+- `pnpm test` — builds, then vitest. `tests/publish/manifest.test.ts` is the pack gate (`npm pack --dry-run`:
+  every `dist/*.js` + `src/*.ts` + both docs, nothing from `tests/`), the `publint` gate, and the
+  release gate (`RELEASE.md`'s first heading == `version`).
+- Publish is **operator-gated** (ADR-0093 D5): `prepublishOnly` = typecheck → test → publint.
+  `RELEASE.md` records each version; the first `##` heading is the version.
