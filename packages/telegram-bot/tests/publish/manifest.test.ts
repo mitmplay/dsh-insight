@@ -14,9 +14,9 @@ describe('publish manifest (W1 1.1-T)', () => {
 
 	// E1: the bridge is COMPILED INTO dist/ (scripts/bundle-bridge.mjs), so it is a build-time (dev) dependency;
 	// as a runtime dep the tarball would demand a private, never-published package and `npm install` would fail.
-	it('is public, versioned 0.3.0, with grammy + marked + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (D1/D5 + marked (ADR-0097 D1) + ADR-0098 D1/E1)', () => {
+	it('is public, versioned 0.4.0, with grammy + marked + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (D1/D5 + marked (ADR-0097 D1) + ADR-0098 D1/E1)', () => {
 		expect(pkg).not.toHaveProperty('private');
-		expect(pkg.version).toBe('0.3.0');
+		expect(pkg.version).toBe('0.4.0');
 		expect(pkg.type).toBe('module');
 		expect(Object.keys(pkg.dependencies).sort()).toEqual(['grammy', 'marked', 'yaml']);
 		expect(pkg.devDependencies['@deepseek-insight/chat-bridge']).toBe('workspace:*');

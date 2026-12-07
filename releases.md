@@ -1,3 +1,24 @@
+## 0.18.0
+
+Bumped from 0.17.0 — three Telegram-door waves on one floor: group @mention routing (ADR-0100 D5), the watchable bot hand-off (ADR-0101), and the Named Door (`--tg` starts every declared bot, ADR-0102); plus the browse-url skill's site-search routes.
+
+### Features
+- **Group @mention routing** (ADR-0100 D5, `e1ce4f29` → `591b9c09`, `0fb5419c`, `b3db439c`, merged `b204d55e`; final shape `c0faea0a`) — in a shared Telegram group a message with no leading `@name` is answered by every bot, `@me …` by the named bot only, any other leading `@name` by nobody; every group prompt carries a `From … in the Telegram group "…"` header so the session shows who asked. Usernames are asked from Telegram at boot — nothing typed by hand. The relay design tried first was thrown away and recorded (KB `telegram-private-and-group.md`).
+- **The watchable hand-off** (ADR-0101, `ac5449f6` spec/ADR, `c72d96d9` bridge, merged `779c380f`) — `dispatch(to, task)` carries a bot-to-bot ask through the harness, never through Telegram; every bridge streams every turn on its mapped sessions, whoever started it (boot line `turn watcher on`), so the group sees the peer's answer from the peer's own bridge.
+- **No bot is bare-named** (ADR-0100 D1/D2 amendment, `377af599`, `95af0af6`, `a3e627f9`, `0d9f42c6`, `e59cdc22`) — `telegram.bots[]` is mandatory (a flat block dies loud with the exact YAML to add); `floor on|off` need `--bot <name>`; chat maps, logs and status bodies are per bot.
+- **The Named Door** (ADR-0102, `ae88e083`, `bda6702f`, `a3eb4355`, `2885fe7f`, merged `fb911398`) — `dsi dsh … --tg` imports the bot contract (`parseBots` from the new published `@deepseek-insight/chat-bridge`), starts every bot declared under `telegram.bots[]` once the page answers, and takes `--tg=<name>` for one. `chat-bridge` becomes a compiled, publishable package (0.1.0) and a root dependency.
+- **browse-url skill** (`dc1e2491`, `1f104e10`) — current-Chrome default, stale-browser-id diagnosis, predefined site search (X, Hacker News, LinkedIn), a DeepSeek chat route.
+
+### Docs & RCAs
+- RCA *The Door That Kept the Old Names* (`ac406ae9`) — the launcher recited the one-bot contract instead of importing it.
+- RCA *The Bot That Answered From Yesterday* (this commit) — `--tg` started the globally installed 0.3.0 bot, which predates the group rules; the door checks that a bot exists, never which build it is. Carry-forward: a version gate at the door, a boot fingerprint in `floor status`, one artifact per invocation.
+- ADR-0100 D5 amendment, ADR-0101, ADR-0102; KBs `telegram-private-and-group.md`, `Bot-to-Bot Dispatch`, `Many Bots, One Floor`; `dsi-telegram` skill recipe.
+
+### Sub-packages
+- telegram-bot 0.3.0 → **0.4.0** — group @mention routing, `--bot` required everywhere, the turn watcher (installed by `--tg`, unpinned).
+- chat-bridge 0.1.0 — **first publish**, unchanged version: the compiled bridge the root and the door import (`workspace:^` becomes `^0.1.0` at publish — it must land on npm before `dsi`).
+- container-base — unchanged this release (root range `^0.3.4` covers it).
+
 ## 0.17.0
 
 Bumped from 0.16.0 — two feature waves: Composer Prompt Recall (ArrowUp on an empty box lists this session's prompts) and the Many-Bot Floor (one DSI floor runs several Telegram bots, each a session factory built from its own, optionally sealed, preset).
