@@ -5,7 +5,8 @@ import { describe, expect, it, vi, type Mock } from 'vitest';
 
 import type { ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
 import { DsiClientError, type DsiClient } from '@deepseek-insight/chat-bridge/dsi-client.ts';
-import { createTurnOwnership, foreignTurnStrategy, mappedSessions, routeUpdate, type BotDeps, type TelegramOut } from '../src/index.ts';
+import { createTurnOwnership, foreignTurnStrategy, mappedSessions, routeUpdate, type BotDeps } from '../src/index.ts';
+import type { TelegramOut } from '../src/reply-stream.ts';
 
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const GROUP = -1003817121854;
@@ -38,7 +39,7 @@ function harness(opts: { running?: boolean; text?: string; promptThrows?: unknow
 		events: vi.fn(async () => ({ ok: true as const, entries: [{ kind: 'assistant-message', text: opts.text ?? 'the answer', reasoning: 'never shown' }], lastSeq: 1, running: false, liveStream: null, pendingAnswers: [] }))
 	} as unknown as DsiClient;
 	const map = mapWith(...(opts.chats ?? [[GROUP, SESSION]]));
-	const deps: BotDeps = { settings: { botToken: 't', allowUserIds: [1], token: 'x' }, client, map, save: () => {}, chatId: GROUP, out, load: async () => ({ bytes: new Uint8Array(), size: 0 }), ownership };
+	const deps: BotDeps = { settings: { botToken: 't', allowUserIds: [1], token: 'x' }, client, map, save: () => {}, chatId: GROUP, out, load: async () => ({ bytes: Buffer.alloc(0), size: 0 }), ownership };
 	return { deps, ownership, client, out, sent, map };
 }
 
