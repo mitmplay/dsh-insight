@@ -156,7 +156,7 @@ describe('lifecycle — connection.update branches (PRD §3.6)', () => {
 
 	it('loggedOut (401) → moveAside(authDir), one log line, exit 1, and NO reconnect', () => {
 		const { lc, moveAside, log, exit, reconnect } = harness();
-		lc.onConnectionUpdate({ connection: 'close', lastDisconnect: { error: boom(401), date: new Date() } });
+		lc.onConnectionUpdate(loggedOut());
 		expect(moveAside).toHaveBeenCalledWith('/h/.dsi/whatsapp-auth-1');
 		expect(exit).toHaveBeenCalledWith(1);
 		expect(reconnect).not.toHaveBeenCalled();
@@ -303,25 +303,28 @@ describe('siblingNumbersOnFloor — one GET per sibling port of the row; an erro
 	});
 });
 
+/** A socket closed by the server's logout (status 401), shaped as the connection update the bot reads. */
+const loggedOut = () => ({ connection: 'close', lastDisconnect: { error: Object.assign(new Error('closed'), { output: { statusCode: 401 } }), date: new Date() } }) as const;
+
 describe('--logout — log the device out, let the logged-out branch move the folder aside, exit 0 (ADR-0105 D5)', () => {
 	it('open → the client\'s logout called once; close 401 → moveAside(authDir), exit 0, no reconnect', () => {
 		const f = wired(); // the default: a server-side logout exits 1
 		const logout = vi.fn(async () => {});
 		f.life.onConnectionUpdate({ connection: 'open' });
-		f.life.onConnectionUpdate({ connection: 'close', lastDisconnect: { error: { output: { statusCode: 401 } } } });
+		f.life.onConnectionUpdate(loggedOut());
 		// the wiring of main(): onOpen calls sock.logout() in a logout run
 		const g = wired({ loggedOutExitCode: 0, onOpen: ({ first }) => { if (first) void logout(); } });
 		g.life.onConnectionUpdate({ connection: 'open' });
 		expect(logout).toHaveBeenCalledTimes(1);
 		g.life.onConnectionUpdate({ connection: 'open' });
 		expect(logout).toHaveBeenCalledTimes(1); // only the first open logs out
-		g.life.onConnectionUpdate({ connection: 'close', lastDisconnect: { error: { output: { statusCode: 401 } } } });
+		g.life.onConnectionUpdate(loggedOut());
 		expect(g.moveAside).toHaveBeenCalledWith(AUTH_DIR);
 		expect(g.exit).toHaveBeenCalledWith(0);
 		expect(g.reconnect).not.toHaveBeenCalled();
 		expect(g.log.mock.calls.map((c) => c[0])).toContain('[whatsapp-bot] logged out — credentials moved to ' + AUTH_DIR + '.logged-out-x; scan the QR again to pair');
 		// the default exit code of the logged-out branch is still 1 (the server logged us out)
-		f.life.onConnectionUpdate({ connection: 'close', lastDisconnect: { error: { output: { statusCode: 401 } } } });
+		f.life.onConnectionUpdate(loggedOut());
 		expect(f.exit).toHaveBeenCalledWith(1);
 	});
 

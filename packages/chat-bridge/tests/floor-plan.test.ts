@@ -632,9 +632,11 @@ const WAM: FaceConfig = {
 	],
 	bareOn: true,
 	showsPairing: true,
-	identityNote: 'One WhatsApp number = one live bot (ADR-0105 D7)',
 	pair: async () => 7
 };
+
+// The identity sentence rides the EFFECTS (FloorEffects.identityNote), not the face.
+const WA_IDENTITY_NOTE = 'One WhatsApp number = one live bot (ADR-0105 D7)';
 
 const WA_CMD = (bot: string): string => `node /repo/packages/whatsapp-bot/dist/index.js --bot ${bot}`;
 
@@ -665,7 +667,7 @@ function fakePorts(init: { env?: Record<string, string | undefined>; unpaired?: 
 		now: () => t,
 		logPathFor: (slot, bot) => `/home/op/.dsi/logs/whatsapp-bot-${slot}-${bot}.log`,
 		pairingFor: (_slot, bot) => (unpaired.has(bot) ? 'unpaired' : 'paired'),
-		identityNote: WAM.identityNote,
+		identityNote: WA_IDENTITY_NOTE,
 		say: (line) => said.push(line)
 	};
 	return { e, said, spawns, kills, answers, commands, unpaired };

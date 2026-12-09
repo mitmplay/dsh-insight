@@ -21,13 +21,13 @@ describe('readWhatsAppSettings — agentPreset (ADR-0104 D3)', () => {
 	});
 
 	it('an empty or blank string → undefined', () => {
-		expect(readWhatsAppSettings(settingsYaml('  agentPreset: ""\n')).agentPreset).toBeUndefined();
-		expect(readWhatsAppSettings(settingsYaml('  agentPreset: "   "\n')).agentPreset).toBeUndefined();
+		expect(readWhatsAppSettings(settingsYaml('  agentPreset: ""\n')).bots[0]?.agentPreset).toBeUndefined();
+		expect(readWhatsAppSettings(settingsYaml('  agentPreset: "   "\n')).bots[0]?.agentPreset).toBeUndefined();
 	});
 
 	it('a non-string value (a number, a list) → undefined, never guessed', () => {
-		expect(readWhatsAppSettings(settingsYaml('  agentPreset: 42\n')).agentPreset).toBeUndefined();
-		expect(readWhatsAppSettings(settingsYaml('  agentPreset: [bot-ops]\n')).agentPreset).toBeUndefined();
+		expect(readWhatsAppSettings(settingsYaml('  agentPreset: 42\n')).bots[0]?.agentPreset).toBeUndefined();
+		expect(readWhatsAppSettings(settingsYaml('  agentPreset: [bot-ops]\n')).bots[0]?.agentPreset).toBeUndefined();
 	});
 
 	it('a named preset is read, trimmed', () => {

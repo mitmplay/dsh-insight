@@ -108,7 +108,7 @@ describe('startStatusListener — 127.0.0.1 only, GET / only (ADR-0091 D2)', () 
 
 // ─── ADR-0105 D7 — the body answers the port as it is NOW ─────────────────────
 async function waitFor(port: number): Promise<void> {
-	await new Promise((resolve, reject) => {
+	await new Promise<void>((resolve, reject) => {
 		const timer = setTimeout(() => reject(new Error('listener never opened')), 2000);
 		const tick = (): void => {
 			fetch(`http://127.0.0.1:${port}/`).then(() => { clearTimeout(timer); resolve(); }).catch(() => setTimeout(tick, 10));
@@ -134,11 +134,11 @@ describe('setStatus — the number arrives after boot (ADR-0105 D7)', () => {
 		const port = await freePort();
 		const l = startStatusListener({ port, status });
 		await waitFor(port);
-		const first = await (await fetch(`http://127.0.0.1:${port}/`)).json();
+		const first = await (await fetch(`http://127.0.0.1:${port}/`)).json() as Record<string, unknown>;
 		expect(first).toEqual({ ok: true, ...status });
 		expect('number' in first).toBe(false);
 		l.setStatus({ allowCount: 3 });
-		const second = await (await fetch(`http://127.0.0.1:${port}/`)).json();
+		const second = await (await fetch(`http://127.0.0.1:${port}/`)).json() as Record<string, unknown>;
 		expect(second).toEqual({ ok: true, ...status, allowCount: 3 });
 		expect('number' in second).toBe(false);
 		await l.close();

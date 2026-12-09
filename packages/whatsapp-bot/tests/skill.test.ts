@@ -51,7 +51,7 @@ describe('dsi-whatsapp skill — three copies, one quoted description (W4 4.3-T,
 		expect(body).toContain('dsi-whatsapp <status|on|off|pair|unpair> [--bot <name>] [--slot k]');
 		expect(body).toContain('dsi-whatsapp pair --bot <name> [--allow <number>]… [--preset <name>]');
 		expect(body).not.toContain('dsi-whatsapp <status|on|off> --bot whatsapp [--slot k]'); // the one-bot recipe is gone
-		for (const cmd of ['floor on', 'floor off', 'floor pair --bot <name>', 'floor unpair --bot <name>']) expect(body).toContain(c(cmd), cmd);
+		for (const cmd of ['floor on', 'floor off', 'floor pair --bot <name>', 'floor unpair --bot <name>']) expect(body).toContain(c(cmd));
 		expect(body).toContain('not pairing: this session cannot write <path> — run from a session with full file access'); // ADR-0105 D8
 		expect(body).toContain('skipped (slot k, bot <name>) — not paired — /dsi-whatsapp --pair --bot <name>'); // ADR-0105 D6
 		expect(body).toContain('**4k50 + i**'); // the row rule, not a typed port

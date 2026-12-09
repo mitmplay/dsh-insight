@@ -17,7 +17,7 @@ vi.mock('node:child_process', () => ({
 	execFileSync: vi.fn(() => 'node /x/packages/whatsapp-bot/dist/index.js --bot whatsapp')
 }));
 
-import { PAIR_WINDOW_ENV, PAIR_WINDOW_MS, STATUS_PORT_ENV, USAGE, WHATSAPP_BOT_NAME, WHATSAPP_FACE, declaredBotsFromText, defaultEffects, logPathFor, main, whatsappFace, type WhatsAppFaceEffects } from '../src/floor-cli.ts';
+import { PAIR_WINDOW_ENV, PAIR_WINDOW_MS, STATUS_PORT_ENV, USAGE, WHATSAPP_BOT_NAME, WHATSAPP_FACE, declaredBotsFromText, defaultEffects, logPathFor, main, whatsappFace, type FaceEffectsInput, type WhatsAppFaceEffects } from '../src/floor-cli.ts';
 
 const FACE_SRC = ['../src/floor-cli.ts', '../../chat-bridge/src/floor-plan.ts'].map((f) => readFileSync(join(import.meta.dirname, f), 'utf8'));
 
@@ -352,7 +352,7 @@ describe('off refuses a pid the face did not verify (ADR-0091 D5, ADR-0100 D2 as
 		expect(isBotCommand('node /x/packages/telegram-bot/dist/index.js --bot whatsapp', 'whatsapp-bot', 'whatsapp')).toBe(false);
 		const kill = vi.fn();
 		const w = world();
-		const effects: FloorEffects = { ...w.e, probe: async () => ({ kind: 'status', status: { ok: true, slot: 1, pid: 77, upstream: UP, startedAt: 't', allowCount: 1 } }), psCommand: () => 'node /x/packages/telegram-bot/dist/index.js', kill };
+		const effects: FaceEffectsInput = { ...w.e, probe: async () => ({ kind: 'status', status: { ok: true, slot: 1, pid: 77, upstream: UP, startedAt: 't', allowCount: 1 } }), psCommand: () => 'node /x/packages/telegram-bot/dist/index.js', kill };
 		expect(await main(['off', '--bot', 'whatsapp', '--slot', '1'], effects)).not.toBe(0);
 		expect(kill).not.toHaveBeenCalled(); // never a pid the face did not verify
 	});
