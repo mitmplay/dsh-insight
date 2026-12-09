@@ -94,6 +94,9 @@ importers:
       happy-dom:
         specifier: ^20.10.6
         version: 20.11.12
+      marked:
+        specifier: ^18.4.0
+        version: 18.4.0
       sloc:
         specifier: ^0.3.2
         version: 0.3.2
@@ -162,6 +165,12 @@ importers:
       marked:
         specifier: ^18.4.0
         version: 18.4.0
+      mermaid:
+        specifier: ^11.17.0
+        version: 11.17.2
+      playwright-core:
+        specifier: 1.61.0
+        version: 1.61.0
       yaml:
         specifier: ^2.9.0
         version: 2.9.0

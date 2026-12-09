@@ -13,7 +13,7 @@ export interface CommandRow {
 /** README order. '/1' stands for the /N pattern — the hint and README keep the '/N' spelling. */
 export const COMMANDS: readonly CommandRow[] = [
 	{ command: '/id', description: 'print the chat id and your WhatsApp id' },
-	{ command: '/new', description: "fresh session in the chat's current cwd" },
+	{ command: '/new', description: "fresh session in the chat's current cwd (--coder: build it from bot-coder)" },
 	{ command: '/ws', description: 'set the cwd for the next /new (never moves a live session)' },
 	{ command: '/status', description: 'is the agent running?' },
 	{ command: '/cancel', description: 'stop the running turn' },
@@ -22,6 +22,21 @@ export const COMMANDS: readonly CommandRow[] = [
 ];
 
 export const PATTERN_COMMAND = '/N';
+
+/**
+ * `/new [--coder]` (ADR-0104 D5 on this door too, ADR-0105 D10). The WhatsApp face's own copy
+ * of three small exports — the bot packages ship alone and cannot import each other; this
+ * is the accepted cost of the second door (ADR-0105 D10). Mirrors telegram-bot/src/index.ts.
+ */
+export const NEW_USAGE = 'usage: /new [--coder]';
+export const CODER_PRESET = 'bot-coder';
+
+export function parseNewArg(arg: string): { preset: string | undefined } | { usage: string } {
+	if (arg.length === 0) return { preset: undefined };
+	if (arg === '--coder') return { preset: CODER_PRESET };
+	return { usage: NEW_USAGE };
+}
+
 
 /** 'unknown command — /id /new … /N /skills' — derived, never typed (ADR-0092 D2). */
 export function unknownCommandHint(): string {

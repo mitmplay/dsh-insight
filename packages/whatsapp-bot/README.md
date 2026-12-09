@@ -5,10 +5,10 @@ WhatsApp as a simple chat client for DeepSeek Harness agents — text, photos, d
 > **Read this first.** This bot connects to WhatsApp with [Baileys](https://github.com/WhiskeySockets/Baileys), a reverse-engineered WhatsApp Web client — it is **not** an official WhatsApp product and is not supported by Meta. Automating a personal account is against WhatsApp's Terms of Service; the accepted risk is that **the number can be banned** (ADR-0098 §7). Use a number you can afford to lose, or your own with that knowledge. The bridge token, the allow-list and the floor's status port are the only things it exposes; it listens on nothing but `127.0.0.1`.
 
 - Node-only ESM package, run as its own process beside DSI (ADR-0090 D7). DSI's Vite build does not bundle it; nothing under `src/` imports it. It ships as its **own npm package** — `@deepseek-insight/whatsapp-bot`, installed on its own (ADR-0093).
-- One session per WhatsApp chat, persisted in `~/.dsi/whatsapp-chats.json`.
+- One session per WhatsApp chat, persisted in `~/.dsi/whatsapp-chats.json` (any other bot: `~/.dsi/whatsapp-chats.<name>.json`).
 - **No edit loop.** While the agent works you see `typing…` (a presence refreshed every 8 s); the reply is **one final message**, quoted to yours, plus follow-ups when it is long (ADR-0098 D4).
 - Replies are **rendered to WhatsApp's own markers**: `*bold*`, `_italic_`, `~strike~`, `` `code` ``, ``` fences; headings bold; lists, quotes, tables as text. Baileys 7 carries no formatting ranges, so marker characters that appear in the agent's *prose* are backslash-escaped (`a\*b`, `node\_modules`) to reach you literally; when WhatsApp rejects a send the same chunk is resent as plain text with one log line (ADR-0098 D6 as amended).
-- The bot is a *declared citizen of its floor* (ADR-0091): floor k's bot answers its identity on `GET 127.0.0.1:4k91/`, is started detached by the `dsi-whatsapp` skill, and is found — never remembered. It lives beside the Telegram bot (4k90); the two never stop each other.
+- The bots are *declared citizens of their floor* (ADR-0091): floor k's WhatsApp bot *i* answers its identity on `GET 127.0.0.1:<4k50 + i>/` — up to seven per floor, one per WhatsApp number (ADR-0105) — is started detached by the `dsi-whatsapp` skill, and is found — never remembered. They live beside the Telegram bots (4k90 +); the two faces never stop each other.
 
 ## Setup
 
@@ -16,10 +16,13 @@ Five steps, once per floor: put your phone number in the settings file, start th
 
 ### 1. Add the `whatsapp:` section to `~/.dsi/settings.yaml`
 
+A floor runs **up to seven WhatsApp bots, one per number** (ADR-0105 *The Second Number*). They are declared as a list; the flat block below is the one bot `whatsapp` that every install starts with — the first `--pair` lifts it into `whatsapp.bots[]` for you and touches nothing else in the file:
+
 ```yaml
 whatsapp:
   allowJids: ["628123456789"]       # your WhatsApp number — country code first, no "+" needed
   allowGroups: false                  # true = also answer inside a group when someone @mentions you
+  agentPreset: bot-ops                # optional: the blueprint its sessions are built from (ADR-0104 D3)
 telegram:
   token: "<random 48-hex secret>"    # the password the bot uses to talk to DSI — SHARED with the Telegram door
 ```
@@ -27,12 +30,14 @@ telegram:
 - `allowJids` is **who may talk to your agents** — just phone numbers: digits only, country code first (`+62 812 3456 789` → `"628123456789"`). A leading `+`, spaces and dashes are tolerated, and WhatsApp's long form (`"628123456789@s.whatsapp.net"`) still works. **Quote the number** — an unquoted one is read by YAML as a number and silently ignored.
 - You may leave it empty (`[]`) for now. The bot then starts in **pairing mode**: it answers `/id` and refuses everything else with `Not authorized.` That is the normal path the first time, because you learn your id *from* the bot (step 4).
 - The bridge token is the **same `telegram.token`** the Telegram door reads (ADR-0098 D3) — no second secret. If the `telegram:` section already exists, add nothing to it. `openssl rand -hex 24` makes a token.
+- `agentPreset` is optional and mirrors the Telegram bots' key: it names an agent preset the host lists (`GET /api/dsh/presets`), and every session this door creates (a first message, `/new`, a lazy `/skills`) is built from it. Absent or blank → the harness default. Like the Telegram door, the settings are read once at start: change it, then restart the bot. Every create also says `door: whatsapp`, so DSI's sidebar marks these sessions with a `bot` badge (ADR-0104). `/new [--coder]` answers here as on Telegram (ADR-0104 D5, ADR-0105 D10): `--coder` builds that one session from `bot-coder`; the chat map stores no preset.
 
 ### 2. Install the bot once (outside a checkout)
 
 ```bash
 npm i -g @deepseek-insight/whatsapp-bot
-dsi-whatsapp <status|on|off> [--slot k]    # bare = status
+dsi-whatsapp <status|on|off|pair|unpair> [--bot <name>] [--slot k]    # bare = status; on/off with no --bot = every declared bot
+dsi-whatsapp pair --bot <name> [--allow <number>]… [--preset <name>]   # add (or re-pair) a number
 ```
 
 ### 3. Start it and pair by QR (first boot only)
@@ -41,7 +46,16 @@ The sanctioned way is the `dsi-whatsapp` skill: ask any session on the floor `/d
 
 The first `on` for a floor has no credentials. The bot prints a QR to the terminal and logs one line naming the version and the raw string; **scan it with WhatsApp → Settings → Linked devices → Link with phone**. Only you can scan. The bot answers `GET 127.0.0.1:4k91/` only **after** the scan, so `on` may say the port did not answer within 5 s — that is the waiting state, not a failure: read the log, scan, then run `status` again.
 
-The credentials live in `~/.dsi/whatsapp-auth-<k>/` (mode 0700), one directory per floor — pair once per floor. A logout moves the directory aside to `…logged-out-<ts>` and the bot exits; the next `on` prints a fresh QR.
+The credentials live in `~/.dsi/whatsapp-auth-<k>/` (mode 0700) for the bot `whatsapp`, `~/.dsi/whatsapp-auth-<k>-<name>/` for any other bot — pair once per bot. A logout moves the directory aside to `…logged-out-<ts>` and the bot exits; the entry stays and the bot shows `unpaired` until the next `--pair`.
+
+### 3a. Add a second number — `pair` and `unpair`
+
+```bash
+dsi-whatsapp --pair --bot sales --allow 628123456789 [--preset bot-coder]   # writes the entry, then waits for the scan
+dsi-whatsapp --unpair --bot sales                                           # logout, credentials aside, entry removed
+```
+
+`--pair` refuses before it writes anything (a declared bot that is already paired, a full floor, no floor named, a session that cannot write the file). Then it writes the entry **first** — a backup `settings.yaml.bak-<ts>`, a temp file beside it, a rename over — and starts the bot inside a three-minute pair window: the QR is in `~/.dsi/logs/whatsapp-bot-<k>-<name>.log`. A bot that is listed but not yet paired is a normal state: the table shows it `unpaired`, bare `on` skips it, `--pair` re-pairs it. One WhatsApp number is one live bot — a bot whose number a sibling on the same floor already serves exits at its first open.
 
 ### 4. Allow yourself — the `/id` step
 
@@ -67,7 +81,7 @@ The npm tarball ships **compiled JavaScript in `dist/`**, with the shared bridge
 | Command | What it does |
 |---|---|
 | `/id` | print the chat id and your WhatsApp id |
-| `/new` | fresh session in the chat's current cwd |
+| `/new` | fresh session in the chat's current cwd (--coder: build it from bot-coder) |
 | `/ws <path>` | set the cwd for the next /new (never moves a live session) |
 | `/status` | is the agent running? |
 | `/cancel` | stop the running turn |

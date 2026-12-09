@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { COMMANDS, classify, PATTERN_COMMAND, unknownCommandHint } from '../src/commands.ts';
+import { CODER_PRESET, COMMANDS, classify, NEW_USAGE, parseNewArg, PATTERN_COMMAND, unknownCommandHint } from '../src/commands.ts';
 
 describe('commands — the vocabulary and classify (W2 2.5-T)', () => {
 	it('the vocabulary is the Telegram one minus the menu, in README order', () => {
@@ -52,5 +52,24 @@ describe('README Commands table — pinned to COMMANDS (W4 4.3-T)', () => {
 			expect(line, row.command).toContain(row.description);
 		}
 		expect(table).toMatch(/\| anything else \| a prompt/);
+	});
+});
+
+// ─── ADR-0105 D10 — /new [--coder] on this door too ──────────────────────────
+describe('/new [--coder] — the WhatsApp face\'s own copy of the three small exports (ADR-0104 D5, ADR-0105 D10)', () => {
+	it('parseNewArg: empty → no override; --coder → bot-coder; anything else → the one-line usage', () => {
+		expect(parseNewArg('')).toEqual({ preset: undefined });
+		expect(parseNewArg('--coder')).toEqual({ preset: 'bot-coder' });
+		expect(parseNewArg('foo')).toEqual({ usage: 'usage: /new [--coder]' });
+		expect(parseNewArg('--coder extra')).toEqual({ usage: 'usage: /new [--coder]' });
+		expect(NEW_USAGE).toBe('usage: /new [--coder]');
+		expect(CODER_PRESET).toBe('bot-coder');
+	});
+
+	it('the /new row\'s description equals Telegram\'s string, character for character', () => {
+		const tg = readFileSync(join(import.meta.dirname, '..', '..', 'telegram-bot', 'src', 'commands.ts'), 'utf8');
+		const row = COMMANDS.find((c) => c.command === '/new')!;
+		expect(row.description).toBe("fresh session in the chat's current cwd (--coder: build it from bot-coder)");
+		expect(tg).toContain(JSON.stringify(row.description).replace(/^"|"$/g, '"')); // the same quoted literal lives in Telegram\'s list
 	});
 });

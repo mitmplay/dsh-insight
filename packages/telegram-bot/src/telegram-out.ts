@@ -7,15 +7,19 @@
  * line (D3) — a formatting fault never fails a turn. Any other error (429, network)
  * propagates unchanged: the 429 one-retry rule lives in reply-stream.
  *
- * This is the ONLY module in src/ that names `parse_mode` (tests/boot.test.ts gate).
+ * This is the ONLY module in src/ that names `parse_mode` or a media call
+ * (tests/boot.test.ts gate): `sendPhoto` (ADR-0103 D8) sends PNG bytes with NO
+ * parse_mode and NO caption, and has no plain twin — any error propagates.
  * It imports the `TelegramOut` TYPE from reply-stream; reply-stream never imports it.
  */
+import { InputFile } from 'grammy';
 import type { TelegramOut } from './reply-stream.ts';
 import { isTelegramParseError } from './markdown-telegram.ts';
 
 export interface TelegramOutApi {
 	sendMessage(chatId: number, text: string, other?: Record<string, unknown>): Promise<{ message_id: number }>;
 	editMessageText(chatId: number, messageId: number, text: string, other?: Record<string, unknown>): Promise<unknown>;
+	sendPhoto(chatId: number, photo: InputFile, other?: Record<string, unknown>): Promise<{ message_id: number }>;
 }
 
 /** The optional payload reply-stream attaches to a reply send or edit. */
@@ -31,7 +35,8 @@ export type TelegramOutFormatted = TelegramOut & {
 
 const HTML_OPTIONS = { parse_mode: 'HTML', link_preview_options: { is_disabled: true } } as const;
 
-function describe(err: unknown): string {
+/** One line for a log: Telegram's own description when it has one, else the message. */
+export function describeError(err: unknown): string {
 	if (err !== null && typeof err === 'object') {
 		const e = err as { description?: unknown; message?: unknown };
 		if (typeof e.description === 'string' && e.description.length > 0) return e.description;
@@ -50,7 +55,7 @@ async function withPlainFallback(
 		return await html();
 	} catch (err) {
 		if (!isTelegramParseError(err)) throw err;
-		log(`[telegram-bot] html rejected, sent plain (${describe(err)})`);
+		log(`[telegram-bot] html rejected, sent plain (${describeError(err)})`);
 		return plain();
 	}
 }
@@ -83,6 +88,10 @@ export function createTelegramOut(
 				() => api.editMessageText(chatId, messageId, text),
 				log
 			);
+		},
+		async sendPhoto(photo: Uint8Array): Promise<{ messageId: number }> {
+			const m = await api.sendPhoto(chatId, new InputFile(photo));
+			return { messageId: m.message_id };
 		}
 	};
 }

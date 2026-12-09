@@ -28,7 +28,8 @@ function harness(opts: { running?: boolean; text?: string; promptThrows?: unknow
 			sent.push(text);
 			return { messageId: 1 };
 		}),
-		editMessage: vi.fn(async () => {})
+		editMessage: vi.fn(async () => {}),
+		sendPhoto: vi.fn(async () => ({ messageId: 2 }))
 	};
 	const client = {
 		prompt: vi.fn(async () => {
@@ -43,13 +44,32 @@ function harness(opts: { running?: boolean; text?: string; promptThrows?: unknow
 	return { deps, ownership, client, out, sent, map };
 }
 
+/** A finished turn as the ledger holds it: `turn-lifecycle start`, the assistant message, `turn-lifecycle end`. */
+function ledger(texts: string[], from = 1): Array<Record<string, unknown>> {
+	const out: Array<Record<string, unknown>> = [];
+	let seq = from - 1;
+	const push = (e: object) => out.push({ seq: ++seq, time: 0, ...e });
+	push({ kind: 'turn-lifecycle', phase: 'start' });
+	for (const text of texts) push({ kind: 'assistant-message', text, reasoning: 'secret', streaming: false });
+	push({ kind: 'turn-lifecycle', phase: 'end' });
+	return out;
+}
+
+/** A DELTA-faithful events fake: entries with `seq > since`, `lastSeq` = the ledger's position. */
+function deltaClient(entries: Array<Record<string, unknown>>, turn = async () => ({ ok: true as const, running: false })) {
+	return {
+		turn: vi.fn(turn),
+		events: vi.fn(async (_id: string, since: number) => ({ ok: true as const, entries: entries.filter((e) => (e['seq'] as number) > since), lastSeq: (entries.at(-1)?.['seq'] as number | undefined) ?? 0, running: false, liveStream: null, pendingAnswers: [] }))
+	};
+}
+
 describe('promptAndStream owns its turn (ADR-0101 D7, R3)', () => {
 	it('ownership is claimed BEFORE the prompt and still held while the stream runs, then released', async () => {
 		const h = harness();
 		const seen: boolean[] = [];
 		h.deps.stream = vi.fn(async () => {
 			seen.push(h.ownership.isOwned(SESSION));
-			return { messageId: 1, chunks: [] };
+			return { messageId: 1, chunks: [], diagrams: [] };
 		});
 		h.client.prompt = vi.fn(async () => {
 			seen.push(h.ownership.isOwned(SESSION));
@@ -106,7 +126,7 @@ describe('foreignTurnStrategy — a foreign turn goes to every chat mapped to it
 		const outs = new Map<number, TelegramOut>();
 		const stream = vi.fn(async (o: { sessionId: string; out: TelegramOut }) => {
 			await o.out.sendMessage(o.sessionId);
-			return { messageId: 1, chunks: [] };
+			return { messageId: 1, chunks: [], diagrams: [] };
 		});
 		const strategy = foreignTurnStrategy({ client: h.client, map: h.map, stream, makeOut: (chatId) => (outs.get(chatId) ?? h.out) });
 		await strategy(SESSION);
@@ -118,7 +138,7 @@ describe('foreignTurnStrategy — a foreign turn goes to every chat mapped to it
 	it('a session mapped to TWO chats → posted to both', async () => {
 		const h = harness({ chats: [[GROUP, SESSION], [OTHER, SESSION]] });
 		const made: number[] = [];
-		const stream = vi.fn(async () => ({ messageId: 1, chunks: [] }));
+		const stream = vi.fn(async () => ({ messageId: 1, chunks: [], diagrams: [] }));
 		const strategy = foreignTurnStrategy({ client: h.client, map: h.map, stream, makeOut: (chatId) => {
 			made.push(chatId);
 			return h.out;
@@ -142,7 +162,7 @@ describe('foreignTurnStrategy — a foreign turn goes to every chat mapped to it
 		let n = 0;
 		const stream = vi.fn(async () => {
 			if (n++ === 0) throw new Error('chat gone');
-			return { messageId: 1, chunks: [] };
+			return { messageId: 1, chunks: [], diagrams: [] };
 		});
 		const strategy = foreignTurnStrategy({ client: h.client, map: h.map, stream, makeOut: () => h.out, log });
 		await strategy(SESSION);
@@ -151,11 +171,35 @@ describe('foreignTurnStrategy — a foreign turn goes to every chat mapped to it
 		expect(String(log.mock.calls[0]?.[0])).toContain('chat gone');
 	});
 
+	it('ADR-0106 for the watcher — the baseline is the line before the LATEST start: an earlier turn\'s answer is never the foreign turn\'s', async () => {
+		const { foreignTurnBaseline } = await import('../src/index.ts');
+		const entries = [...ledger(['OLD ANSWER']), ...ledger(['the peer answer'], 5)]; // seq 1–4 is history, 5–7 is the foreign turn
+		const { events } = deltaClient(entries);
+		expect(await foreignTurnBaseline({ events } as unknown as Pick<DsiClient, 'events'>, SESSION)).toBe(4);
+		const empty = deltaClient([]);
+		expect(await foreignTurnBaseline({ events: empty.events } as unknown as Pick<DsiClient, 'events'>, SESSION)).toBeUndefined(); // runTurn keeps its own fallback
+	});
+
+	it('the REAL strategy end to end, TWO chats on the session: the turn has ENDED before the strategy attaches, and BOTH chats still get the answer', async () => {
+		const h = harness({ chats: [[GROUP, SESSION], [OTHER, SESSION]] });
+		const { events, turn } = deltaClient(ledger(['the peer answer'])); // ended: every look says not running
+		h.client.events = events as unknown as DsiClient['events'];
+		h.client.turn = turn as unknown as DsiClient['turn'];
+		const edits: Array<[number, string]> = [];
+		const makeOut = (chatId: number): TelegramOut => ({
+			sendMessage: vi.fn(async () => ({ messageId: 1 })),
+			editMessage: vi.fn(async (_id: number, text: string) => { edits.push([chatId, String(text)]); }),
+			sendPhoto: vi.fn(async () => ({ messageId: 2 }))
+		});
+		await foreignTurnStrategy({ client: h.client, map: h.map, makeOut })(SESSION); // the real streamReply
+		expect(edits).toEqual([[GROUP, 'the peer answer'], [OTHER, 'the peer answer']]); // the second chat attaches after the end and is not told "no reply"
+	});
+
 	it('the REAL strategy end to end: the watcher sees a foreign turn → the real streamReply posts the final text to the mapped chat, never reasoning', async () => {
 		const h = harness({ running: false, text: 'the peer answer' });
 		let poll = 0;
 		h.client.turn = vi.fn(async () => ({ ok: true, running: poll++ === 0 })); // the watcher's poll sees it running; runTurn's first poll sees it ended
-		h.client.events = vi.fn(async () => ({ ok: true as const, entries: [{ kind: 'assistant-message', text: 'the peer answer', reasoning: 'secret' }], lastSeq: 1, running: false, liveStream: null, pendingAnswers: [] }));
+		h.client.events = deltaClient(ledger(['the peer answer'])).events; // delta-faithful: the turn is already in the ledger, start → answer → end
 		const { startTurnWatcher } = await import('../src/index.ts');
 		const watcher = startTurnWatcher({ client: h.client, map: h.map, ownership: h.ownership, strategy: foreignTurnStrategy({ client: h.client, map: h.map, makeOut: () => h.out }), intervalMs: 5 });
 		watcher.start();

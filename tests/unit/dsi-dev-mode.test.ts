@@ -47,8 +47,14 @@ describe('parseDevArg (D4 — --dev optional value)', () => {
     expect(parseDevArg(['--tg=ops', '--port', '3081'])).toEqual({ mode: 'build', rest: ['--port', '3081'] });
     expect(parseDevArg(['--tg=', '--dev', 'in-process', '--port', '3081'])).toEqual({ mode: 'in-process', rest: ['--port', '3081'] });
     expect(parseDevArg(['--tgx'])).toEqual({ mode: 'build', rest: ['--tgx'] }); // a look-alike flag is NOT ours
+	// ADR-0107 D4: --wa rides the same strip, both forms
+	expect(parseDevArg(['--wa', '--port', '3081'])).toEqual({ mode: 'build', rest: ['--port', '3081'] });
+	expect(parseDevArg(['--wa=whatsapp', '--dev', 'in-process', '--port', '3081'])).toEqual({ mode: 'in-process', rest: ['--port', '3081'] });
+	expect(parseDevArg(['--tg', '--wa=ops', '--wa'])).toEqual({ mode: 'build', rest: [] });
+	expect(parseDevArg(['--wax'])).toEqual({ mode: 'build', rest: ['--wax'] });
     const dev = readFileSync(join(dsiRoot, 'bin', 'lib', 'dev-mode.mjs'), 'utf8');
     expect(dev).toContain("arg === '--tg' || arg.startsWith('--tg=')");
+    expect(dev).toContain("arg === '--wa' || arg.startsWith('--wa=')"); // ADR-0107 D4
   });
 
   it('no --dev at all is build', () => {
@@ -145,7 +151,7 @@ describe('dsi.mjs source contract (wiring pins)', () => {
     // the mcp contract itself is unchanged.
     // VERDICT (2026-12-07, ADR-0102 D3): the flag is parsed by the door's parseTg and
     // the optional NAME rides beside it (telegramOnly) — the bot is always started by name.
-    expect(src.includes('runSyncedPair(hostArgs, mode, inspectExecArgv, { playwrightMcp: withPlaywrightMcp, telegram: tg.flag, telegramOnly: tg.only })')).toBe(true);
+    expect(src.includes('runSyncedPair(hostArgs, mode, inspectExecArgv, { playwrightMcp: withPlaywrightMcp, telegram: tg.flag, telegramOnly: tg.only, whatsapp: wa.flag, whatsappOnly: wa.only })')).toBe(true);
   });
 
   it('teardown tolerates a null host (in-process: vite close hook owns the host)', () => {

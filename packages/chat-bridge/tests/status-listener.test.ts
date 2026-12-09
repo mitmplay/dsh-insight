@@ -105,3 +105,55 @@ describe('startStatusListener — 127.0.0.1 only, GET / only (ADR-0091 D2)', () 
 		}
 	});
 });
+
+// ─── ADR-0105 D7 — the body answers the port as it is NOW ─────────────────────
+async function waitFor(port: number): Promise<void> {
+	await new Promise((resolve, reject) => {
+		const timer = setTimeout(() => reject(new Error('listener never opened')), 2000);
+		const tick = (): void => {
+			fetch(`http://127.0.0.1:${port}/`).then(() => { clearTimeout(timer); resolve(); }).catch(() => setTimeout(tick, 10));
+		};
+		tick();
+	});
+}
+
+describe('setStatus — the number arrives after boot (ADR-0105 D7)', () => {
+	it('a listener started with {number: null} answers null; after setStatus({number}) the next GET answers it with the same pid and startedAt', async () => {
+		const port = await freePort();
+		const l = startStatusListener({ port, status: { ...status, number: null } });
+		await waitFor(port);
+		expect(await (await fetch(`http://127.0.0.1:${port}/`)).json()).toEqual({ ok: true, ...status, number: null });
+		l.setStatus({ number: '6281' });
+		expect(await (await fetch(`http://127.0.0.1:${port}/`)).json()).toEqual({ ok: true, ...status, number: '6281' });
+		l.setStatus({ number: null });
+		expect(await (await fetch(`http://127.0.0.1:${port}/`)).json()).toEqual({ ok: true, ...status, number: null });
+		await l.close();
+	});
+
+	it('a listener started without number (Telegram’s shape) answers a body with no number key, and stays so', async () => {
+		const port = await freePort();
+		const l = startStatusListener({ port, status });
+		await waitFor(port);
+		const first = await (await fetch(`http://127.0.0.1:${port}/`)).json();
+		expect(first).toEqual({ ok: true, ...status });
+		expect('number' in first).toBe(false);
+		l.setStatus({ allowCount: 3 });
+		const second = await (await fetch(`http://127.0.0.1:${port}/`)).json();
+		expect(second).toEqual({ ok: true, ...status, allowCount: 3 });
+		expect('number' in second).toBe(false);
+		await l.close();
+	});
+
+	it('setStatus adds no field outside BotStatus: an unknown key or an undefined value is ignored', async () => {
+		const port = await freePort();
+		const l = startStatusListener({ port, status });
+		await waitFor(port);
+		// the type forbids this at compile time; the runtime check keeps the body the identity shape anyway
+		l.setStatus({ nope: 1, pid: undefined } as unknown as Partial<BotStatus>);
+		expect(await (await fetch(`http://127.0.0.1:${port}/`)).json()).toEqual({ ok: true, ...status });
+		await l.close();
+		const off = startStatusListener({ port: 0, status });
+		expect(off.port).toBeNull();
+		expect(() => off.setStatus({ number: '1' })).not.toThrow();
+	});
+});

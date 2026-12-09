@@ -7,13 +7,21 @@
  * workspace.list, and agentPreset.list (BC-6: wire bytes live behind
  * dsh-connection → dsh-rpc).
  *
- * POST (POC-2 W3, self-sufficiency): create a session on the host through
- * the same choke point. Body {agentPreset?} → {ok:true, sessionId, agentPreset}.
- */
+* POST (POC-2 W3, self-sufficiency): create a session on the host through
+* the same choke point. Body {agentPreset?} → {ok:true, sessionId, agentPreset}.
+ * The Birth Mark (ADR-0104 D1): a body may add `door` ('telegram' |
+ * 'whatsapp') — the side door the session was born through. Anything else
+ * is a 400 `bad-door` before any host call. After a successful create the
+ * birth is appended to the registry beside the settings file; a registry
+ * failure is one log line and the create result is still returned. The
+ * page's own create sends no `door` and writes nothing.
+*/
 
+import { appendBirth, birthRegistryPath, isBirthDoor } from '$lib/server/birth-registry';
 import { json } from '@sveltejs/kit';
 import { getDshConnection } from '$lib/server/dsh-connection';
 import { mapRpcFailure, statusFor } from '$lib/server/dsh-rpc';
+import { insightConfigPath } from '$lib/server/insight-config.js';
 
 import type { RequestHandler } from './$types';
 
@@ -59,6 +67,16 @@ export const POST: RequestHandler = async ({ request }) => {
 		);
 	}
 
+	// Birth door (ADR-0104 D1): attributed, not authenticated — it rides the
+	// existing guard. Only the two doors are accepted; a wrong type is a 400 too.
+	const door = (body as { door?: unknown } | null)?.door;
+	if (door !== undefined && !isBirthDoor(door)) {
+		return json(
+			{ ok: false, error: { code: 'bad-door', message: 'door must be telegram or whatsapp' } },
+			{ status: 400 }
+		);
+	}
+
 	// Workspace inheritance (2026-08-23): the caller's current workspace —
 	// the create lands in the same project instead of the host default.
 	const cwd = (body as { cwd?: unknown } | null)?.cwd;
@@ -74,6 +92,19 @@ export const POST: RequestHandler = async ({ request }) => {
 			cwd === undefined ? undefined : cwd,
 			agentPreset === undefined || agentPreset === '' ? undefined : agentPreset
 		);
+		if (door !== undefined) {
+			try {
+				appendBirth(birthRegistryPath(insightConfigPath()), {
+					sessionId: created.sessionId,
+					door,
+					createdAt: new Date().toISOString()
+				});
+			} catch (error) {
+				console.warn(
+					`api-dsh: birth registry append failed for ${created.sessionId} (${String(error)})`
+				);
+			}
+		}
 		return json({ ok: true, sessionId: created.sessionId, agentPreset: created.agentPreset ?? null });
 	} catch (err) {
 		return json(mapRpcFailure(err), { status: statusFor(err) });

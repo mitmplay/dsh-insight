@@ -10,6 +10,9 @@
  * document in. The shape is platform-neutral (a later face passes its own
  * section name); only the section name is the face's (ADR-0098 D1). Every
  * error names the offending bot or the exact YAML to add; nothing is guessed.
+ *
+ * ADR-0105 D1: the identity field and the empty-list policy belong to the FACE
+ * (BotsFacePolicy); the WhatsApp list is read by readWhatsAppBots — no token.
  */
  
  /** A bot's name becomes a file name and an argv token, so it is restricted like a subagent name. */
@@ -20,6 +23,31 @@ export interface BotSpec {
 	botToken: string;
 	allowUserIds: number[];
 	/** The blueprint every session of this bot is created from (ADR-0100 D3); absent = the host's default preset. */
+	agentPreset?: string;
+	cwd?: string;
+}
+
+/**
+ * The face's policy for its bots list (ADR-0105 D1): what makes a bot's second
+ * identity, and whether zero bots is legal. Telegram's is the default, so a
+ * three-argument parseBots call behaves exactly as it always did.
+ */
+export interface BotsFacePolicy {
+	/** Telegram: botToken (required, unique). WhatsApp: none — the name is the whole identity. */
+	identity: 'botToken' | 'name';
+	/** Telegram: zero bots is a config error (today's message). WhatsApp: legal — the last unpair leaves `bots: []`. */
+	allowEmpty: boolean;
+}
+
+export const TELEGRAM_FACE_POLICY: BotsFacePolicy = { identity: 'botToken', allowEmpty: false };
+export const WHATSAPP_FACE_POLICY: BotsFacePolicy = { identity: 'name', allowEmpty: true };
+
+/** A WhatsApp bot: a name and who it answers — no token exists (ADR-0105 D1). */
+export interface WhatsAppBotSpec {
+	name: string;
+	/** Digits-only JIDs; empty = pairing mode (only /id answers). */
+	allowJids: string[];
+	allowGroups: boolean;
 	agentPreset?: string;
 	cwd?: string;
 }
@@ -58,7 +86,7 @@ function text(v: unknown): string | undefined {
  * flat alias (never throws: the face's boot step owns the missing-field error,
  * as before). `bots` present → validated, dies loud (BotsConfigError).
  */
-export function parseBots(doc: Record<string, unknown>, section: string, label: string = section): BotSpec[] {
+export function parseBots(doc: Record<string, unknown>, section: string, label: string = section, policy: BotsFacePolicy = TELEGRAM_FACE_POLICY): BotSpec[] {
 	const raw = doc[section];
 	const rec = (raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
 	if (!('bots' in rec) || rec['bots'] === undefined || rec['bots'] === null) {
@@ -77,7 +105,7 @@ export function parseBots(doc: Record<string, unknown>, section: string, label: 
  	if (!Array.isArray(list)) {
  		throw new BotsConfigError(`${label}.bots must be a list (got ${typeof list})`);
  	}
- 	if (list.length === 0) {
+ 	if (list.length === 0 && !policy.allowEmpty) {
 		throw new BotsConfigError([
 			`${label}.bots is empty — zero bots is a config error; declare at least one bot:`,
 			`${label}:`,
@@ -109,18 +137,23 @@ export function parseBots(doc: Record<string, unknown>, section: string, label: 
 			);
 		}
 		byName.set(name, i);
-		const botToken = text(e['botToken']);
-		if (botToken === undefined) {
-			throw new BotsConfigError(`${at} is missing botToken — every bot needs its own Telegram token`);
+		// ADR-0105 D1: the identity field is the face's. Telegram's token checks are its default.
+		let botToken = '';
+		if (policy.identity === 'botToken') {
+			const token = text(e['botToken']);
+			if (token === undefined) {
+				throw new BotsConfigError(`${at} is missing botToken — every bot needs its own Telegram token`);
+			}
+			const sameToken = byToken.get(token);
+			if (sameToken !== undefined) {
+				// R2: a second `on` for the SAME token is the ADR-0091 incident (Telegram 409 kills the first bot).
+				throw new BotsConfigError(
+					`duplicate botToken (${label}.bots[${sameToken}] and ${label}.bots[${i}]) — one Telegram token = one live bot (ADR-0091 D6)`
+				);
+			}
+			byToken.set(token, i);
+			botToken = token;
 		}
-		const sameToken = byToken.get(botToken);
-		if (sameToken !== undefined) {
-			// R2: a second `on` for the SAME token is the ADR-0091 incident (Telegram 409 kills the first bot).
-			throw new BotsConfigError(
-				`duplicate botToken (${label}.bots[${sameToken}] and ${label}.bots[${i}]) — one Telegram token = one live bot (ADR-0091 D6)`
-			);
-		}
-		byToken.set(botToken, i);
 		const allowUserIds = coerceIds(e['allowUserIds']);
 		if (allowUserIds.length === 0) {
 			throw new BotsConfigError(`${at} is missing allowUserIds — nobody could talk to it`);
@@ -135,6 +168,84 @@ export function parseBots(doc: Record<string, unknown>, section: string, label: 
 			...(cwd === undefined ? {} : { cwd })
 		};
 	});
+}
+
+/** A list entry that is a mapping with a valid, unique name — the checks every face shares. */
+function namedEntries(list: unknown[], label: string): Array<{ where: string; name: string; e: Record<string, unknown> }> {
+	const byName = new Map<string, number>();
+	return list.map((entry, i) => {
+		const where = `${label}.bots[${i}]`;
+		if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+			throw new BotsConfigError(`${where} must be a mapping (got ${entry === null ? 'null' : typeof entry})`);
+		}
+		const e = entry as Record<string, unknown>;
+		const name = e['name'];
+		if (typeof name !== 'string' || !BOT_NAME_RE.test(name)) {
+			throw new BotsConfigError(
+				`${where}: name must match ${BOT_NAME_RE.source} (got ${JSON.stringify(name ?? null)}) — it becomes a file name and an argv token (ADR-0100 D1)`
+			);
+		}
+		const other = byName.get(name);
+		if (other !== undefined) {
+			throw new BotsConfigError(
+				`duplicate bot name "${name}" (${label}.bots[${other}] and ${label}.bots[${i}]) — every bot needs its own name (ADR-0100 D1)`
+			);
+		}
+		byName.set(name, i);
+		return { where, name, e };
+	});
+}
+
+const WHATSAPP_FLAT_KEYS = ['allowJids', 'allowGroups', 'agentPreset', 'cwd'] as const;
+
+/** JIDs as trimmed, non-empty strings — anything else is dropped, never guessed. */
+function jidsOf(value: unknown): string[] {
+	return Array.isArray(value)
+		? value.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map((v) => v.trim())
+		: [];
+}
+
+/** Like `text`, but a string is trimmed first (the WhatsApp face always trimmed its preset — ADR-0104 D3). */
+function trimmedText(v: unknown): string | undefined {
+	return typeof v === 'string' && v.trim().length > 0 ? v.trim() : undefined;
+}
+
+function whatsappEntry(e: Record<string, unknown>): Omit<WhatsAppBotSpec, 'name'> {
+	const allowJids = jidsOf(e['allowJids']); // may be empty: pairing mode
+	const allowGroups = e['allowGroups'] === true;
+	const agentPreset = trimmedText(e['agentPreset']);
+	const cwd = trimmedText(e['cwd']);
+	return {
+		allowJids,
+		allowGroups,
+		...(agentPreset === undefined ? {} : { agentPreset }),
+		...(cwd === undefined ? {} : { cwd })
+	};
+}
+
+/**
+ * `doc.whatsapp` → one WhatsAppBotSpec per declared bot, in order (ADR-0105 D1).
+ * `bots` present → authoritative (its flat keys are ignored). `bots` absent →
+ * the flat block every install has today is lifted into ONE bot named
+ * `whatsapp`; a section with none of the bot's keys → []. `bots: []` → [].
+ * Dies loud on a bad name, a duplicate name or a `bots` that is not a list.
+ */
+export function readWhatsAppBots(doc: Record<string, unknown>, section: string = 'whatsapp'): WhatsAppBotSpec[] {
+	const raw = doc[section];
+	const rec = (raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+	if (!('bots' in rec) || rec['bots'] === undefined || rec['bots'] === null) {
+		if (rec['name'] !== undefined) {
+			throw new BotsConfigError(`${section}: a flat block may not carry name — declare it under bots:`);
+		}
+		if (!WHATSAPP_FLAT_KEYS.some((k) => k in rec)) return [];
+		const { name: _ignored, ...flat } = rec;
+		return [{ name: 'whatsapp', ...whatsappEntry(flat) }];
+	}
+	const list = rec['bots'];
+	if (!Array.isArray(list)) {
+		throw new BotsConfigError(`${section}.bots must be a list (got ${typeof list})`);
+	}
+	return namedEntries(list, section).map(({ name, e }) => ({ name, ...whatsappEntry(e) }));
 }
 
 /** The named bot and its index (= its place in `bots[]`, which is its place in the port band, ADR-0100 D2). */

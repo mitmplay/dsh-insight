@@ -5,6 +5,8 @@
  * list, and the address form every page/follow call uses. It moved whole out
  * of RpcRelay; the relay's directory methods are now one-line delegations here.
  */
+import { birthRegistryPath, loadBirthRegistry } from '$lib/server/birth-registry';
+import type { BirthRecord } from '$lib/server/birth-registry';
 import { DSH_ARGS, DSH_METHODS } from '$lib/server/dsh-rpc';
 import type {
 	DshConnection,
@@ -12,6 +14,7 @@ import type {
 	RawSessionRow,
 } from '$lib/server/dsh-connection';
 import { normalizeSessionRow } from './normalize';
+import { insightConfigPath } from '$lib/server/insight-config.js';
 import type { ListResult } from './normalize';
 
 /**
@@ -74,7 +77,22 @@ export class SessionDirectory {
 			const parentTitle = titleById.get(row.parentSessionId);
 			if (typeof parentTitle === 'string' && parentTitle.length > 0) row.title = parentTitle;
 		}
+		// The Birth Mark (ADR-0104 D1) — the ONE join: every row's birthDoor comes
+		// from the registry and nothing else (never agentPreset). One read per
+		// call; fail-soft — a registry read failure leaves every door null.
+		const born = this.loadBirthDoors();
+		for (const row of items) row.birthDoor = born.get(row.sessionId) ?? null;
 		return { items };
+	}
+
+	private loadBirthDoors(): Map<string, BirthRecord['door']> {
+		try {
+			const records = loadBirthRegistry(birthRegistryPath(insightConfigPath()));
+			return new Map(records.map((r) => [r.sessionId, r.door] as const));
+		} catch (error) {
+			console.warn(`session-directory: birth registry read failed (${String(error)})`);
+			return new Map();
+		}
 	}
 
 	/**

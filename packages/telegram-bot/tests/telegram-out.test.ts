@@ -7,9 +7,36 @@ const OTHER = { parse_mode: 'HTML', link_preview_options: { is_disabled: true } 
 function fakeApi() {
 	return {
 		sendMessage: vi.fn(async () => ({ message_id: 77 })),
-		editMessageText: vi.fn(async () => true)
+		editMessageText: vi.fn(async () => true),
+		sendPhoto: vi.fn(async (_chatId: number, _photo: unknown, ..._other: unknown[]) => ({ message_id: 78 }))
 	};
 }
+
+describe('createTelegramOut — sendPhoto seam (ADR-0103 D8, 2026-12-09)', () => {
+	const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+
+	it('(a) calls api.sendPhoto(chatId, InputFile) once — NO other argument, no parse_mode, no caption — and returns message_id', async () => {
+		const api = fakeApi();
+		const out = createTelegramOut(api, 42);
+		await expect(out.sendPhoto(PNG)).resolves.toEqual({ messageId: 78 });
+		expect(api.sendPhoto).toHaveBeenCalledTimes(1);
+		const call = api.sendPhoto.mock.calls[0]!;
+		expect(call[0]).toBe(42);
+		expect(call).toHaveLength(2); // no options object at all
+		const file = call[1] as unknown as { constructor: { name: string } };
+		expect(file.constructor.name).toBe('InputFile');
+	});
+
+	it('(b) a thrown non-parse error propagates — a photo has no text twin, no fallback, no log', async () => {
+		const log = vi.fn();
+		const api = { ...fakeApi(), sendPhoto: vi.fn(async () => { throw new Error('network down'); }) };
+		const out = createTelegramOut(api, 42, log);
+		await expect(out.sendPhoto(PNG)).rejects.toThrow('network down');
+		expect(api.sendPhoto).toHaveBeenCalledTimes(1);
+		expect(api.sendMessage).not.toHaveBeenCalled();
+		expect(log).not.toHaveBeenCalled();
+	});
+});
 
 describe('createTelegramOut (ADR-0097 D3/D4)', () => {
 	it('(a) plain path — sendMessage/editMessageText with NO third argument, messageId from message_id', async () => {

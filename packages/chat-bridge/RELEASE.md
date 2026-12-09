@@ -1,5 +1,14 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
+## 0.2.0
+
+2026-12-10 — **the second number, the birth door and the armed turn** (ADR-0105, ADR-0104, ADR-0106). Publish is **operator-gated** — never run from an agent turn. Stale on npm: the code below was merged after 0.1.0 with the version left unchanged.
+
+- **WhatsApp row and face policy** (ADR-0105 D1/D2/D4/D6/D7, `b2bd4b6e`) — bot *i* answers on `4k50 + i` (`slot.ts`), a WhatsApp reader, the live status body, `pair` / `unpair` verbs and bare `on` / `off` in `floor-plan.ts`; `bots[]` list reading (`bots-config.ts`).
+- **The birth door** (ADR-0104 D1/D3, `16f4c8bc`) — every door sends `door` on create; `dsi-client.ts` carries it.
+- **The Armed Turn** (ADR-0106 D1/D2/D6, `87678ac1`, `d648934c`, `52abe05c`) — `turn-loop.ts` takes its baseline before the long-poll, arms on turn-owned lines, guards an open start; the turn watcher baselines a foreign turn at the line before its latest turn-lifecycle start.
+- Pinned by tests: `floor-plan.test.ts`, `bots-config.test.ts`, `turn-loop.test.ts`, `turn-watcher.test.ts`, `status-listener.test.ts`, `slot.test.ts`, `dsi-client.test.ts`.
+
 ## 0.1.0
 
 First publish — ADR-0102 D5 (The Door Learns the Names, 2026-12-07). Exports both spellings

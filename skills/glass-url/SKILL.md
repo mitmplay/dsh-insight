@@ -24,7 +24,7 @@ tools); the scripts below are the route when they are not held, and the WIRE
 two-call recipe (Rule 4 below — resolve-owner, wire-open, command) is the
 route when neither is held, because the wire is the grammar's third door
 (ADR 2026-11-30). The three browser skills share this rule;
-sources: `dev/feature-contract-scenario/browser-driver-dispatch.md`.
+sources: `dev/features/browser-driver-dispatch.md`.
 
 ## Environment contract (read before the first command — RCA 2026-10-30)
 

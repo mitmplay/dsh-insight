@@ -522,6 +522,7 @@
 				{headName}
 				dead={selectedRow?.dead ?? false}
 				running={selectedRow?.running ?? false}
+				birthDoor={selectedRow?.birthDoor ?? null}
 				allFolded={allFamiliesFolded}
 				allUnfolded={allFamiliesUnfolded}
 				oncollapseall={collapseAllFamilies}

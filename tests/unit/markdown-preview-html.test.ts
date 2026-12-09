@@ -51,6 +51,28 @@ describe('renderPreviewMarkdown — revival allow-list', () => {
 		expect(renderPreviewMarkdown(fenced)).not.toMatch(/<div align=/);
 	});
 
+	it('inline code is data too: a tag quoted in backticks never revives (RCA 2026-12-09)', () => {
+		// ADR-0103 line 19, verbatim shape: the quoted tag opens a real <pre> if revived.
+		const html = renderPreviewMarkdown('a mermaid block as `<pre><code class="language-mermaid">` source');
+		expect(html).toContain('<code>&lt;pre&gt;&lt;code class=&quot;language-mermaid&quot;&gt;</code>');
+		expect(html).not.toContain('<code><pre>');
+		expect(html).not.toMatch(/<pre>/);
+	});
+
+	it('a triple backtick inside an inline code span is not a fence (ADR-0103 line 23 shape)', () => {
+		// The span quotes a regex holding a ``` run: the carve must not open a fence there.
+		const html = renderPreviewMarkdown("`` !/^(#{1,6})\\s|^```|^&gt;/.test(l)`` then <div>x</div>");
+		expect(html).toContain('<div>x</div>');
+		expect(html).not.toContain('<pre>');
+		expect(renderPreviewMarkdown('`` `<pre><code>` `` and <div>y</div>')).toContain('<div>y</div>');
+		expect(renderPreviewMarkdown('`` `<pre><code>` `` and <div>y</div>')).not.toContain('<code><pre>');
+	});
+
+	it('tags outside code still revive next to quoted ones', () => {
+		const html = renderPreviewMarkdown('the `<li>` element — <ul><li>a</li></ul>');
+		expect(html).toContain('<code>&lt;li&gt;</code>');
+		expect(html).toContain('<ul><li>a</li></ul>');
+	});
 	it('details/summary renders as real collapsible', () => {
 		const html = renderPreviewMarkdown('<details><summary>More</summary>body</details>');
 		expect(html).toContain('<details><summary>More</summary>body</details>');

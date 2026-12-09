@@ -5,7 +5,7 @@ description: "Open and drive an ARBITRARY URL in a NEW tab of the operator's REA
 
 # browse-url — drive a URL in the operator's real Chrome
 
-Companion KB: `dev/feature-contract-scenario/browser-driver-dispatch.md`
+Companion KB: `dev/features/browser-driver-dispatch.md`
 (the why, with a source for every rule below). Siblings: `glass-url` (a
 disposable browser in a glass panel), `glass-dsi` (verify DSI work),
 `dsi-browse-setup` (install, wiring, the first pairing).

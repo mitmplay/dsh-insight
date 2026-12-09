@@ -1,3 +1,30 @@
+## 0.19.0
+
+Bumped from 0.18.0 — five waves on the bot side of the floor: Mermaid End to End (ADR-0103), The Birth Mark (ADR-0104), The Second Number (ADR-0105), The Armed Turn retry (ADR-0106) and The WhatsApp Flag, the second launcher door `--wa` (ADR-0107).
+
+### Features
+- **`--wa[=<name>]` — the WhatsApp door** (ADR-0107, `0542d58e`, `80240b77`, `ac0c30ae`) — `dsi dsh … --wa` starts the floor's declared WhatsApp bots once the page answers, on both launcher paths; an unpaired bot gets ONE announced `pair` per run (a first run ends at a QR in the log); `--wa=<name>` starts one. The face-neutral `bin/lib/bot-door.mjs` holds the five shared door decisions and `telegram-door.mjs` becomes its Telegram face. Pinned by `tests/unit/dsi-bot-door.test.ts` (12) and `tests/unit/dsi-whatsapp-door.test.ts` (24); the Telegram door's 28 cases pass unedited.
+- **The Birth Mark** (ADR-0104, `aa9ff77b`, `16f4c8bc`, `dc713ec2`, `ba9795a0`, `9a73f33e`) — a session a bot creates carries a `birthDoor` (`src/lib/server/birth-registry.ts`, door on the create route, `birthDoor` in the sessions list); a bot badge on the spine row and the open-session header (`BirthDoorBadge.svelte`, i18n en/es/id/zh); Telegram `/new --coder` and WhatsApp `agentPreset` / `/new --coder`. Pinned by `tests/unit/birth-door-badge.test.ts`, `birth-chassis-coverage.test.ts`, `server/birth-registry.test.ts`, `server/session-directory-birth.test.ts`, `server/sessions-route-door.test.ts` and the e2e `birth-door-badge.spec.ts`.
+- **Mermaid End to End** (ADR-0103, `9e10ee8a`, `c60adbe9`) — the markdown preview keeps a fence inside its list item under one block-starter rule (`src/lib/utils/markdown.ts`). Pinned by `tests/unit/markdown-list-blocks.test.ts`, `markdown-content-mermaid-gate.test.ts`, `markdown.test.ts`.
+- **The Second Number** (ADR-0105, `06e8aaec`, `7b028599`) — the `dsi-whatsapp` skill names `pair` / `unpair`, bare `on` / `off`, the 4k50 row rule and the QR handoff; the template preset's `settings.yaml` follows.
+
+### Bug fixes
+- **The Armed Turn — a reply that was never sent** (ADR-0106, retry `87678ac1`, `d648934c`, `52abe05c`; the first attempt `c767d7aa`, `13aeae4b` was reverted by `1599d11c`, `1e95876a`) — both bridges now read the ledger baseline BEFORE the prompt and wait for the turn to begin, so a prompt is never answered from yesterday's last line; one never-started line per door. Phone-proven on both doors (ADR-0106 Accepted, `4f4d50d0`).
+- **Quote the Vault** (`cff987a1`) — a tag quoted in inline code is data, not markup: the preview no longer revives a `<tag>` a note shows literally.
+- **`pnpm check` 13 errors → 0** (`f903f427`) — the chat-bridge `dist` is typed and the `--tg` door's catch is narrowed.
+
+### Docs, RCAs & skills
+- ADR-0103 (Accepted, two amendments), ADR-0104 (Accepted), ADR-0105, ADR-0106 (Accepted), ADR-0107; specs for each under `dev/specs/2026-12/`.
+- RCAs: *The Quote the Vault Could Not Read*, *The Fix That Silenced Every Reply*, *a receipt is not a start* (KB).
+- Skills: `dsi-bump-up` now releases FIVE packages with a stale-on-npm check and `pnpm publish` for the root (`1ca4f827`); `dsi-whatsapp` rewritten for the second number; new `folder-analysis` skill.
+- Coverage tests added from another session (`28ff9ce3`): birth chassis, browser tabs, browser registry resize seed.
+
+### Sub-packages
+- chat-bridge 0.1.0 → **0.2.0** — **stale on npm**: merged after 0.1.0 with the version unchanged; WhatsApp row 4k50 + i, `pair` / `unpair` verbs, the birth door, the Armed Turn baseline (the installed dsi requires it through its range).
+- telegram-bot 0.4.0 → **0.5.0** — **stale on npm**: mermaid replies as pictures, `/new --coder`, the Armed Turn fix (installed by `--tg`, unpinned).
+- whatsapp-bot 0.1.1 → **0.2.0** — **stale on npm**: npm's 0.1.1 predates `--bot` and `pair`; this is The Second Number (installed by `--wa`, unpinned).
+- container-base — unchanged this release (root range `^0.3.4` covers it).
+
 ## 0.18.0
 
 Bumped from 0.17.0 — three Telegram-door waves on one floor: group @mention routing (ADR-0100 D5), the watchable bot hand-off (ADR-0101), and the Named Door (`--tg` starts every declared bot, ADR-0102); plus the browse-url skill's site-search routes.
@@ -141,7 +168,7 @@ Bumped from 0.14.3 — the local-model era closes and the browser lane hardens: 
 - **a11y ink trilogy (2797fe7c / cf64bb48 / e00b788b, operator audit)** — rename-save fill goes emerald-deep → accent-blue; a theme-paired `--color-accent-blue-ink` token stops icon ink being white-on-light-blue in light theme; the EditingTitle save icon inherits the paired ink instead of the global svg purple default. `CanvasCopyButton.svelte` in `packages/container-base` carries the same fix (drives the 0.3.4 sub-package bump below).
 
 ### Browser lane
-- **Browser-driver dispatch written down (006e27c7)** — `dev/feature-contract-scenario/browser-driver-dispatch.md` + `browse-url` skill; glass skill updates. The browse-url mint steps reconcile Local State before probing (3808ea34, RCA for the wharsojo/Profile-3 false extension-missing claim — registry trust demoted to a guess, failed `ls` scoped to the folder probed). README browser guidance (75346529).
+- **Browser-driver dispatch written down (006e27c7)** — `dev/features/browser-driver-dispatch.md` + `browse-url` skill; glass skill updates. The browse-url mint steps reconcile Local State before probing (3808ea34, RCA for the wharsojo/Profile-3 false extension-missing claim — registry trust demoted to a guess, failed `ls` scoped to the folder probed). README browser guidance (75346529).
 
 ### Tests / coverage
 - **Coverage-suite de-staling (31e9b9f9)** — two assertions pinned stale glyphs/probes (lucide copy glyphs; reload-before-copy-slot element probe).
@@ -493,7 +520,7 @@ Bumped from 0.9.1 — the terminal that heals itself: a refused write re-mints a
 - **The token auto-heal** — a refused terminal write (stale token) no longer drops the keystrokes: the write route re-mints the token via reattach, retries the SAME write once, and the output stream climbs back — never retries blind, never re-mints in a loop. The operator's tab heals identically (their first key shows the heal badge); watching stays token-free. `576833a3`.
 - **The Terminal Zoom Pocket (ADR-0041 Amendment 3)** — zoom-honest selection for xterm: the pocket is `inset-0 scale(1/zoom)` with pre-multiplied layout, `fontSize×zoom`, and refit — selection rectangles land on the glyphs at any floor zoom, no counter-scaling inside the pocket. Unit + e2e pins (`370eea1e`, corrected by `897712b1`); design + spec (`d27e3768`, `962482bd`, `d631faf9`); completion notes (`244356a7`).
 - **Truthful desk badges + the HMR lease** — desk tab badges name their session (`T{position}:{id}`, splits join with `+`, unassigned tabs show plain `Tn`), killing the drive-by-tab-position trap; the HMR lease keeps terminal sessions alive through dev hot swaps. `95b3bc99`.
-- **`dsi-drive-terminal` as a house skill** — KB note (`dev/feature-contract-scenario/terminal-driving.md`), the skill reframed to the house pattern, and an AGENTS.md pointer: baton law, human-pace typing, ring reads, silent-eater escapes. `7aa4d3ae`, `10c11de5`.
+- **`dsi-drive-terminal` as a house skill** — KB note (`dev/features/terminal-driving.md`), the skill reframed to the house pattern, and an AGENTS.md pointer: baton law, human-pace typing, ring reads, silent-eater escapes. `7aa4d3ae`, `10c11de5`.
 
 ### Dev notes
 - RCA: the home-dir pnpm shadow (PATH ordering) + new `dsi-publish` skill. `3e74ed63`.

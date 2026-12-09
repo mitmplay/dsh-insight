@@ -164,7 +164,7 @@ they bite hardest:
   2026-11-04).
 - The desk is the UX: run commands unpiped so the operator watches progress
   live; the mechanics and contract live in
-  `dev/feature-contract-scenario/terminal-driving.md`.
+  `dev/features/terminal-driving.md`.
 - The desk badge names its session: `T{position}:{id}` (`T1:7` = tab
   index 1, session `t-7`; splits `+`; unassigned plain `Tn`). Resolve
   the wire id from the badge suffix or `GET /api/terminal` — never assume

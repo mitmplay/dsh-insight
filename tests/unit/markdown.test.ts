@@ -467,3 +467,135 @@ describe('renderMarkdown — <path> blocks become file links (2026-10-29)', () =
 		expect(renderMarkdown('no paths here')).not.toContain('<a href');
 	});
 });
+
+describe('renderMarkdown — blocks inside list items (2026-12-09, ADR-0103 D1/D2)', () => {
+	/** Decode a placeholder's source. */
+	function sourceOf(html: string, n = 0): string {
+		const m = [...html.matchAll(/data-source="([^"]*)"/g)][n];
+		return m ? new TextDecoder().decode(Uint8Array.from(atob(m[1] as string), (c) => c.charCodeAt(0))) : '';
+	}
+	function lis(html: string): string[] {
+		return [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => m[1] as string);
+	}
+
+	// The RCA fixture, verbatim (ledger seq 435): three spaces before each fence line.
+	const RCA = [
+		'## Steps taken',
+		'1. **Inventory** — 3,026 files; 597 py / 473 rs / 328 json; sizes via `du`',
+		'2. **Manifests** — README, pyproject, CONTRIBUTING, setup script',
+		'3. **Layout & architecture** — three product layers; diagrams in the brief:',
+		'   ```mermaid',
+		'   flowchart LR',
+		'     U[User] -->|task| G[React UI]',
+		'     G -->|HTTP+WS · token| S[Python server]',
+		'     S -->|prompt| R[ProviderRouter] -->|compat| Z[Z AI · GLM-5.4]',
+		'     S -->|tools| F[(Workspace)]',
+		'     T[Tauri shell] -->|supervises| S',
+		'     A[Your app] -->|SDK| H[Rust engine] --> F',
+		'   ```',
+		'   ```mermaid',
+		'   sequenceDiagram',
+		'     U->>G: task; G->>S: POST message; S->>M: prompt',
+		'     M-->>S: tool call; S->>F: read/write; M-->>S: reply',
+		'     S-->>G: WS stream; G-->>U: answer',
+		'   ```',
+		'4. **Git state** — `main` @ `83dc779b`, 6 M + 1 ?? (`.run/` logs), all from the GLM patch',
+		'5. **Verify** — 263 passed / 2 skipped (this session); toolchains 3.11/3.14 · Node 26 · cargo 1.97',
+		'6. **Re-read → write** — every number traced to a command in the "Checks run" table',
+	].join('\n');
+
+	it('(a) the RCA fixture: one <ol>, six <li>, both diagrams inside the third item', () => {
+		const out = renderMarkdown(RCA);
+		expect(out.match(/<ol>/g)).toHaveLength(1);
+		const items = lis(out);
+		expect(items).toHaveLength(6);
+		expect(items[2]).toContain('<strong>Layout &amp; architecture</strong>');
+		const diagrams = items[2]?.match(/class="mermaid-diagram"/g) ?? [];
+		expect(diagrams).toHaveLength(2);
+		expect(sourceOf(items[2] as string, 0)).toMatch(/^flowchart LR/);
+		expect(sourceOf(items[2] as string, 1)).toMatch(/^sequenceDiagram/);
+		// The fences after item 3 never leaked into a later item or a second list.
+		expect(items[3]).toContain('<strong>Git state</strong>');
+		expect(items[3]).not.toContain('mermaid-diagram');
+		expect(out.match(/<ol/g)).toHaveLength(1);
+		expect(out).not.toContain('<code>```');
+		expect(out).not.toContain('start=');
+	});
+
+	it('(b) an indented js fence under a bullet renders <pre><code> inside the <li>', () => {
+		const out = renderMarkdown(['- a', '  ```js', '  const x = 1;', '  ```', '- b'].join('\n'));
+		const items = lis(out);
+		expect(items).toHaveLength(2);
+		expect(items[0]).toContain('<pre><code>');
+		expect(items[0]).toContain('<pre><code>const x = 1;</code></pre>'); // fence indent stripped
+		expect(items[1]).toBe('b');
+		expect(out.match(/<ul>/g)).toHaveLength(1);
+	});
+
+	it('(c) two fences under a two-deep bullet sit inside the nested <li>', () => {
+		const out = renderMarkdown(
+			['- top', '  - inner', '    ```mermaid', '    graph TD', '      A-->B', '    ```', '    ```', '    plain', '    ```', '  - sibling'].join('\n')
+		);
+		expect(out).toMatch(/^<ul><li>top<ul><li>inner/);
+		const innerEnd = out.indexOf('</li>', out.indexOf('<li>inner'));
+		const inner = out.slice(out.indexOf('<li>inner'), innerEnd);
+		expect(inner.match(/mermaid-diagram/g)).toHaveLength(1);
+		expect(sourceOf(inner)).toContain('A-->B');
+		expect(inner).toContain('<pre><code>');
+		expect(out.slice(innerEnd)).toMatch(/^<\/li><li>sibling<\/li><\/ul><\/li><\/ul>$/);
+	});
+
+	it('(d) an unterminated indented fence at EOF: placeholder, list intact', () => {
+		const out = renderMarkdown(['1. one', '2. two', '   ```mermaid', '   graph TD', '     A-->B'].join('\n'));
+		const items = lis(out);
+		expect(items).toHaveLength(2);
+		expect(items[1]).toContain('mermaid-diagram');
+		expect(sourceOf(items[1] as string)).toContain('A-->B');
+	});
+
+	it('(e) an indented heading, quote, rule or table opener under an item ends the item', () => {
+		const cases: Array<[string[], string, string]> = [
+			[['- a', '   continued', '   ## Head', 'after'], 'continued', '<h2>Head</h2>'],
+			[['- a', '   continued', '   > quoted', 'after'], 'continued', '<blockquote><p>quoted</p></blockquote>'],
+			[['- a', '   continued', '   ---', 'after'], 'continued', '<hr />'],
+			[['- a', '   continued', '   | h | i |', '   |---|---|', '   | c | d |', 'after'], 'continued', '<table>']
+		];
+		for (const [input, itemText, block] of cases) {
+			const out = renderMarkdown(input.join('\n'));
+			const first = lis(out)[0] as string;
+			expect(first, input.join(' / ')).toContain(itemText);
+			expect(first, input.join(' / ')).not.toContain(block);
+			expect(out, input.join(' / ')).toContain(block);
+		}
+	});
+
+	it('(f) a plain lazy continuation line still glues', () => {
+		const out = renderMarkdown('- a\ncontinued');
+		expect(lis(out)).toEqual(['a continued']);
+	});
+
+	it('(h) the LIVE shape (2026-12-09): blank lines around the item\'s fences do NOT split the list', () => {
+		// What the model actually wrote when asked for this structure: the fences are padded with blank lines.
+		const loose = ['1. **One** — text', '2. **Two** — text', '3. **Three** — diagrams:', '', '   ```mermaid', '   flowchart LR', '     A[User] -->|task| B[Server]', '   ```', '', '   ```mermaid', '   sequenceDiagram', '     U->>S: ask', '   ```', '', '4. **Four**', '5. **Five**', '6. **Six**', '', 'Done.'].join('\n');
+		const out = renderMarkdown(loose);
+		expect(out.match(/<ol>/g)).toHaveLength(1);
+		const items = lis(out);
+		expect(items).toHaveLength(6);
+		expect(items[2]?.match(/mermaid-diagram/g)).toHaveLength(2);
+		expect(items[3]).toContain('<strong>Four</strong>');
+		expect(items[5]).toContain('<strong>Six</strong>');
+		expect(out).toContain('<p>Done.</p>');
+	});
+
+	it('(i) a blank line before the next item keeps ONE list, as the reference reader does', () => {
+		const out = renderMarkdown('- a' + '\n' + '\n' + '- b' + '\n' + '1. c');
+		expect(out).toBe('<ul><li>a</li><li>b</li></ul>\n<ol><li>c</li></ol>'); // one bullet list across the blank line; a kind change still starts a new list
+	});
+
+	it('(g) a fence indented less than the item\'s content column is a new block after the list', () => {
+		const out = renderMarkdown('1. one\n ```\nx\n```');
+		expect(lis(out)).toEqual(['one']);
+		expect(out).toMatch(/<\/ol>\n(<p>[^<]*<\/p>\n)?<pre><code>/);
+	});
+});
+

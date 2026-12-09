@@ -18,6 +18,8 @@ import {
 	main,
 	renderTable,
 	slotForThisFloor,
+	startBot,
+	DEFAULT_IDENTITY_NOTE,
 	type FaceConfig,
 	type FloorEffects,
 	type OnPlan,
@@ -105,13 +107,14 @@ describe('parseArgs / planOn / slotForThisFloor — the stamp decides, --slot ov
 		expect(() => slotForThisFloor({}, null)).toThrow(/DSI_UI/);
 	});
 
-	// ADR-0098 D1/D8: the port is the FACE's, never a Telegram literal inside the planner.
-	it('the face decides the port: the same stamp plans 4190 for telegram-bot and 4191 for whatsapp-bot', () => {
+	// ADR-0098 D1/D8, ADR-0105 D2: the port is the FACE's, never a literal inside the planner.
+	it('the face decides the port: the same stamp plans 4190 for telegram-bot and 4150 for whatsapp-bot (bot i on 4k50 + i)', () => {
 		const log = (k: number, bot = 'default') => `/logs/${k}/${bot}`;
 		expect(planOn({ DSI_UI: UP }, null, 'default', log, TG)).toMatchObject({ slot: 1, port: 4190 });
-		expect(planOn({ DSI_UI: UP }, null, 'whatsapp', log, WA)).toMatchObject({ slot: 1, port: 4191 });
-		expect(planOn({ DSI_UI: UP }, 9, 'whatsapp', log, WA)).toMatchObject({ slot: 9, port: 4991 });
-		expect(WA.statusUrlFor(1)).toBe('http://127.0.0.1:4191/');
+		expect(planOn({ DSI_UI: UP }, null, 'whatsapp', log, WA)).toMatchObject({ slot: 1, port: 4150 });
+		expect(planOn({ DSI_UI: UP }, 9, 'whatsapp', log, WA)).toMatchObject({ slot: 9, port: 4950 });
+		expect(WA.statusUrlFor(1)).toBe('http://127.0.0.1:4150/');
+		expect(WA.statusUrlFor(2, 3)).toBe('http://127.0.0.1:4253/');
 	});
 });
 
@@ -613,5 +616,222 @@ describe('--bot — one row, one port and one kill per declared bot (ADR-0100 D2
 		expect(f.asked.at(-1)).toBe('1:1');
 		expect(await main(['on', '--bot', 'Ops'], f.e, MANY)).toBe(1);
 		expect(f.said.at(-1)).toMatch(/--bot needs a name matching/);
+	});
+});
+
+// ─── ADR-0105 The Second Number — W1 ───────────────────────────────────────────
+// A WhatsApp-shaped face: several bots, bare on/off, a pairing column, its own identity sentence.
+const WAM: FaceConfig = {
+	pkgName: 'whatsapp-bot',
+	portForSlot: whatsappPortForSlot,
+	statusUrlFor: whatsappStatusUrl,
+	botsFor: () => [
+		{ name: 'whatsapp', index: 0 },
+		{ name: 'sales', index: 1 },
+		{ name: 'ops', index: 2 }
+	],
+	bareOn: true,
+	showsPairing: true,
+	identityNote: 'One WhatsApp number = one live bot (ADR-0105 D7)',
+	pair: async () => 7
+};
+
+const WA_CMD = (bot: string): string => `node /repo/packages/whatsapp-bot/dist/index.js --bot ${bot}`;
+
+/** Fake world keyed by PORT (the slot-keyed one above cannot tell three bots of one floor apart). */
+function fakePorts(init: { env?: Record<string, string | undefined>; unpaired?: string[]; answers?: Record<number, Probe> } = {}) {
+	let t = Date.parse('2026-12-02T16:01:05.000Z');
+	const answers: Record<number, Probe> = { ...init.answers };
+	const commands: Record<number, string | null> = {};
+	const said: string[] = [];
+	const spawns: OnPlan[] = [];
+	const kills: number[] = [];
+	const unpaired = new Set(init.unpaired ?? []);
+	const e: FloorEffects = {
+		env: init.env ?? {},
+		probe: async (_slot, index = 0) => answers[whatsappPortForSlot(_slot, index)] ?? { kind: 'down' },
+		spawnBot: (plan) => {
+			spawns.push(plan);
+			return 100 + plan.port;
+		},
+		psCommand: (pid) => commands[pid] ?? null,
+		kill: (pid) => {
+			kills.push(pid);
+		},
+		isAlive: () => false,
+		sleep: async (ms) => {
+			t += ms;
+		},
+		now: () => t,
+		logPathFor: (slot, bot) => `/home/op/.dsi/logs/whatsapp-bot-${slot}-${bot}.log`,
+		pairingFor: (_slot, bot) => (unpaired.has(bot) ? 'unpaired' : 'paired'),
+		identityNote: WAM.identityNote,
+		say: (line) => said.push(line)
+	};
+	return { e, said, spawns, kills, answers, commands, unpaired };
+}
+
+/** Wire a running, verified bot on slot 1. */
+function upBot(f: ReturnType<typeof fakePorts>, bot: string, index: number, pid: number): void {
+	f.answers[whatsappPortForSlot(1, index)] = { kind: 'status', status: body(pid, { bot, number: '6281' + index }) };
+	f.commands[pid] = WA_CMD(bot);
+}
+
+describe('ADR-0105 D7 — parseStatusBody carries the paired number through (the guard reads it)', () => {
+	it('a string number and an explicit null pass; an absent key stays absent; a non-string is dropped', () => {
+		expect(parseStatusBody(JSON.stringify(body(7, { bot: 'sales', number: '6281234' })))?.number).toBe('6281234');
+		expect(parseStatusBody(JSON.stringify(body(7, { bot: 'ops', number: null })))?.number).toBeNull();
+		expect('number' in (parseStatusBody(JSON.stringify(body(7))) ?? {})).toBe(false); // Telegram's body: no key
+		expect('number' in (parseStatusBody(JSON.stringify({ ...body(7), number: 42 })) ?? {})).toBe(false);
+	});
+});
+
+describe('ADR-0105 D4 — parseArgs: pair / unpair are verbs; pair carries --allow and --preset', () => {
+	it('pair and unpair parse; pair collects --allow (repeatable) and --preset', () => {
+		expect(parseArgs(['pair', '--bot', 'sales', '--allow', '6281'])).toEqual({ verb: 'pair', slot: null, bot: 'sales', allow: ['6281'], preset: null });
+		expect(parseArgs(['pair', '--bot', 'sales', '--allow', '6281', '--allow=6282', '--preset', 'bot-coder', '--slot', '2'])).toEqual({
+			verb: 'pair',
+			slot: 2,
+			bot: 'sales',
+			allow: ['6281', '6282'],
+			preset: 'bot-coder'
+		});
+		expect(parseArgs(['unpair', '--bot', 'sales'])).toEqual({ verb: 'unpair', slot: null, bot: 'sales' });
+	});
+
+	it('pair without --bot, with a bad number or a bad preset dies loud naming the flag', () => {
+		// the planner no longer requires --bot at parse time (ADR-0105 D4): the FACE refuses a pair without a bot
+		expect(parseArgs(['pair', '--allow', '6281'])).toEqual({ verb: 'pair', slot: null, bot: null, allow: ['6281'], preset: null });
+		expect(() => parseArgs(['pair', '--bot', 'sales', '--allow', '+6281'])).toThrow(/--allow needs a number/);
+		expect(() => parseArgs(['pair', '--bot', 'sales', '--allow'])).toThrow(/--allow needs a number/);
+		expect(() => parseArgs(['pair', '--bot', 'sales', '--preset', 'Bad'])).toThrow(/--preset needs a name/);
+		expect(() => parseArgs(['on', '--bot', 'sales', '--allow', '6281'])).toThrow(/unexpected argument/);
+		expect(() => parseArgs(['unpair', '--bot', 'sales', '--allow', '6281'])).toThrow(/unexpected argument/);
+	});
+});
+
+describe('ADR-0105 D6 — bare on/off = every declared bot (bareOn face); Telegram keeps --bot required', () => {
+	it('on with no --bot on a bareOn: false face still exits 1 with the --bot-required line (Telegram, unchanged)', async () => {
+		const f = fake({ env: { DSI_UI: UP } });
+		expect(await runOn(f.e, null, TG, null)).toBe(1);
+		expect(f.said[0]).toBe('--bot <name> is required — which bot? declared: default');
+		expect(await runOff(f.e, null, TG, null)).toBe(1);
+		expect(f.spawns).toHaveLength(0);
+	});
+
+	it('on with no --bot on a WhatsApp face with three declared bots spawns the two paired ones, skips the unpaired one, exit 0', async () => {
+		const f = fakePorts({ env: { DSI_UI: UP }, unpaired: ['ops'] });
+		f.e.spawnBot = (plan) => {
+			f.spawns.push(plan);
+			upBot(f, plan.bot, plan.index, 500 + plan.index);
+			return 500 + plan.index;
+		};
+		expect(await runOn(f.e, null, WAM, null)).toBe(0);
+		expect(f.spawns.map((p) => p.bot)).toEqual(['whatsapp', 'sales']);
+		expect(f.spawns.map((p) => p.port)).toEqual([4150, 4151]);
+		expect(f.said.filter((l) => l.startsWith('slot 1, bot whatsapp: ')).length).toBe(2); // spawned … + running …
+		expect(f.said).toContain('slot 1, bot whatsapp: running (slot 1, bot whatsapp, pid 500, upstream http://127.0.0.1:5175, log /home/op/.dsi/logs/whatsapp-bot-1-whatsapp.log)');
+		expect(f.said).toContain('slot 1, bot sales: running (slot 1, bot sales, pid 501, upstream http://127.0.0.1:5175, log /home/op/.dsi/logs/whatsapp-bot-1-sales.log)');
+		expect(f.said).toContain('skipped (slot 1, bot ops) — not paired — /dsi-whatsapp --pair --bot ops');
+	});
+
+	it('the same with one bot whose port is foreign: that bot is refused, the others still start, exit 1', async () => {
+		const f = fakePorts({ env: { DSI_UI: UP }, unpaired: ['ops'] });
+		f.answers[4151] = { kind: 'foreign', detail: 'HTTP 200: hello' };
+		f.e.spawnBot = (plan) => {
+			f.spawns.push(plan);
+			upBot(f, plan.bot, plan.index, 500 + plan.index);
+			return 500 + plan.index;
+		};
+		expect(await runOn(f.e, null, WAM, null)).toBe(1);
+		expect(f.spawns.map((p) => p.bot)).toEqual(['whatsapp']);
+		expect(f.said).toContain('slot 1, bot sales: not starting: http://127.0.0.1:4151/ is held by something that is not the bot (HTTP 200: hello) -- stop it yourself');
+	});
+
+	it('on --bot ops (explicit) for an unpaired bot is skipped too, exit 0, nothing spawned; startBot is the unchecked path pair uses', async () => {
+		const f = fakePorts({ env: { DSI_UI: UP }, unpaired: ['ops'] });
+		expect(await runOn(f.e, null, WAM, 'ops')).toBe(0);
+		expect(f.spawns).toHaveLength(0);
+		expect(f.said).toEqual(['skipped (slot 1, bot ops) — not paired — /dsi-whatsapp --pair --bot ops']);
+		expect(await startBot(f.e, null, WAM, 'ops')).toBe(1); // spawned, nothing answered yet — the pair window is the bot's
+		expect(f.spawns.map((p) => p.bot)).toEqual(['ops']);
+	});
+
+	it('bare on with an unstamped floor and no --slot dies loud naming the floor; nothing spawned', async () => {
+		const f = fakePorts({});
+		expect(await runOn(f.e, null, WAM, null)).toBe(1);
+		expect(f.said[0]).toMatch(/^which floor\? .*DSI_UI/);
+		expect(f.spawns).toHaveLength(0);
+	});
+
+	it('off with no --bot stops every running bot and says no bot for a down one, exit 0', async () => {
+		const f = fakePorts({ env: { DSI_UI: UP } });
+		upBot(f, 'whatsapp', 0, 700);
+		upBot(f, 'ops', 2, 702);
+		expect(await runOff(f.e, null, WAM, null)).toBe(0);
+		expect(f.kills).toEqual([700, 702]);
+		expect(f.said).toEqual(['slot 1, bot whatsapp: stopped (slot 1, bot whatsapp, pid 700)', 'slot 1, bot sales: no bot for this floor (slot 1, bot sales -- http://127.0.0.1:4151/ closed)', 'slot 1, bot ops: stopped (slot 1, bot ops, pid 702)']);
+	});
+});
+
+describe('ADR-0105 D7 — the other-floor refusal carries the identity sentence of the face', () => {
+	it('WhatsApp: One WhatsApp number = one live bot (ADR-0105 D7); the Telegram default sentence is unchanged', async () => {
+		const f = fakePorts({ env: { DSI_UI: UP } });
+		f.answers[whatsappPortForSlot(2, 1)] = { kind: 'status', status: body(88, { slot: 2, bot: 'sales', upstream: 'http://127.0.0.1:5275' }) };
+		f.commands[88] = WA_CMD('sales');
+		expect(await runOn(f.e, null, WAM, 'sales')).toBe(1);
+		expect(f.spawns).toHaveLength(0);
+		expect(f.said[0]).toMatch(/^not starting: another floor's bot sales is already running -- slot 2, pid 88, upstream http:\/\/127\.0\.0\.1:5275\. One WhatsApp number = one live bot \(ADR-0105 D7\); --off slot 2 --bot sales first\.$/);
+
+		const g = fake({ env: { DSI_UI: UP }, answers: { 2: { kind: 'status', status: body(88, { slot: 2, upstream: 'http://127.0.0.1:5275' }) } }, commands: { 88: BOT_CMD } });
+		expect(await runOn(g.e, null, TG, 'default')).toBe(1);
+		expect(g.said[0]).toMatch(/One Telegram token = one live bot \(ADR-0091 D6\); --off slot 2 --bot default first\.$/);
+		expect(DEFAULT_IDENTITY_NOTE).toBe('One Telegram token = one live bot (ADR-0091 D6)');
+	});
+});
+
+describe('ADR-0105 D4/D5 — main dispatches pair / unpair to the seam of the face', () => {
+	it('a face without pair answers the usage line and exits 1', async () => {
+		const f = fake({});
+		expect(await main(['pair', '--bot', 'sales'], f.e, TG, 'usage: test')).toBe(1);
+		expect(f.said).toEqual(['unknown command "pair" — usage: test']);
+		expect(await main(['unpair', '--bot', 'sales'], f.e, TG, 'usage: test')).toBe(1);
+	});
+
+	it('a face with pair: the hook is called once per verb with the effects and the parsed args; its exit code is returned', async () => {
+		const f = fake({});
+		const calls: unknown[] = [];
+		const face: FaceConfig = { ...WAM, pair: async (e, args) => {
+			calls.push([e, args]);
+			return 0;
+		} };
+		expect(await main(['pair', '--bot', 'sales', '--allow', '6281', '--preset', 'bot-ops'], f.e, face)).toBe(0);
+		expect(await main(['unpair', '--bot', 'sales', '--slot', '3'], f.e, face)).toBe(0);
+		expect(calls).toEqual([
+			[f.e, { verb: 'pair', slot: null, bot: 'sales', allow: ['6281'], preset: 'bot-ops' }],
+			[f.e, { verb: 'unpair', slot: 3, bot: 'sales' }]
+		]);
+		const g = fake({});
+		expect(await main(['pair', '--bot', 'sales'], g.e, WAM)).toBe(7);
+	});
+});
+
+describe('ADR-0105 D6 — the status table prints a pairing column only when the face asks for it', () => {
+	it('WhatsApp: slot · bot · pairing · running …; the Telegram table has no such column', async () => {
+		const f = fakePorts({ env: { DSI_UI: UP }, unpaired: ['ops'] });
+		upBot(f, 'whatsapp', 0, 700);
+		expect(await runStatus(f.e, 1, WAM, null)).toBe(0);
+		const [head, rule, r1, r2, r3] = f.said[0]!.split('\n');
+		expect(head!.replace(/\s+/g, ' ')).toBe('slot bot pairing running pid uptime upstream');
+		expect(rule).toMatch(/^-+/);
+		expect(r1!.replace(/\s+/g, ' ')).toMatch(/^1 whatsapp paired up 700 /);
+		expect(r2!.replace(/\s+/g, ' ')).toBe('1 sales paired down — — —');
+		expect(r3!.replace(/\s+/g, ' ')).toBe('1 ops unpaired down — — —');
+
+		const g = fake({ env: { DSI_UI: UP } });
+		g.e.pairingFor = () => 'unpaired';
+		expect(await runStatus(g.e, 1, TG, null)).toBe(0);
+		expect(g.said[0]).not.toMatch(/pairing/);
+		expect(g.said[0]!.split('\n')[0]).toBe('slot  running  pid  uptime  upstream');
 	});
 });

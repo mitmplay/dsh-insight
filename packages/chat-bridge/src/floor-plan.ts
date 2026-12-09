@@ -6,6 +6,11 @@
  *   status [--slot k] [--bot name]   one row per declared bot: running · pid · uptime · upstream — exit 0 always (D6)
  *   on    --bot name [--slot k]      slot from the DSI_UI stamp (or --slot), spawn THAT bot detached, poll ITS port (D3/D4, ADR-0100 D2)
  *   off   --bot name [--slot k]      ask the bot's port for the pid, verify the command line AND the --bot name, SIGTERM (D5, ADR-0100 D2)
+ *   pair / unpair [--bot name] …     ADR-0105 D4/D5: dispatched to the FACE's `pair` seam — the planner never parses settings
+ *
+ * ADR-0105 D6: a face with `bareOn` takes on/off with no --bot as EVERY declared
+ * bot, one line per bot prefixed "slot k, bot name: "; a declared-but-unpaired
+ * bot is skipped by on (the `pairingFor` seam), never an error.
  *
  * Face-neutral: the bot's name, its status port arithmetic and its status URL
  * arrive as a FaceConfig; the side effects (probe, spawn, ps, kill, clock) are
@@ -22,7 +27,7 @@ import { get as httpGetRaw } from 'node:http';
 import { assertSlot, slotFromStamp } from './slot.ts';
 import type { BotStatus } from './status-listener.ts';
 
-export type Verb = 'status' | 'on' | 'off';
+export type Verb = 'status' | 'on' | 'off' | 'pair' | 'unpair';
 
 export interface FloorArgs {
 	verb: Verb;
@@ -30,6 +35,9 @@ export interface FloorArgs {
 	slot: number | null;
 	/** ADR-0100 D2 as amended: which declared bot. null = --bot absent — required by on/off, optional for status. */
 	bot: string | null;
+	/** pair only (ADR-0105 D4): the numbers to allow (--allow, repeatable) and the preset (--preset). */
+	allow?: string[];
+	preset?: string | null;
 }
 
 export class UsageError extends Error {}
@@ -54,6 +62,12 @@ export interface FaceConfig {
 	portForSlot(slot: number, index?: number): number;
 	statusUrlFor(slot: number, index?: number): string;
 	botsFor(env: Record<string, string | undefined>, slot: number): DeclaredBot[];
+	/** ADR-0105 D6: on/off with no --bot visit every declared bot (Telegram: false — --bot stays required). */
+	bareOn?: boolean;
+	/** ADR-0105: the status table prints a pairing column (the face has bots that can be declared but unpaired). */
+	showsPairing?: boolean;
+	/** ADR-0105 D4/D5: the face's pair/unpair — the settings write is ITS effect. Absent → the usage line, exit 1. */
+	pair?(e: FloorEffects, args: FloorArgs): Promise<number>
 }
 
 /** A bot name is a settings key, an argv token and a file name — same rule as bots-config's BOT_NAME_RE. */
@@ -64,15 +78,34 @@ export function parseArgs(argv: string[], usage: string = DEFAULT_USAGE): FloorA
 	const [head, ...rest] = argv;
 	let verb: Verb;
 	if (head === undefined) verb = 'status';
-	else if (head === 'status' || head === 'on' || head === 'off') verb = head;
+	else if (VERBS.includes(head as Verb)) verb = head as Verb;
 	else throw new UsageError(`unknown command "${head}" — ${usage}`);
 	let slot: number | null = null;
 	let bot: string | null = null;
 	let botGiven = false;
+	const allow: string[] = [];
+	let preset: string | null = null;
 	for (let i = 0; i < rest.length; i++) {
 		const arg = rest[i]!;
 		let raw: string | undefined;
 		let isBot = false;
+		// ADR-0105 D4: --allow / --preset belong to `pair` only; anywhere else they are unexpected.
+		if (verb === 'pair' && (arg === '--allow' || arg.startsWith('--allow='))) {
+			const number = arg === '--allow' ? rest[++i] : arg.slice('--allow='.length);
+			if (number === undefined || !/^[1-9][0-9]{3,19}$/.test(number)) {
+				throw new UsageError(`--allow needs a number (digits only, no +, no spaces; got ${number ?? 'nothing'}) — ${usage}`);
+			}
+			allow.push(number);
+			continue;
+		}
+		if (verb === 'pair' && (arg === '--preset' || arg.startsWith('--preset='))) {
+			const name = arg === '--preset' ? rest[++i] : arg.slice('--preset='.length);
+			if (name === undefined || !BOT_NAME_RE.test(name)) {
+				throw new UsageError(`--preset needs a name matching ${BOT_NAME_RE.source} (got "${name ?? ''}") — ${usage}`);
+			}
+			preset = name;
+			continue;
+		}
 		if (arg === '--slot') raw = rest[++i];
 		else if (arg.startsWith('--slot=')) raw = arg.slice('--slot='.length);
 		else if (arg === '--bot') {
@@ -100,8 +133,10 @@ export function parseArgs(argv: string[], usage: string = DEFAULT_USAGE): FloorA
 			throw new UsageError(err instanceof Error ? err.message : String(err));
 		}
 	}
-	return { verb, slot, bot };
+	return verb === 'pair' ? { verb, slot, bot, allow, preset } : { verb, slot, bot };
 }
+
+const VERBS: readonly Verb[] = ['status', 'on', 'off', 'pair', 'unpair'];
 
 export interface OnPlan {
 	slot: number;
@@ -183,7 +218,7 @@ export type Probe =
 	| { kind: 'foreign'; detail: string };
 
 /** The identity body; `bot` is present since ADR-0100 D2 on every face (absent only on a pre-0100 bot). */
-export type StatusBody = BotStatus & { ok: true; bot?: string };
+export type StatusBody = BotStatus & { ok: true; bot?: string }; /* `number` rides along (ADR-0105 D7) */
 
 /** Strict shape check: anything that is not exactly the identity body is foreign. */
 export function parseStatusBody(text: string): StatusBody | null {
@@ -201,6 +236,8 @@ export function parseStatusBody(text: string): StatusBody | null {
 	if (!(b['slot'] === null || (typeof b['slot'] === 'number' && Number.isInteger(b['slot'])))) return null;
 	if (typeof b['allowCount'] !== 'number') return null;
 	const bot = typeof b['bot'] === 'string' ? b['bot'] : undefined;
+	// ADR-0105 D7: the paired number, when the face reports one (absent = not this face's business, or not paired)
+	const number = typeof b['number'] === 'string' && b['number'].length > 0 ? b['number'] : b['number'] === null ? null : undefined;
 	return {
 		ok: true,
 		slot: b['slot'] as number | null,
@@ -208,7 +245,8 @@ export function parseStatusBody(text: string): StatusBody | null {
 		upstream: b['upstream'],
 		startedAt: b['startedAt'],
 		allowCount: b['allowCount'],
-		...(bot === undefined ? {} : { bot })
+		...(bot === undefined ? {} : { bot }),
+		...(number === undefined ? {} : { number })
 	};
 }
 
@@ -252,8 +290,20 @@ export interface FloorEffects {
 	now(): number;
 	/** The log of bot `bot` on a slot — always suffixed with the bot's name. */
 	logPathFor(slot: number, bot: string): string;
+	/**
+	 * ADR-0105 D6: is the declared bot paired? Absent on a face whose bots cannot
+	 * be declared-but-unpaired (Telegram) — then `on` never skips.
+	 */
+	pairingFor?(slot: number, bot: string): Promise<'paired' | 'unpaired'> | 'paired' | 'unpaired';
+	/**
+	 * ADR-0105 D7: the sentence the other-floor refusal appends — the face's
+	 * one-identity rule. Absent = Telegram's (ADR-0091 D6).
+	 */
+	identityNote?: string;
 	say(line: string): void;
 }
+
+export const DEFAULT_IDENTITY_NOTE = 'One Telegram token = one live bot (ADR-0091 D6)';
 
 export const OFF_TIMEOUT_MS = 3000;
 export const ON_POLL_MS = 5000;
@@ -269,6 +319,8 @@ export interface StatusRow {
 	/** Which declared bot this row is (ADR-0100 D2). */
 	bot: string;
 	state: 'up' | 'down' | 'foreign';
+	/** ADR-0105 D6: present only on a face that shows the pairing column. */
+	pairing?: 'paired' | 'unpaired';
 	pid: number | null;
 	uptimeMs: number | null;
 	upstream: string | null;
@@ -329,11 +381,12 @@ export async function rowFor(e: FloorEffects, slot: number, face: FaceConfig, bo
  * from the list, never from a word. A one-bot face passes `showBot=false`
  * explicitly and keeps the exact table it always printed.
  */
-export function renderTable(rows: StatusRow[], showBot: boolean): string {
-	const head = showBot ? ['slot', 'bot', 'running', 'pid', 'uptime', 'upstream'] : ['slot', 'running', 'pid', 'uptime', 'upstream'];
+export function renderTable(rows: StatusRow[], showBot: boolean, showPairing: boolean = false): string {
+	const head = ['slot', ...(showBot ? ['bot'] : []), ...(showPairing ? ['pairing'] : []), 'running', 'pid', 'uptime', 'upstream'];
 	const cells = rows.map((r) => [
 		String(r.slot),
 		...(showBot ? [r.bot] : []),
+		...(showPairing ? [r.pairing ?? '—'] : []),
 		r.state,
 		r.pid === null ? '—' : String(r.pid),
 		r.uptimeMs === null ? '—' : formatUptime(r.uptimeMs),
@@ -351,20 +404,25 @@ export async function runStatus(e: FloorEffects, slotArg: number | null, face: F
 	const slots = slotArg === null ? [...SLOTS] : [slotArg];
 	let rows: StatusRow[];
 	let showBot = false;
+	// ADR-0105 D6: the pairing column appears only when the face asks for it and the effects can answer.
+	const showPairing = face.showsPairing === true && e.pairingFor !== undefined;
 	try {
 		showBot = slots.some((s) => declaredBots(face, e.env, s).length > 1);
 		rows = await Promise.all(
 			slots.flatMap((s) =>
 				declaredBots(face, e.env, s)
 					.filter((b) => botArg === null || b.name === botArg)
-					.map((b) => rowFor(e, s, face, b))
+					.map(async (b) => {
+						const row = await rowFor(e, s, face, b);
+						return showPairing ? { ...row, pairing: await e.pairingFor!(s, b.name) } : row;
+					})
 			)
 		);
 	} catch (err) {
 		e.say(`no status: ${err instanceof Error ? err.message : String(err)}`);
 		return 1;
 	}
-	e.say(renderTable(rows, showBot));
+	e.say(renderTable(rows, showBot, showPairing));
 	const here = e.env['DSI_UI'];
 	if (slotArg === null) {
 		let k: number | null = null;
@@ -407,11 +465,74 @@ function botRequired(e: FloorEffects, slotArg: number | null, face: FaceConfig):
 	return null;
 }
 
+/** The bots of the floor a bare verb acts on; an unstamped floor without --slot dies loud. */
+function bareBots(e: FloorEffects, slotArg: number | null, face: FaceConfig): { slot: number; bots: DeclaredBot[] } | null {
+	try {
+		const slot = slotForThisFloor(e.env, slotArg);
+		return { slot, bots: declaredBots(face, e.env, slot) };
+	} catch (err) {
+		e.say(`${slotArg === null ? 'which floor? ' : ''}${err instanceof Error ? err.message : String(err)}`);
+		return null;
+	}
+}
+
+async function isUnpaired(e: FloorEffects, slot: number, bot: string): Promise<boolean> {
+	return e.pairingFor !== undefined && (await e.pairingFor(slot, bot)) === 'unpaired';
+}
+
+/** Run one bot's verb with its lines captured, then say each one prefixed "slot k, bot name: ". */
+async function prefixed(e: FloorEffects, slot: number, bot: string, run: (say: (line: string) => void) => Promise<number>): Promise<number> {
+	const lines: string[] = [];
+	const code = await run((line) => lines.push(line));
+	for (const line of lines) e.say(`slot ${slot}, bot ${bot}: ${line}`);
+	return code;
+}
+
+/** ADR-0105 D6: the line a declared-but-unpaired bot gets from `on` — skipped, never an error. */
+function skipLine(slot: number, bot: string): string {
+	return `skipped (slot ${slot}, bot ${bot}) — not paired — /dsi-whatsapp --pair --bot ${bot}`;
+}
+
+/**
+ * on, one declared bot or — on a `bareOn` face with no --bot — every declared
+ * bot in order (ADR-0105 D6). A declared-but-unpaired bot is skipped, not an
+ * error; the exit code is the worst of the bots'.
+ */
 export async function runOn(e: FloorEffects, slotArg: number | null, face: FaceConfig, bot: string | null): Promise<number> {
+	if (bot === null && face.bareOn === true) {
+		const floor = bareBots(e, slotArg, face);
+		if (!floor) return 1;
+		let worst = 0;
+		for (const b of floor.bots) {
+			if (await isUnpaired(e, floor.slot, b.name)) {
+				e.say(skipLine(floor.slot, b.name));
+				continue;
+			}
+			worst = Math.max(worst, await prefixed(e, floor.slot, b.name, (say) => startBot({ ...e, say }, floor.slot, face, b.name)));
+		}
+		return worst;
+	}
 	if (bot === null) {
 		botRequired(e, slotArg, face);
 		return 1;
 	}
+	// The pairing check needs the floor; an unstamped floor is startBot's die-loud, not a second message.
+	try {
+		if (await isUnpaired(e, slotForThisFloor(e.env, slotArg), bot)) {
+			e.say(skipLine(slotForThisFloor(e.env, slotArg), bot));
+			return 0;
+		}
+	} catch {
+		// unstamped: fall through — startBot names DSI_UI
+	}
+	return startBot(e, slotArg, face, bot);
+}
+
+/**
+ * The single-bot on path (D3/D4) — no pairing check, so a face's `pair` can
+ * start a bot that is declared but not yet paired (ADR-0105 D4).
+ */
+export async function startBot(e: FloorEffects, slotArg: number | null, face: FaceConfig, bot: string): Promise<number> {
 	let plan: OnPlan;
 	try {
 		plan = planOn(e.env, slotArg, bot, e.logPathFor, face);
@@ -439,7 +560,8 @@ export async function runOn(e: FloorEffects, slotArg: number | null, face: FaceC
 	}
 	// Weakest point (ADR-0091 D6 give-up): one Telegram token = one live bot —
 	// now per bot (ADR-0100 D2): another floor running THIS bot is the same
-	// token; another floor running a different declared bot is not.
+	// token; another floor running a different declared bot is not. ADR-0105 D7:
+	// the closing sentence is the face's (a WhatsApp bot = one number).
 	const others = await Promise.all(
 		SLOTS.filter((s) => s !== plan.slot).map(async (s) => ({
 			s,
@@ -449,7 +571,7 @@ export async function runOn(e: FloorEffects, slotArg: number | null, face: FaceC
 	for (const { s, p } of others) {
 		if (p.kind === 'status' && (await verifiedBot(e, p.status, face, bot))) {
 			e.say(
-				`not starting: another floor's bot ${bot} is already running -- slot ${s}, pid ${p.status.pid}, upstream ${p.status.upstream}. One Telegram token = one live bot (ADR-0091 D6); --off slot ${s} --bot ${bot} first.`
+				`not starting: another floor's bot ${bot} is already running -- slot ${s}, pid ${p.status.pid}, upstream ${p.status.upstream}. ${e.identityNote ?? DEFAULT_IDENTITY_NOTE}; --off slot ${s} --bot ${bot} first.`
 			);
 			return 1;
 		}
@@ -470,11 +592,30 @@ export async function runOn(e: FloorEffects, slotArg: number | null, face: FaceC
 	return 1;
 }
 
+/**
+ * off, one declared bot or — on a `bareOn` face with no --bot — every declared
+ * bot in order (ADR-0105 D6): a bot that is down says "no bot" and is no
+ * error; the exit code is the worst of the bots'.
+ */
 export async function runOff(e: FloorEffects, slotArg: number | null, face: FaceConfig, bot: string | null): Promise<number> {
+	if (bot === null && face.bareOn === true) {
+		const floor = bareBots(e, slotArg, face);
+		if (!floor) return 1;
+		let worst = 0;
+		for (const b of floor.bots) {
+			worst = Math.max(worst, await prefixed(e, floor.slot, b.name, (say) => stopBot({ ...e, say }, floor.slot, face, b.name)));
+		}
+		return worst;
+	}
 	if (bot === null) {
 		botRequired(e, slotArg, face);
 		return 1;
 	}
+	return stopBot(e, slotArg, face, bot);
+}
+
+/** The single-bot off path (D5). */
+async function stopBot(e: FloorEffects, slotArg: number | null, face: FaceConfig, bot: string): Promise<number> {
 	let slot: number;
 	let index: number;
 	try {
@@ -527,5 +668,13 @@ export async function main(argv: string[], e: FloorEffects, face: FaceConfig, us
 			return runOn(e, args.slot, face, args.bot);
 		case 'off':
 			return runOff(e, args.slot, face, args.bot);
+		case 'pair':
+		case 'unpair':
+			// ADR-0105 D4/D5: the face owns the settings write; a face without the seam names its usage.
+			if (!face.pair) {
+				e.say(`unknown command "${args.verb}" — ${usage}`);
+				return 1;
+			}
+			return face.pair(e, args);
 	}
 }

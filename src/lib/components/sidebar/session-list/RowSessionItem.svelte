@@ -18,6 +18,7 @@
 	 */
 	import { relativeTime } from '$lib/utils/time';
 	import WorkspaceRowItem from '../../sessions/WorkspaceRowItem.svelte';
+	import BirthDoorBadge from './BirthDoorBadge.svelte';
 	import RowJobBadge from './RowJobBadge.svelte';
 	import {
 		addPanelFromSidebar,
@@ -151,6 +152,10 @@
 		{depth}
 		fork={session.parentSessionId != null && session.origin !== 'subagent' && !isGlass}
 	/>
+	<!-- The Birth Mark (ADR-0104 D2): the `bot` pill on a bot-born session. Reads
+	     session.birthDoor (the registry join) and nothing else — a hand-started
+	     bot-ops / bot-coder session carries no door and wears no badge. -->
+	<BirthDoorBadge door={session.birthDoor} />
 	<!-- The Job Badge (ADR-0026 D2): state ON the owner row, never a new
 	     row. The badge's root stops propagation, so a badge or popover
 	     click never fires the row's open/replace verbs. -->

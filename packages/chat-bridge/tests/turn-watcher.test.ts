@@ -170,7 +170,7 @@ describe('createTurnWatcher — a turn the local prompt path does not own (ADR-0
 });
 
 describe('the watcher + runTurn — a turn that ended before the strategy attached (edge case)', () => {
-	it('the final text is delivered exactly once by the strategy, via runTurn\'s first poll (events since -1)', async () => {
+	it('the final text is delivered exactly once by the strategy, via runTurn\'s first poll (the ledger read above its baseline)', async () => {
 		const sl = manualSleep();
 		// The watcher's own poll SAW the turn running; by the time the strategy's runTurn polls, it is over.
 		let polls = 0;
@@ -186,7 +186,10 @@ describe('the watcher + runTurn — a turn that ended before the strategy attach
 		const w = createTurnWatcher({
 			client: { turn },
 			sessions: () => [session('s1')],
-			onForeignTurn: (id) => runTurn({ client: { turn, events }, sessionId: id, strategy, sleep: async () => {} }),
+			// runTurn returns its outcome (ADR-0106); the watcher's seam only awaits the delivery.
+			onForeignTurn: async (id) => {
+				await runTurn({ client: { turn, events }, sessionId: id, strategy, sleep: async () => {} });
+			},
 			sleep: sl.sleep
 		});
 		w.start();

@@ -51,11 +51,15 @@ telegram:
   allowUserIds: []
   token: ""
 whatsapp:
-  # WhatsApp Bridge (ADR-0098) — Baileys on your own number; opened by the `dsi-whatsapp` skill (no
-  # launcher flag). Empty allowJids fail CLOSED: every sender is refused with "Not authorized".
+  # WhatsApp Bridge (ADR-0098, ADR-0105) — Baileys on your own number; opened by `dsi dsh … --wa`
+  # or by the `dsi-whatsapp` skill. One bot per WhatsApp number (up to seven): add more with
+  # /dsi-whatsapp --pair --bot <name> (or dsi dsh … --wa=<name>). Empty allowJids fail CLOSED:
+  # every sender is refused with "Not authorized".
   # allowJids: your WhatsApp number, country code without "+" (the JID form "…@s.whatsapp.net"
   # also works; /id replies with it once allowed). allowGroups: also answer in a group when
   # @mentioned and the sender is allowed. The bridge token is telegram.token above — SHARED,
   # there is no second secret: fill telegram.token even if you never open the Telegram door.
-  allowJids: []
-  allowGroups: false
+  bots:
+    - name: whatsapp
+      allowJids: []
+      allowGroups: false

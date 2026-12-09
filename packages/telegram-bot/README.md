@@ -68,12 +68,28 @@ dsi-telegram <status|on|off> [--slot k] [--bot name]
 
 In a repo checkout nothing is installed: `pnpm --dir packages/telegram-bot floor <status|on|off> [--slot k] [--bot name]` builds `dist/` (tsc, about a second) and runs the same `floor-cli`. The npm tarball ships **compiled JavaScript in `dist/`** — Node strips TypeScript types itself inside the checkout, but **refuses to do so for any file under `node_modules`** (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`), which is why 0.1.0 could not start from a global install and 0.1.1 ships `dist/` (ADR-0093 D2 as amended). `pnpm publish` runs the whole ritual by itself: `prepack` builds, `prepublishOnly` = typecheck → test → publint. `--on` works from anywhere on the machine; the slot still comes from the session's `DSI_UI` stamp (or `--slot k`), never from a guess.
 
+## Diagrams
+
+A reply with a `mermaid` diagram arrives as **the text first, then the diagram as a picture**: the text shows a one-line pointer where the diagram was (`📊 diagram 1 of 2 — sent as a picture`), and the pictures follow in order.
+
+The picture is made **on this machine** by the Chrome installed on it, through `playwright-core` — nothing is sent to any rendering service, and no browser is ever downloaded. Chrome is found in this order:
+
+1. `TELEGRAM_MERMAID_CHROME_PATH` — the path of a Chrome executable, when it is not the standard install;
+2. the installed Google Chrome (playwright-core's `chrome` channel).
+
+**Without Chrome the reply still arrives**: the diagram's source is sent as text, exactly as before, and one line is logged. A diagram mermaid cannot parse goes out the same way. A picture never delays a reply by more than 10 s per diagram.
+
+```bash
+TELEGRAM_MERMAID_CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+  node node_modules/@deepseek-insight/telegram-bot/dist/index.js --bot default
+```
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `/id` | print the chat id and your user id |
-| `/new` | fresh session in the chat's current cwd |
+| `/new` | fresh session in the chat's current cwd (--coder: build it from bot-coder) |
 | `/ws <path>` | set the cwd for the next /new (never moves a live session) |
 | `/status` | is the agent running? |
 | `/cancel` | stop the running turn |
@@ -101,8 +117,12 @@ telegram:
     - name: ops                # a second door, for the ops group
       botToken: <token 2>      # never the same token twice: one Telegram token = one live bot
       allowUserIds: ["123456789"]
-      agentPreset: telegram-ops  # optional: the blueprint its sessions are built from
+      agentPreset: bot-ops        # optional: the blueprint its sessions are built from
 ```
+
+`/new` takes one optional argument (ADR-0104 D5): `--coder` builds that one session from the sealed `bot-coder` blueprint instead of the bot's configured preset. Any other argument is answered with `usage: /new [--coder]` and creates nothing. The chat map never stores a preset — the next plain `/new` is the configured one again.
+
+Every session this bot creates (`/new`, a first message, a lazy `/skills`) is born through the **telegram door**: the create body carries `door: telegram` and DSI records the birth in its registry, so the sidebar row wears a `bot` badge (ADR-0104). The bot never titles a session — the harness names it from the first message.
 
 - **`bots[]` is mandatory — there is no flat block any more** (ADR-0100 D1 as amended 2026-12-06). A `telegram:` section with no `bots` key is a **config error** that prints the exact YAML to add: `telegram-bot has no bots list — wrap the block in bots:` … **Breaking for older installs:** wrap the flat `botToken` / `allowUserIds` in a `bots[]` entry and give the bot a real name. A bot may still be *called* `default` — it is then an ordinary named bot like any other.
 - A bot's name is its Telegram username, lowercased and hyphenated (`Relaywizard_bot` → `relaywizard-bot`); it must match `^[a-z][a-z0-9-]{0,31}$` — it becomes a file name and a command-line token. A duplicate name, a duplicate token, or a bot without `botToken` / `allowUserIds` is a **config error**: `floor on` (and the bot) print one line naming the bot and exit 1.

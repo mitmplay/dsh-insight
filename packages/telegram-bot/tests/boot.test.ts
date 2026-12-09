@@ -69,8 +69,20 @@ describe('seam wiring (ADR-0097 D3/D5)', () => {
 			const text = readFileSync(join(src, file), 'utf8');
 			if (/parse_mode/.test(text) && file !== 'telegram-out.ts') offenders.push(`${file} (parse_mode)`);
 			if (/from ['"]marked['"]/.test(text) && file !== 'markdown-telegram.ts') offenders.push(`${file} (marked)`);
+			// ADR-0103 D6/D8 (2026-12-09): the picture maker is the ONLY importer of playwright-core
+			// and the ONLY namer of the mermaid package; a media CALL lives only in the seam.
+			if (/from ['"]playwright-core['"]|playwright-core\//.test(text) && file !== 'mermaid-image.ts') offenders.push(`${file} (playwright-core)`);
+			if (/['"]mermaid\/|import\.resolve\(['"]mermaid/.test(text) && file !== 'mermaid-image.ts') offenders.push(`${file} (mermaid package)`);
+			if (/\bapi\.sendPhoto\(|new InputFile\(/.test(text) && file !== 'telegram-out.ts') offenders.push(`${file} (media call)`);
 		}
 		expect(offenders).toEqual([]);
+	});
+
+	it('ADR-0103 sentinel — index.ts (the orchestrator) never names playwright; reply-stream never imports the renderer or the seam', () => {
+		const src = join(pkgRoot, 'src');
+		expect(readFileSync(join(src, 'index.ts'), 'utf8')).not.toMatch(/playwright/i);
+		const rs = readFileSync(join(src, 'reply-stream.ts'), 'utf8');
+		expect(rs).not.toMatch(/from ['"][^'"]*(mermaid-image|telegram-out|playwright)/); // no such import (prose may name the seam)
 	});
 });
 

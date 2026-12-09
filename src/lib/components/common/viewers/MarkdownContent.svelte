@@ -98,7 +98,9 @@
 	);
 
 	/** A diagram is waiting only when a mermaid fence is present. */
-	let hasMermaid = $derived(/^```mermaid\b/m.test(content));
+	// Indentation-tolerant (ADR-0103 D2): a fence under a list item is
+	// still a diagram — the placeholder pass below is parent-agnostic.
+	let hasMermaid = $derived(/^\s*```mermaid\b/m.test(content));
 
 	/** Mermaid runtime, lazy — the heavy chunk loads on first diagram only. */
 	let mermaidMod: Promise<typeof import('mermaid')> | null = null;

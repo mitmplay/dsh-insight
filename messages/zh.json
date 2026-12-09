@@ -526,5 +526,8 @@
   "browserCloneHint": "正在克隆你最近使用的 Chrome 配置…",
   "browserCloneFallback": "无法克隆你的配置 — 改用干净的 glass 打开",
   "tryAgain": "重试",
-  "scheduledBadge": "SCH"
+  "scheduledBadge": "SCH",
+"birthBadge": "bot",
+"birthBadgeTelegram": "经 Telegram 机器人发起",
+"birthBadgeWhatsApp": "经 WhatsApp 机器人发起"
 }

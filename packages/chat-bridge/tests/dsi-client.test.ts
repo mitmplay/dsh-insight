@@ -95,6 +95,20 @@ describe('createDsiClient — the one DSI door (ADR-0090 D1)', () => {
 		expect(calls[1]!.url).toBe('http://127.0.0.1:5201/api/dsh/sessions');
 	});
 
+	// ADR-0104 D1: the birth door rides the same body. Absent → no key (the page's create stays byte-identical).
+	it('createSession: no door → the body has no door key; a door adds it; a door plus a preset carries both (ADR-0104 D1)', async () => {
+		const { calls, fetch } = fetchDouble({ ok: true, sessionId: 's1' });
+		const c = createDsiClient({ baseUrl: 'http://127.0.0.1:5201', token: 'sekret', fetch });
+		const bodyOf = (i: number): Record<string, unknown> => JSON.parse(String(calls[i]!.init?.body)) as Record<string, unknown>;
+		await c.createSession('/ws', undefined, undefined);
+		expect(bodyOf(0)).toEqual({ cwd: '/ws' });
+		expect('door' in bodyOf(0)).toBe(false);
+		await c.createSession('/ws', undefined, 'telegram');
+		expect(bodyOf(1)).toEqual({ cwd: '/ws', door: 'telegram' });
+		await c.createSession('/ws', 'bot-ops', 'whatsapp');
+		expect(bodyOf(2)).toEqual({ cwd: '/ws', agentPreset: 'bot-ops', door: 'whatsapp' });
+	});
+
 	// W5 (ADR-0100 D4, the prompt source envelope) is decision-gated: this pins that W1 leaves prompt() alone.
 	it('prompt(): the body is still exactly {text} (+ images) — no source key in this wave (ADR-0100 D4 is gated)', async () => {
 		const { calls, fetch } = fetchDouble({ ok: true, accepted: true });

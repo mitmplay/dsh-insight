@@ -101,6 +101,28 @@ function isClosedFence(raw: string): boolean {
 	return raw.slice(open[0].length).split('\n').some((line) => close.test(line));
 }
 
+/**
+ * The mermaid sources a reply carries (ADR-0103 D5): every CLOSED ```mermaid
+ * fence in document order — under list items too — duplicates removed by exact
+ * match. A fence quoted inside another fence is that fence's text, never a
+ * diagram. Pure: the platform decides what to do with them.
+ */
+export function mermaidSources(markdown: string): string[] {
+	const out: string[] = [];
+	const walk = (tokens: unknown): void => {
+		for (const t of arr(tokens) as Tok[]) {
+			if (t.type === 'code' && str(t.lang).trim().toLowerCase() === 'mermaid' && isClosedFence(t.raw)) {
+				const text = str(t.text);
+				if (!out.includes(text)) out.push(text);
+			}
+			walk(t.items);
+			walk(t.tokens);
+		}
+	};
+	walk(marked.lexer(markdown));
+	return out;
+}
+
 function renderBlocks(tokens: unknown, sep: string, depth: number): string {
 	return arr(tokens)
 		.map((t) => renderBlock(t as Tok, depth))
@@ -137,6 +159,24 @@ function renderTable(t: Tok): string {
 	return `<pre><code>${escapeHtml(grid)}</code></pre>`;
 }
 
+/**
+ * Pointer mode (ADR-0103 D5): while renderTelegramChunks renders with
+ * `picturePointers`, a CLOSED mermaid block becomes one line naming the picture
+ * that follows the text. Set and cleared by renderTelegramChunks itself (it is
+ * synchronous end to end, so one module-level slot is safe).
+ */
+let pointerMode: { sources: string[] } | null = null;
+
+/** The line that replaces a mermaid block whose picture is sent after the text. */
+export const PICTURE_POINTER = '📊 diagram — sent as a picture';
+
+function pointerLine(text: string): string {
+	const m = pointerMode?.sources.length ?? 0;
+	const n = (pointerMode?.sources.indexOf(text) ?? -1) + 1;
+	const label = m > 1 ? `📊 diagram ${n} of ${m} — sent as a picture` : PICTURE_POINTER;
+	return escapeHtml(label);
+}
+
 function renderBlock(t: Tok, depth: number): string {
 	switch (t.type) {
 		case 'heading':
@@ -146,6 +186,7 @@ function renderBlock(t: Tok, depth: number): string {
 			return renderInline(t.tokens);
 		case 'code': {
 			if (!isClosedFence(t.raw)) return escapeHtml(t.raw); // literal until the fence closes
+			if (pointerMode && str(t.lang).trim().toLowerCase() === 'mermaid') return pointerLine(str(t.text));
 			const lang = escapeAttr(str(t.lang).trim());
 			return `<pre><code${lang ? ` class="language-${lang}"` : ''}>${escapeHtml(str(t.text))}</code></pre>`;
 		}
@@ -324,8 +365,30 @@ export function splitTelegramHtmlChunks(html: string, limit = TELEGRAM_CHUNK_VIS
 	flush();
 	return parts.length > 0 ? parts : [html];
 }
+export interface RenderTelegramOptions {
+	/**
+	 * ADR-0103 D5: replace each closed mermaid block by a one-line pointer — ONLY
+	 * when the platform has rendered every diagram of this text to a picture it
+	 * will send after the text (all-or-nothing, so no pointer can dangle).
+	 */
+	picturePointers?: boolean;
+}
+
 /** Group whole top-level blocks while both limits hold; an oversized block alone is split. */
-export function renderTelegramChunks(markdown: string, limit = TELEGRAM_CHUNK_VISIBLE_LIMIT): TelegramChunk[] {
+export function renderTelegramChunks(
+	markdown: string,
+	limit = TELEGRAM_CHUNK_VISIBLE_LIMIT,
+	options: RenderTelegramOptions = {}
+): TelegramChunk[] {
+	pointerMode = options.picturePointers === true ? { sources: mermaidSources(markdown) } : null;
+	try {
+		return renderChunks(markdown, limit);
+	} finally {
+		pointerMode = null;
+	}
+}
+
+function renderChunks(markdown: string, limit: number): TelegramChunk[] {
 	const tokens = arr(marked.lexer(markdown)) as Tok[];
 	const parts: string[] = [];
 	let acc: { html: string; text: boolean }[] = [];

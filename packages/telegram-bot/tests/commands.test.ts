@@ -3,7 +3,9 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import { COMMANDS, menuCommands, unknownCommandHint } from '../src/commands.ts';
-import { formatSkillList, groupPromptText, matchSkill, routeUpdate, senderLabel } from '../src/index.ts';
+import { CODER_PRESET, NEW_USAGE, foreignTurnStrategy, formatSkillList, groupPromptText, matchSkill, parseNewArg, routeUpdate, senderLabel } from '../src/index.ts';
+import { renderTelegramChunks } from '../src/markdown-telegram.ts';
+import { MermaidImageError } from '../src/mermaid-image.ts';
 import {
 	NOT_AUTHORIZED,
 	NOTHING_TO_ANSWER,
@@ -18,7 +20,7 @@ import { DsiClientError, type DsiClient, type DsiEventsResult, type DsiSkillRow 
 
 function deps(over: Partial<BotDeps> = {}) {
 	const client = {
-		createSession: vi.fn(async (_cwd: string, _agentPreset?: string) => ({ sessionId: 's-new' })),
+		createSession: vi.fn(async (_cwd: string, _agentPreset?: string, _door?: string) => ({ sessionId: 's-new' })),
 		prompt: vi.fn(async () => ({ accepted: true })),
 		events: vi.fn(async (): Promise<DsiEventsResult> => ({ ok: true, entries: [], lastSeq: -1, running: false, pendingAnswers: [] })),
 		respond: vi.fn(async () => ({ ok: true, accepted: true })),
@@ -27,9 +29,9 @@ function deps(over: Partial<BotDeps> = {}) {
 		turn: vi.fn(async () => ({ ok: true, running: false })),
 		catalog: vi.fn(async () => ({ ok: true as const, commands: [], skills: [] as DsiSkillRow[] }))
 	};
-	const out = { sendMessage: vi.fn(async (_text: string) => ({ messageId: 1 })), editMessage: vi.fn(async () => {}) };
+	const out = { sendMessage: vi.fn(async (_text: string) => ({ messageId: 1 })), editMessage: vi.fn(async () => {}), sendPhoto: vi.fn(async (_png: Uint8Array) => ({ messageId: 2 })) };
 	const save = vi.fn();
-	const stream = vi.fn(async (_opts: Parameters<typeof streamReply>[0]) => ({ messageId: 1, chunks: [] }));
+	const stream = vi.fn(async (_opts: Parameters<typeof streamReply>[0]) => ({ messageId: 1, chunks: [], diagrams: [] }));
 	const load = vi.fn(async () => ({ bytes: Buffer.from('jpg'), size: 3 }));
 	const d: BotDeps = {
 		settings: { botToken: 'x', allowUserIds: [42], token: 't' },
@@ -73,7 +75,8 @@ describe('routeUpdate — commands (ADR-0090 D4/D8)', () => {
 	it('/new creates a session in the map cwd, saves it, and tells the chat', async () => {
 		const { d, client, out, save } = deps({ map: { '7': { sessionId: 's-old', cwd: '/work/app' } } });
 		await routeUpdate(upd({ text: '/new' }), d);
-		expect(client.createSession).toHaveBeenCalledWith('/work/app');
+		expect(client.createSession).toHaveBeenCalledTimes(1);
+		expect(client.createSession).toHaveBeenCalledWith('/work/app', undefined, 'telegram');
 		expect(d.map['7']).toEqual({ sessionId: 's-new', cwd: '/work/app' });
 		expect(save).toHaveBeenCalled();
 		expect(replies(out)).toEqual(['new session in /work/app']);
@@ -298,7 +301,7 @@ describe('routeUpdate — /skills (ADR-0092 D4-D8)', () => {
 	it('no session in the map → createSession(rec.cwd), setSession + save, then catalog with the NEW id', async () => {
 		const { d, client, save } = deps({ map: { '7': { sessionId: null, cwd: '/work/app' } } });
 		await routeUpdate(upd({ text: '/skills' }), d);
-		expect(client.createSession).toHaveBeenCalledWith('/work/app');
+		expect(client.createSession).toHaveBeenCalledWith('/work/app', undefined, 'telegram');
 		expect(d.map['7']?.sessionId).toBe('s-new');
 		expect(save).toHaveBeenCalled();
 		expect(client.catalog).toHaveBeenCalledWith('s-new');
@@ -439,26 +442,51 @@ describe('command replies stay plain (ADR-0097 D5)', () => {
 describe('agentPreset on create (ADR-0100 D3)', () => {
 	const withPreset = () => deps({ settings: { botToken: 'x', allowUserIds: [42], token: 't', agentPreset: 'telegram-ops' } });
 
-	it('/new under a spec with agentPreset sends it; without one, createSession is the one-argument call', async () => {
+	it('/new under a spec with agentPreset sends it; without one the preset argument is undefined — both say the telegram door', async () => {
 		const ops = withPreset();
 		await routeUpdate(upd({ text: '/new' }), ops.d);
 		expect(ops.client.createSession).toHaveBeenCalledTimes(1);
-		expect(ops.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD, 'telegram-ops');
+		expect(ops.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD, 'telegram-ops', 'telegram');
 		const plain = deps();
 		await routeUpdate(upd({ text: '/new' }), plain.d);
-		expect(plain.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD);
-		expect(plain.client.createSession.mock.calls[0]).toHaveLength(1); // one argument — no undefined preset
+		expect(plain.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD, undefined, 'telegram');
 	});
 
 	it('first touch (a plain message) and the lazy /skills create both carry the preset', async () => {
 		const hello = withPreset();
 		await routeUpdate(upd({ chat: { id: 8 }, text: 'hello' }), hello.d);
 		expect(hello.client.createSession).toHaveBeenCalledTimes(1);
-		expect(hello.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD, 'telegram-ops');
+		expect(hello.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD, 'telegram-ops', 'telegram');
 		const skills = withPreset();
 		await routeUpdate(upd({ chat: { id: 9 }, text: '/skills' }), skills.d); // no session yet → the lazy create
 		expect(skills.client.createSession).toHaveBeenCalledTimes(1);
-		expect(skills.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD, 'telegram-ops');
+		expect(skills.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD, 'telegram-ops', 'telegram');
+	});
+
+	// ADR-0104 D5: --coder is for the one session; the chat map never learns a preset.
+	it('/new --coder → createSession(cwd, bot-coder, telegram); the chat map record carries no preset; the next /new is the configured one again', async () => {
+		const coder = withPreset();
+		await routeUpdate(upd({ text: '/new --coder' }), coder.d);
+		expect(coder.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD, 'bot-coder', 'telegram');
+		expect(coder.d.map['7']).toEqual({ sessionId: 's-new', cwd: DEFAULT_CWD });
+		expect('agentPreset' in (coder.d.map['7'] ?? {})).toBe(false);
+		await routeUpdate(upd({ text: '/new' }), coder.d);
+		expect(coder.client.createSession).toHaveBeenLastCalledWith(DEFAULT_CWD, 'telegram-ops', 'telegram');
+	});
+
+	it.each(['foo', '--coder now', 'coder', '--Coder'])('/new %j → the usage line, no create, no chat-map write', async (arg) => {
+		const { d, client, out, save } = deps({ map: { '7': { sessionId: 's-old', cwd: '/w' } } });
+		await routeUpdate(upd({ text: '/new ' + arg }), d);
+		expect(replies(out)).toEqual([NEW_USAGE]);
+		expect(client.createSession).not.toHaveBeenCalled();
+		expect(save).not.toHaveBeenCalled();
+		expect(d.map['7']).toEqual({ sessionId: 's-old', cwd: '/w' });
+	});
+
+	it('parseNewArg: empty → the configured preset, --coder → bot-coder', () => {
+		expect(parseNewArg('')).toEqual({ preset: undefined });
+		expect(parseNewArg('--coder')).toEqual({ preset: CODER_PRESET });
+		expect(parseNewArg('--coder ')).toEqual({ usage: NEW_USAGE });
 	});
 
 	it('the per-bot allow-list gates /id: a user on ops but not on default is answered only by ops (ADR-0100 D1)', async () => {
@@ -582,5 +610,85 @@ describe('senderLabel / groupPromptText — the one line a session sees above a 
 		const u = { from: { id: 42, username: 'wharsojo', first_name: 'Wharsojo' }, chat: { id: -100, title: 'Dsi' } };
 		expect(groupPromptText(u, 'hi')).toBe('From Wharsojo (@wharsojo) in the Telegram group "Dsi" (sender id 42):\nhi');
 		expect(groupPromptText({ ...u, chat: { id: -100 } }, 'hi')).toBe('From Wharsojo (@wharsojo) in the Telegram group "chat -100" (sender id 42):\nhi');
+	});
+});
+describe('diagram pictures — detect → render on the final text → send after (ADR-0103 D5/D6/D7)', () => {
+	const FINAL = ['Steps:', '1. **One** — diagram:', '   ```mermaid', '   graph TD', '     A-->B', '   ```', '2. **Two** — diagram:', '   ```mermaid', '   sequenceDiagram', '     A->>B: hi', '   ```', '3. **Done**'].join('\n');
+	const A = new Uint8Array([1, 1, 1]);
+	const B = new Uint8Array([2, 2, 2]);
+	/** A faithful stream stand-in: runs the hook, then builds the final chunk the way reply-stream does. */
+	function streamOver(finalText: string) {
+		return vi.fn(async (opts: Parameters<typeof streamReply>[0]) => {
+			const verdict = opts.beforeFinal ? await opts.beforeFinal(finalText) : { picturePointers: false };
+			return { messageId: 1, chunks: [renderTelegramChunks(finalText, 4_000, { picturePointers: verdict.picturePointers })[0]!.html], diagrams: [] };
+		});
+	}
+
+	it('all diagrams render → the text carries N-of-M pointers and out.sendPhoto runs once per diagram, in order', async () => {
+		const renderImage = vi.fn(async (source: string) => (source.startsWith('graph') ? A : B));
+		const { d, out } = deps({ renderImage, stream: streamOver(FINAL) });
+		await routeUpdate(upd({ text: 'hi' }), d);
+		expect(renderImage.mock.calls.map((c) => c[0].startsWith('graph') ? 'flow' : 'seq')).toEqual(['flow', 'seq']);
+		expect(out.sendPhoto.mock.calls.map((c) => Array.from(c[0] as Uint8Array))).toEqual([[1, 1, 1], [2, 2, 2]]);
+	});
+
+	it('one diagram fails → NO pointers (the source stays as text), zero photos for it, exactly one log line, the turn resolves', async () => {
+		const renderImage = vi.fn(async (source: string) => {
+			if (source.startsWith('sequence')) throw new MermaidImageError('no-chrome', 'Executable does not exist');
+			return A;
+		});
+		const log = vi.fn();
+		const stream = streamOver(FINAL);
+		const { d, out } = deps({ renderImage, stream, log });
+		await expect(routeUpdate(upd({ text: 'hi' }), d)).resolves.toBeUndefined();
+		expect(log).toHaveBeenCalledTimes(1);
+		expect(String(log.mock.calls[0]![0])).toMatch(/^\[telegram-bot\] diagram not rendered, source sent as text \(Executable does not exist\)$/);
+		expect(stream.mock.calls[0]![0].beforeFinal).toBeTypeOf('function');
+		expect(out.sendPhoto).toHaveBeenCalledTimes(1); // the one that rendered still goes out
+	});
+
+	it('the pointer decision is all-or-nothing — verified through the real reply-stream, end to end', async () => {
+		const { d, out } = deps({ renderImage: vi.fn(async (source: string) => {
+			if (source.startsWith('sequence')) throw new MermaidImageError('parse', 'bad');
+			return A;
+		}) });
+		// The real streamReply against the harness client: one final entry, not running.
+		const client = { ...d.client, turn: vi.fn(async () => ({ ok: true, running: false })), events: vi.fn(async () => ({ ok: true as const, entries: [{ kind: 'assistant-message', text: FINAL, reasoning: '', streaming: false }], lastSeq: 1, running: false, liveStream: null, pendingAnswers: [] })) };
+		const { stream: _laneStream, ...realStream } = d; // no stream stand-in: the real reply-stream runs
+		await routeUpdate(upd({ text: 'hi' }), { ...realStream, client: client as unknown as DsiClient, log: vi.fn() });
+		const finalEdit = (out.editMessage as unknown as { mock: { calls: unknown[][] } }).mock.calls.at(-1)!;
+		expect(String(finalEdit[2] && (finalEdit[2] as { html: string }).html)).toContain('language-mermaid'); // source, no pointer
+		expect(out.sendPhoto).toHaveBeenCalledTimes(1);
+	});
+
+	it('a reply without diagrams never calls the renderer and sends no photo', async () => {
+		const renderImage = vi.fn();
+		const { d, out } = deps({ renderImage, stream: streamOver('plain **reply**') });
+		await routeUpdate(upd({ text: 'hi' }), d);
+		expect(renderImage).not.toHaveBeenCalled();
+		expect(out.sendPhoto).not.toHaveBeenCalled();
+	});
+
+	it('a photo that fails to send is logged once and never fails the turn (ADR-0097)', async () => {
+		const log = vi.fn();
+		const ONE = '1. **One** — diagram:\n   ```mermaid\n   graph TD\n     A-->B\n   ```';
+		const { d, out } = deps({ renderImage: vi.fn(async () => A), stream: streamOver(ONE), log });
+		out.sendPhoto = vi.fn(async () => { throw new Error('network down'); });
+		await expect(routeUpdate(upd({ text: 'hi' }), d)).resolves.toBeUndefined();
+		expect(log).toHaveBeenCalledTimes(1);
+		expect(String(log.mock.calls[0]![0])).toBe('[telegram-bot] diagram picture not sent (network down)');
+	});
+
+	it('the foreign-turn watcher path wires the same hook and sends the pictures', async () => {
+		const { client, d } = deps({ map: { '7': { sessionId: 's-old', cwd: '/work/app' } } });
+		const map = d.map;
+		const out = { sendMessage: vi.fn(async () => ({ messageId: 1 })), editMessage: vi.fn(async () => {}), sendPhoto: vi.fn(async () => ({ messageId: 2 })) };
+		const stream = streamOver(FINAL);
+		const renderImage = vi.fn(async () => A);
+		const strategy = foreignTurnStrategy({ client, map, stream, makeOut: () => out, renderImage });
+		await strategy('s-old');
+		expect(renderImage).toHaveBeenCalledTimes(2);
+		expect(stream.mock.calls[0]![0].beforeFinal).toBeTypeOf('function');
+		expect(out.sendPhoto).toHaveBeenCalledTimes(2);
 	});
 });

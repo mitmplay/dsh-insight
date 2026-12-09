@@ -4,6 +4,7 @@
 	import { Bot, BotOff } from '@lucide/svelte';
 	import { PanelListboxHeader } from '@deepseek-insight/container-base';
 	import SidebarOpenPanelHeader from '../../sessions/SidebarOpenPanelHeader.svelte';
+	import BirthDoorBadge from '../session-list/BirthDoorBadge.svelte';
 	import SidebarOpenPanelTree from '../../sessions/SidebarOpenPanelTree.svelte';
 
 	// Props: all state arrives from the owning host (SidebarSessionOpen);
@@ -13,6 +14,7 @@
 		headName,
 		dead = false,
 		running = false,
+		birthDoor = null,
 		allFolded,
 		allUnfolded,
 		oncollapseall,
@@ -25,6 +27,7 @@
 		headName: string | null;
 		dead: boolean;
 		running: boolean;
+		birthDoor: 'telegram' | 'whatsapp' | null;
 		allFolded: boolean;
 		allUnfolded: boolean;
 		oncollapseall: () => void;
@@ -54,7 +57,11 @@
 >
 	{#snippet children()}
 		<span class="head-title" data-testid="sidebar-panel-group-title"
-			>{t(m.focused)} - <SidebarOpenPanelHeader name={headName} {dead} {running} /></span
+			>{t(m.focused)} - <SidebarOpenPanelHeader name={headName} {dead} {running} />
+			<!-- The Birth Mark (ADR-0104 D2): beside the header name, from the focused
+			     panel row's birthDoor. No focused row (ghost-only roster) → null → nothing. -->
+			<BirthDoorBadge door={birthDoor} />
+		</span
 		>
 	{/snippet}
 	{#snippet trailing()}

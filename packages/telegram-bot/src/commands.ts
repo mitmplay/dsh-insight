@@ -15,7 +15,7 @@ export interface CommandRow {
 /** README order. `/1` stands for the /N pattern (D3) — the hint and README keep the `/N` spelling. */
 export const COMMANDS: readonly CommandRow[] = [
 	{ command: '/id', description: 'print the chat id and your user id' },
-	{ command: '/new', description: "fresh session in the chat's current cwd" },
+	{ command: '/new', description: "fresh session in the chat's current cwd (--coder: build it from bot-coder)" },
 	{ command: '/ws', description: 'set the cwd for the next /new (never moves a live session)' },
 	{ command: '/status', description: 'is the agent running?' },
 	{ command: '/cancel', description: 'stop the running turn' },

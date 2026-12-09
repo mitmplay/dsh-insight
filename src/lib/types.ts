@@ -419,6 +419,12 @@ export interface DsiSessionSummary {
 	 *  and RowSessionItem routes the click to the summon verb, never to a
 	 *  conversation open. */
 	origin?: 'subagent' | 'scheduled' | 'browser' | null;
+	/** The Birth Mark (ADR-0104 D1): 'telegram' | 'whatsapp' when the session
+	 *  was born through a bot door — joined from DSI's birth registry by
+	 *  SessionDirectory.listSessions, never read off the preset or the title.
+	 *  OPTIONAL so existing fixtures compile; the server answers it always
+	 *  (null for a hand-started session). */
+	birthDoor?: 'telegram' | 'whatsapp' | null;
 }
 
 /**

@@ -1,27 +1,28 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { NOTHING_TO_ANSWER, NOT_AUTHORIZED, isAllowedSender, normaliseAllowJids, normaliseJidEntry, routeUpdate, type RouterClient, type WhatsAppSettings, type WaMessage } from '../src/index.ts';
+import { NOTHING_TO_ANSWER, NOT_AUTHORIZED, isAllowedSender, normaliseAllowJids, normaliseJidEntry, routeUpdate, type RouterClient, type BotSettings, type WaMessage } from '../src/index.ts';
 import { unknownCommandHint } from '../src/commands.ts';
 import { keyOf, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
+import { ARM_TIMEOUT_MS, LEDGER_HEAD } from '@deepseek-insight/chat-bridge/turn-loop.ts';
 import { join } from 'node:path';
 
 const ME = 'me@s.whatsapp.net';
 const OP = '1@s.whatsapp.net';
-const settings: WhatsAppSettings = { allowJids: [OP], allowGroups: false, token: 't' };
+const settings: BotSettings = { allowJids: [OP], allowGroups: false };
 
 function msg(partial: Partial<WaMessage> = {}): WaMessage {
 	return { key: { remoteJid: OP, fromMe: false, id: 'm1' }, text: 'hi', message: { conversation: 'hi' }, ...partial };
 }
 
 /** Everything the router touches, as spies — `run` drives `onFinal` itself so no turn loop runs. */
-function deps(over: Partial<Parameters<typeof routeUpdate>[1]> & { final?: string } = {}) {
-	const { final, ...rest } = over;
+function deps(over: Partial<Parameters<typeof routeUpdate>[1]> & { final?: string; outcome?: 'answered' | 'no-reply' | 'never-started' } = {}) {
+	const { final, outcome, ...rest } = over;
 	const send = vi.fn(async (_chunk: unknown, _options?: unknown) => {});
 	const sendPlain = vi.fn(async (_text: string, _options?: unknown) => {});
 	const map: ChatMap = {};
 	const save = vi.fn();
 	const client = {
-		createSession: vi.fn(async (cwd: string) => ({ sessionId: 's-' + cwd })),
+		createSession: vi.fn(async (cwd: string, _agentPreset?: string, _door?: string) => ({ sessionId: 's-' + cwd })),
 		prompt: vi.fn(async () => ({ accepted: true })),
 		events: vi.fn(async () => ({ entries: [], lastSeq: 0, running: false, pendingAnswers: [] })),
 		respond: vi.fn(async () => ({ ok: true, accepted: true })),
@@ -36,7 +37,8 @@ function deps(over: Partial<Parameters<typeof routeUpdate>[1]> & { final?: strin
 	const startPresence = vi.fn(() => ({ stop }));
 	const log = vi.fn();
 	const run = vi.fn(async (opts: { sessionId: string; strategy: { onFinal(t: string): Promise<void> } }) => {
-		await opts.strategy.onFinal(final ?? '');
+		await opts.strategy.onFinal(outcome === 'never-started' ? '' : (final ?? ''));
+		return { outcome: outcome ?? ((final ?? '').length > 0 ? ('answered' as const) : ('no-reply' as const)) };
 	});
 	const d = { settings, client: merged as unknown as RouterClient, map, save, chatId: OP, out: { send, sendPlain }, me: ME, startPresence, log, run: run as never, ...rest };
 	return { d, send, sendPlain, map, save, client: merged, stop, startPresence, run, log };
@@ -163,7 +165,11 @@ describe('router — the turn (W3 3.3-T)', () => {
 	it('a prompt with no session → createSession (in the chat cwd), then prompt, then the turn; the final text goes as chunks, the FIRST quoted, presence started and stopped', async () => {
 		const { d, send, client, save, startPresence, stop, log } = deps({ final: '# Head\n\nBody *b*' });
 		const r = await routeUpdate(msg({ text: 'what is the floor?' }), d);
-		expect(client.createSession).toHaveBeenCalledWith('~/agentic-ai'.replace('~', process.env['HOME'] ?? '~'));
+		expect(client.createSession).toHaveBeenCalledWith(
+			'~/agentic-ai'.replace('~', process.env['HOME'] ?? '~'),
+			undefined,
+			'whatsapp'
+		); // the whatsapp door, no preset configured (ADR-0104 D1/D3)
 		expect(save).toHaveBeenCalledTimes(1);
 		const prompt = vi.mocked(d.client.prompt);
 		expect(prompt).toHaveBeenCalledWith(expect.stringMatching(/^s-/), { text: 'what is the floor?' });
@@ -200,6 +206,29 @@ describe('router — the turn (W3 3.3-T)', () => {
 		expect(sendPlain).not.toHaveBeenCalled();
 		expect(stop).toHaveBeenCalledTimes(1);
 		expect(log).toHaveBeenCalledWith(expect.stringMatching(/turn done: no reply text/));
+	});
+
+	it('ADR-0106 D1 — the baseline is read BEFORE the prompt: events(sessionId, LEDGER_HEAD) first, then prompt, then the turn with that since', async () => {
+		const { d, client, run } = deps({ map: { [keyOf(OP)]: { sessionId: 's-77', cwd: '/x' } }, client: { events: vi.fn(async () => ({ ok: true as const, entries: [], lastSeq: 41, running: false, liveStream: null, pendingAnswers: [] })) } as unknown as RouterClient });
+		await routeUpdate(msg({ text: 'again' }), d);
+		const events = vi.mocked(d.client.events);
+		const prompt = vi.mocked(d.client.prompt);
+		expect(events).toHaveBeenCalledTimes(1);
+		expect(events).toHaveBeenCalledWith('s-77', LEDGER_HEAD);
+		expect(events.mock.invocationCallOrder[0]!).toBeLessThan(prompt.mock.invocationCallOrder[0]!); // the baseline precedes the receipt
+		expect(prompt.mock.invocationCallOrder[0]!).toBeLessThan(run.mock.invocationCallOrder[0]!);
+		expect(run).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's-77', since: 41 })); // the loop reads only the delta above it
+	});
+
+	it('ADR-0106 D2 — the turn never started: ONE line naming it (never "no reply text"), nothing sent, presence stopped', async () => {
+		const { d, send, sendPlain, stop, log } = deps({ map: { [keyOf(OP)]: { sessionId: 's-77', cwd: '/x' } }, outcome: 'never-started' });
+		expect(await routeUpdate(msg({ text: 'anyone?' }), d)).toEqual({ action: 'turn', sessionId: 's-77', chunks: [] });
+		expect(send).not.toHaveBeenCalled();
+		expect(sendPlain).not.toHaveBeenCalled();
+		expect(stop).toHaveBeenCalledTimes(1);
+		expect(log).toHaveBeenCalledTimes(1);
+		expect(log).toHaveBeenCalledWith(`[whatsapp-bot] the agent did not start within ${ARM_TIMEOUT_MS / 1000} s — nothing was sent from s-77`);
+		expect(log).not.toHaveBeenCalledWith(expect.stringMatching(/no reply text/));
 	});
 
 	it('presence stops even when the turn throws', async () => {
@@ -259,7 +288,7 @@ describe('router — the commands (W3 3.3-T, ADR-0090 D4/D8 + ADR-0092 D4)', () 
 	it('/new creates a session in the current cwd, saves the map, replies', async () => {
 		const { d, client, save, sendPlain, map } = deps({ map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
 		expect(await routeUpdate(msg({ text: '/new' }), d)).toEqual({ action: 'reply', text: 'new session in /w' });
-		expect(client.createSession).toHaveBeenCalledWith('/w');
+		expect(client.createSession).toHaveBeenCalledWith('/w', undefined, 'whatsapp');
 		expect(save).toHaveBeenCalled();
 		expect(d.map[keyOf(OP)]?.sessionId).toBe('s-/w');
 	});
@@ -298,9 +327,23 @@ describe('router — the commands (W3 3.3-T, ADR-0090 D4/D8 + ADR-0092 D4)', () 
 		await routeUpdate(msg({ text: '/skills' }), d);
 		expect(client.createSession).toHaveBeenCalledTimes(1);
 		expect(catalog).toHaveBeenCalledWith('s-' + join(process.env['HOME'] ?? '', 'agentic-ai'));
+		expect(client.createSession).toHaveBeenCalledWith(join(process.env['HOME'] ?? '', 'agentic-ai'), undefined, 'whatsapp'); // the lazy /skills create says its door too
 		expect(sendPlain).toHaveBeenLastCalledWith('/dsi-ports — Ports.', expect.anything());
 		await routeUpdate(msg({ text: '/skills nope' }), d);
 		expect(sendPlain).toHaveBeenLastCalledWith('unknown skill — /skills to list', expect.anything());
+	});
+
+	// ADR-0104 D3: with `whatsapp.agentPreset` set, every create (first prompt, /new, lazy /skills) carries it AND the door.
+	it('with agentPreset in the settings fixture all three create sites send (cwd, bot-ops, whatsapp)', async () => {
+		const a = deps({ settings: { ...settings, agentPreset: 'bot-ops' } });
+		await routeUpdate(msg({ text: 'hello' }), a.d);
+		expect(a.client.createSession).toHaveBeenCalledWith(join(process.env['HOME'] ?? '', 'agentic-ai'), 'bot-ops', 'whatsapp');
+		const b = deps({ settings: { ...settings, agentPreset: 'bot-ops' }, map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
+		expect(await routeUpdate(msg({ text: '/new' }), b.d)).toEqual({ action: 'reply', text: 'new session in /w' });
+		expect(b.client.createSession).toHaveBeenCalledWith('/w', 'bot-ops', 'whatsapp');
+		const c = deps({ settings: { ...settings, agentPreset: 'bot-ops' }, client: { catalog: vi.fn(async () => ({ ok: true as const, commands: [], skills: [] })) } as unknown as RouterClient });
+		await routeUpdate(msg({ text: '/skills' }), c.d);
+		expect(c.client.createSession).toHaveBeenCalledWith(join(process.env['HOME'] ?? '', 'agentic-ai'), 'bot-ops', 'whatsapp');
 	});
 
 	it('/skills dsi-ports → a prompt with /dsi-ports and a turn; a bare /dsi-ports is the unknown-command hint, NOT a prompt (ADR-0092 D4)', async () => {
@@ -323,5 +366,64 @@ describe('router — the commands (W3 3.3-T, ADR-0090 D4/D8 + ADR-0092 D4)', () 
 		expect(respond).toHaveBeenCalledWith('s-1', 'r1', { answers: [{ id: 'q', selected: ['No'] }] });
 		await routeUpdate(msg({ text: '/5' }), d);
 		expect(sendPlain).toHaveBeenLastCalledWith(NOTHING_TO_ANSWER, expect.anything());
+	});
+});
+
+// ─── ADR-0105 The Second Number — W2 2.2-T / 2.4-T ───────────────────────────
+describe('/new [--coder] on WhatsApp (ADR-0104 D5 → ADR-0105 D10)', () => {
+	it('/new → createSession once with the chat\'s cwd, the bot\'s preset and the whatsapp door; the reply names the cwd', async () => {
+		const { d, client, map } = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops' }, map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
+		expect(await routeUpdate(msg({ text: '/new' }), d)).toEqual({ action: 'reply', text: 'new session in /w' });
+		expect(client.createSession).toHaveBeenCalledTimes(1);
+		expect(client.createSession).toHaveBeenCalledWith('/w', 'bot-ops', 'whatsapp');
+		expect(d.map[keyOf(OP)]).toEqual({ sessionId: 's-/w', cwd: '/w' }); // the record stores no preset
+	});
+
+	it('/new --coder → the preset argument is bot-coder; the map record has no preset field', async () => {
+		const { d, client, map } = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops' }, map: { [keyOf(OP)]: { sessionId: 's-old', cwd: '/w' } } });
+		await routeUpdate(msg({ text: '/new --coder' }), d);
+		expect(client.createSession).toHaveBeenCalledWith('/w', 'bot-coder', 'whatsapp');
+		expect(JSON.stringify(d.map[keyOf(OP)])).not.toMatch(/preset/);
+		void map;
+	});
+
+	it('/new foo → the reply is "usage: /new [--coder]"; no create, the map unchanged', async () => {
+		const { d, client, sendPlain, save, map } = deps({ map: { [keyOf(OP)]: { sessionId: 's-keep', cwd: '/w' } } });
+		expect(await routeUpdate(msg({ text: '/new foo' }), d)).toEqual({ action: 'reply', text: 'usage: /new [--coder]' });
+		expect(sendPlain).toHaveBeenLastCalledWith('usage: /new [--coder]', expect.anything());
+		expect(client.createSession).not.toHaveBeenCalled();
+		expect(save).not.toHaveBeenCalled();
+		expect(d.map[keyOf(OP)]).toEqual({ sessionId: 's-keep', cwd: '/w' });
+	});
+
+	it('a bot with no configured preset → the preset argument is undefined (the harness default); --coder still names bot-coder', async () => {
+		const a = deps({ settings: { allowJids: [OP], allowGroups: false } });
+		await routeUpdate(msg({ text: '/new' }), a.d);
+		expect(a.client.createSession).toHaveBeenCalledWith(expect.any(String), undefined, 'whatsapp');
+		const b = deps({ settings: { allowJids: [OP], allowGroups: false } });
+		await routeUpdate(msg({ text: '/new --coder' }), b.d);
+		expect(b.client.createSession).toHaveBeenCalledWith(expect.any(String), 'bot-coder', 'whatsapp');
+	});
+
+	it('a bot with a configured cwd → every create uses it, not the chat map\'s (ADR-0105 A6)', async () => {
+		const { d, client } = deps({ settings: { allowJids: [OP], allowGroups: false, cwd: '/srv/sales' }, map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
+		await routeUpdate(msg({ text: '/new' }), d);
+		expect(client.createSession).toHaveBeenCalledWith('/srv/sales', undefined, 'whatsapp');
+		await routeUpdate(msg({ text: 'hello' }), d); // the first-message create too
+		expect(client.createSession).toHaveBeenLastCalledWith('/srv/sales', undefined, 'whatsapp');
+	});
+});
+
+describe('one bot per number: each bot answers only its OWN allow-list (ADR-0105 D3/A6)', () => {
+	it('a sender on bot A\'s list and not bot B\'s is refused under B and answered under A', async () => {
+		const a = deps({ settings: { allowJids: [OP], allowGroups: false } });
+		const b = deps({ settings: { allowJids: ['9@s.whatsapp.net'], allowGroups: false } });
+		expect(await routeUpdate(msg({ text: 'hello' }), b.d)).toEqual({ action: 'reply', text: NOT_AUTHORIZED });
+		expect(b.client.createSession).not.toHaveBeenCalled();
+		expect(b.client.prompt).not.toHaveBeenCalled();
+		expect((await routeUpdate(msg({ text: 'hello' }), a.d)).action).toBe('turn');
+		expect(a.client.createSession).toHaveBeenCalledTimes(1);
+		// /id answers before any list (D3) — on both
+		expect((await routeUpdate(msg({ text: '/id' }), b.d)).action).toBe('reply');
 	});
 });

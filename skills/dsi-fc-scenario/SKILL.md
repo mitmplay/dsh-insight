@@ -1,6 +1,6 @@
 ---
 name: dsi-fc-scenario
-description: Use when asked to write a "feature, contract & scenario" KB note for a DSI surface under dev/feature-contract-scenario/**, when asked how to derive such a note from the patterns shown in code and dev-docs, or when unsure where a KB note belongs or what its parts must contain
+description: Use when asked to write a "feature, contract & scenario" KB note for a DSI surface under dev/features/**, when asked how to derive such a note from the patterns shown in code and dev-docs, or when unsure where a KB note belongs or what its parts must contain
 ---
 
 # DSI KB Scenario — writing a feature / contract / scenario note
@@ -39,10 +39,22 @@ or a dated ADR/KB).
 
 ## Save path
 
-`dev/feature-contract-scenario/<subject>.md` — the SUBJECT is the surface
-(e.g. `dev/feature-contract-scenario/browser-manager.md`),
-never a date. Cross-link companion ADRs and sibling KBs both ways; the ADR
-records the decision, the KB records the mechanics.
+Filing rule (2026-12-08; the folder was `dev/feature-contract-scenario/`
+until then — never write there again):
+
+- A single surface: `dev/features/<subject>.md` — the SUBJECT is the surface
+  (e.g. `dev/features/browser-manager.md`, `dev/features/terminal-driving.md`),
+  never a date.
+- A surface that is one of a FAMILY (the bots: telegram, whatsapp, …) goes
+  under its area folder, named after the area:
+  `dev/features/<area>/feature-<area>-<subject>.md`
+  (e.g. `dev/features/bots/feature-bot-telegram.md`). One area = one
+  folder; do not mix a family member into the flat root.
+- Create the folder if it is missing. Before saving, `ls dev/features/` and
+  name the exact path in the transcript — a note at the old path or at the
+  wrong level is unfinished.
+- Cross-link companion ADRs and sibling KBs both ways, by the full path; the
+  ADR records the decision, the KB records the mechanics.
 
 ## Sourcing method
 

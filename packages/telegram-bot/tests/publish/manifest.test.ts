@@ -14,11 +14,14 @@ describe('publish manifest (W1 1.1-T)', () => {
 
 	// E1: the bridge is COMPILED INTO dist/ (scripts/bundle-bridge.mjs), so it is a build-time (dev) dependency;
 	// as a runtime dep the tarball would demand a private, never-published package and `npm install` would fail.
-	it('is public, versioned 0.4.0, with grammy + marked + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (D1/D5 + marked (ADR-0097 D1) + ADR-0098 D1/E1)', () => {
+	it('is public, versioned 0.5.0, with grammy + marked + mermaid + playwright-core + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (D1/D5 + marked (ADR-0097 D1) + ADR-0098 D1/E1 + ADR-0103 D6)', () => {
 		expect(pkg).not.toHaveProperty('private');
-		expect(pkg.version).toBe('0.4.0');
+		expect(pkg.version).toBe('0.5.0');
 		expect(pkg.type).toBe('module');
-		expect(Object.keys(pkg.dependencies).sort()).toEqual(['grammy', 'marked', 'yaml']);
+		expect(Object.keys(pkg.dependencies).sort()).toEqual(['grammy', 'marked', 'mermaid', 'playwright-core', 'yaml']);
+		// ADR-0103 D6: the picture maker's deps — the same playwright-core the page uses; no browser download is ever attempted.
+		expect(pkg.dependencies['playwright-core']).toBe('1.61.0');
+		expect(pkg.dependencies['mermaid']).toBe('^11.17.0');
 		expect(pkg.devDependencies['@deepseek-insight/chat-bridge']).toBe('workspace:*');
 	});
 
@@ -64,6 +67,9 @@ describe('publish manifest (W1 1.1-T)', () => {
 		for (const f of compiled) expect(paths, `pack list must contain dist/${f}`).toContain(`dist/${f}`);
 		// 0.2.0 (ADR-0097): the translator and the seam ride along
 		for (const f of ['dist/markdown-telegram.js', 'dist/telegram-out.js']) expect(compiled, `${f} must be compiled`).toContain(f.replace('dist/', ''));
+		// 0.4.0 (ADR-0103 D6): the picture maker rides along, and the README names the Chrome requirement + override
+		expect(compiled).toContain('mermaid-image.js');
+		expect(readFileSync(join(PKG_DIR, 'README.md'), 'utf8')).toContain('TELEGRAM_MERMAID_CHROME_PATH');
 		expect(paths.filter((p) => p.startsWith('src/'))).toEqual([]); // the source tree stays out of the tarball
 		// E1: the bridge is stowed INSIDE dist/ — exactly the six compiled modules, never a src/*.ts nor scripts/
 		expect(paths.filter((p) => p.includes('chat-bridge')).sort()).toEqual(
@@ -73,6 +79,11 @@ describe('publish manifest (W1 1.1-T)', () => {
 		const stowaways = paths.filter((p) => p.startsWith('tests/') || p.startsWith('node_modules/'));
 		expect(stowaways).toEqual([]);
 		expect(paths.filter((p) => p.startsWith('bin/'))).toEqual(['bin/dsi-telegram.mjs']);
+	});
+
+	it('ADR-0103: the installed package resolves the picture maker with both runtime deps present', () => {
+		const deps = Object.keys(pkg.dependencies);
+		expect(deps).toEqual(expect.arrayContaining(['mermaid', 'playwright-core']));
 	});
 
 	it('publint gate: the package-local publint exits 0 with no error line', () => {

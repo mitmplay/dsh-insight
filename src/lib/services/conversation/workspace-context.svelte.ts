@@ -51,6 +51,10 @@ export interface PanelRow {
 	 *  pre-resolved by the route (components never read the spine).
 	 *  Absent on non-orphans; consumers default null. */
 	spawnerTitle?: string | null;
+	/** The Birth Mark (ADR-0104 D2): the spine summary's birthDoor rides to
+	 *  the row so the open-session header can name the door — display
+	 *  passthrough only. Absent/null → no badge. */
+	birthDoor?: 'telegram' | 'whatsapp' | null;
 	/** Wire position among the parent's children (lineage order,
 	 *  2026-08-28) — the sidebar's sibling-merge key: children render in
 	 *  wire order (panels and ghosts interleaved), so an adoption flips

@@ -29,6 +29,7 @@ export function parseDevArg(rest) {
 	for (let i = 0; i < rest.length; i++) {
 		const arg = rest[i];
 		if (arg === '--zai' || arg === '--ov' || arg === '--tg' || arg.startsWith('--tg=')) continue; // dsi-side, stripped (pre-existing contract; --tg=<name> since ADR-0102 D3)
+			if (arg === '--wa' || arg.startsWith('--wa=')) continue; // dsi-side, stripped (ADR-0107 D4: --wa[=<name>] never reaches dsh web)
 		if (arg === '--dev') {
 			const next = rest[i + 1];
 			if (next && DEV_VALUES.has(next)) {

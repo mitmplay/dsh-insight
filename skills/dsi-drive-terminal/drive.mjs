@@ -12,7 +12,7 @@
 //   node drive.mjs release                                                  ┘
 //
 // Exit 0: done — one line on stdout.  Exit 3: CONCERN + FIX, nothing typed.
-// Contract: dev/feature-contract-scenario/terminal-driving.md · ADR-0079.
+// Contract: dev/features/terminal-driving.md · ADR-0079.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';

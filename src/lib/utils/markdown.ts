@@ -85,12 +85,79 @@ function splitRow(line: string): string[] {
 /** List item line: indent, bullet (- * +) or ordered (N. / N)) marker, body. */
 const LIST_ITEM_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 
+/** A fenced block collected under an item (ADR-0103 D2): trimmed opener (```lang) and body, verbatim. */
+interface ListBlock {
+	opener: string;
+	body: string[];
+}
+
 /** One parsed item: indent width, kind, inline text, nested items. */
 interface ListItem {
 	indent: number;
+	/** Column where the item's content starts (marker + space) — the least
+	 *  indent a child block needs to belong to this item. */
+	contentCol: number;
 	ordered: boolean;
 	text: string;
+	/** Fenced blocks written under this item, in document order. */
+	blocks: ListBlock[];
 	children: ListItem[];
+}
+
+/**
+ * The ONE definition of "this line is a fence line" (ADR-0103 D1): its first
+ * non-space characters are three backticks. Every scanner asks here.
+ */
+function isFence(line: string): boolean {
+	return /^```/.test(line.trimStart());
+}
+
+/** Horizontal rule: ---, ***, ___ (3+), any indent. */
+function isHorizontalRule(line: string): boolean {
+	return /^([-*_])(\s*\1){2,}\s*$/.test(line.trim());
+}
+
+/**
+ * Does this line end the current list item instead of continuing it as lazy
+ * text? (ADR-0103 D1): blank, fence, heading, quote, horizontal rule, another
+ * list marker, or a table opener (this row + a delimiter row next).
+ */
+function endsListItem(line: string, next: string | undefined): boolean {
+	const t = line.trimStart();
+	if (line.trim() === '' || isFence(t)) return true;
+	if (/^#{1,6}\s/.test(t) || /^&gt;/.test(t)) return true;
+	if (isHorizontalRule(line) || LIST_ITEM_RE.test(line)) return true;
+	return next !== undefined && isTableRow(line) && isDelimiterRow(next);
+}
+
+/**
+ * Emit one fenced block (escaped lines in): mermaid → placeholder div
+ * carrying its base64 source; anything else → verbatim <pre><code>. Shared
+ * by the block scan and the list emitter, so an indented fence under a list
+ * item renders exactly like a top-level one (ADR-0103 D2).
+ */
+function emitFence(opener: string, body: string[]): string {
+	if (opener.trim().toLowerCase() === 'mermaid') {
+		// The SOURCE rides base64 (entity-round-tripped back to raw first:
+		// mermaid parses the original syntax). The div is the ONLY
+		// non-allow-listed container the emitter produces, with no
+		// user-controlled attributes.
+		const encoded = btoaUnicode(unescapeEntities(body.join('\n')));
+		return `<div class="mermaid-diagram" data-source="${encoded}" data-processed="false"></div>`;
+	}
+	return `<pre><code>${body.join('\n')}</code></pre>`;
+}
+
+/** Collect the fenced block opening at lines[i]: opener, body, index past it. */
+function readFence(lines: string[], i: number): { opener: string; body: string[]; next: number } {
+	const opener = (lines[i] as string).trimStart().slice(3).trim();
+	const body: string[] = [];
+	let j = i + 1;
+	while (j < lines.length && !isFence(lines[j] as string)) {
+		body.push(lines[j] as string);
+		j += 1;
+	}
+	return { opener, body, next: j + 1 }; // closing fence (or past EOF)
 }
 
 /** Indent width in spaces — a tab advances to the next multiple of 4. */
@@ -123,6 +190,8 @@ function parseListRun(lines: string[], start: number): { items: ListItem[]; next
 	let i = start;
 	while (i < lines.length) {
 		const l = lines[i] as string;
+		// A rule also matches the marker regex ( `- - -` ); the block scan calls it <hr />, so it ends the run.
+		if (stack.length > 0 && isHorizontalRule(l)) break;
 		const m = LIST_ITEM_RE.exec(l);
 		if (m) {
 			const indent = indentWidth(m[1] as string);
@@ -132,13 +201,13 @@ function parseListRun(lines: string[], start: number): { items: ListItem[]; next
 			if (stack.length === 0) {
 				// Root depth — a kind change here starts a NEW list block.
 				if (items.length > 0 && ordered !== (items[0] as ListItem).ordered) break;
-				const it: ListItem = { indent, ordered, text: m[3] as string, children: [] };
+				const it: ListItem = { indent, contentCol: indent + (m[2] as string).length + 1, ordered, text: m[3] as string, blocks: [], children: [] };
 				items.push(it);
 				stack.push(it);
 			} else {
 				const top = stack[stack.length - 1] as ListItem;
 				if (indent === top.indent && ordered !== top.ordered) break; // kind change: new block
-				const it: ListItem = { indent, ordered, text: m[3] as string, children: [] };
+				const it: ListItem = { indent, contentCol: indent + (m[2] as string).length + 1, ordered, text: m[3] as string, blocks: [], children: [] };
 				if (indent > top.indent) {
 					top.children.push(it); // one level deeper → child
 				} else {
@@ -153,8 +222,40 @@ function parseListRun(lines: string[], start: number): { items: ListItem[]; next
 			i += 1;
 			continue;
 		}
+		// A blank line INSIDE the run is layout, not the end (reference behaviour,
+		// found live 2026-12-09: the model pads an item's fences with blank lines):
+		// skip it when the next non-blank line continues this list — a block
+		// owned by the innermost item, or another marker. Anything else ends it.
+		if (l.trim() === '' && stack.length > 0) {
+			let j = i;
+			while (j < lines.length && (lines[j] as string).trim() === '') j += 1;
+			const next = lines[j];
+			const owned =
+				next !== undefined &&
+				isFence(next) &&
+				indentWidth(/^\s*/.exec(next)?.[0] ?? '') >= (stack[stack.length - 1] as ListItem).contentCol;
+			if (owned || (next !== undefined && LIST_ITEM_RE.test(next))) {
+				i = j;
+				continue;
+			}
+			break;
+		}
+		// A fence indented at least to the innermost item's content column is
+		// a block INSIDE that item (ADR-0103 D2): collect it, keep the run open.
+		// (indentWidth must be fed the LEADING WHITESPACE — it tallies every char.)
+		const fenceIndent = indentWidth(/^\s*/.exec(l)?.[0] ?? '');
+		if (stack.length > 0 && isFence(l) && fenceIndent >= (stack[stack.length - 1] as ListItem).contentCol) {
+			const block = readFence(lines, i);
+			// The fence's own indent is a list artifact, not diagram/code
+			// content: strip it from every body line.
+			const pad = /^\s*/.exec(l)?.[0] ?? '';
+			const body = block.body.map((b) => (b.startsWith(pad) ? b.slice(pad.length) : b.trimStart()));
+			(stack[stack.length - 1] as ListItem).blocks.push({ opener: block.opener, body });
+			i = block.next;
+			continue;
+		}
 		// Lazy continuation: plain text extends the innermost open item.
-		if (stack.length > 0 && l.trim() !== '' && !/^(#{1,6})\s|^```|^&gt;/.test(l)) {
+		if (stack.length > 0 && !endsListItem(l, lines[i + 1])) {
 			(stack[stack.length - 1] as ListItem).text += ` ${l.trim()}`;
 			i += 1;
 			continue;
@@ -170,7 +271,7 @@ function emitList(items: ListItem[]): string {
 	const lis = items
 		.map(
 			(it) =>
-				`<li>${renderInline(it.text)}${it.children.length > 0 ? emitList(it.children) : ''}</li>`
+				`<li>${renderInline(it.text)}${it.blocks.map((b) => emitFence(b.opener, b.body)).join('')}${it.children.length > 0 ? emitList(it.children) : ''}</li>`
 		)
 		.join('');
 	return `<${tag}>${lis}</${tag}>`;
@@ -190,8 +291,6 @@ function unescapeEntities(text: string): string {
 function btoaUnicode(text: string): string {
 	return btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 }
-
-const ESCAPED_CODE_FENCE = /^```/;
 
 // GFM alert markers (ADR-0056, task 1.1): a blockquote whose first body line
 // is EXACTLY [!NOTE] / [!TIP] / [!IMPORTANT] / [!WARNING] / [!CAUTION]
@@ -283,30 +382,13 @@ export function renderMarkdown(text: string): string {
 	while (i < lines.length) {
 		const line = lines[i] as string;
 
-		// Fenced code block: ``` … ``` (or EOF) — body verbatim (already escaped).
-		if (ESCAPED_CODE_FENCE.test(line.trimStart())) {
-			const opener = line.trimStart().slice(3).trim().toLowerCase();
-			const body: string[] = [];
-			i += 1;
-			while (i < lines.length && !ESCAPED_CODE_FENCE.test((lines[i] as string).trimStart())) {
-				body.push(lines[i] as string);
-				i += 1;
-			}
-			i += 1; // closing fence (or past EOF)
-			// Mermaid fence (2026-08-23): a ```mermaid block renders as a
-			// placeholder div — MarkdownContent lazy-loads the mermaid
-			// runtime client-side and swaps the SVG in. The SOURCE rides
-			// base64-encoded (entity-round-tripped back to raw text first:
-			// stage 1 escaped it, and mermaid parses the original syntax).
-			// The div is the ONLY non-allow-listed container the emitter
-			// produces, and only here, with no user-controlled attributes.
-			if (opener === 'mermaid') {
-				const raw = unescapeEntities(body.join('\n'));
-				const encoded = btoaUnicode(raw);
-				out.push(`<div class="mermaid-diagram" data-source="${encoded}" data-processed="false"></div>`);
-				continue;
-			}
-			out.push(`<pre><code>${body.join('\n')}</code></pre>`);
+		// Fenced code block: ``` … ``` (or EOF) — body verbatim (already
+		// escaped). A mermaid fence becomes a placeholder div that
+		// MarkdownContent swaps client-side — see emitFence.
+		if (isFence(line)) {
+			const block = readFence(lines, i);
+			out.push(emitFence(block.opener, block.body));
+			i = block.next;
 			continue;
 		}
 
@@ -317,7 +399,7 @@ export function renderMarkdown(text: string): string {
 		}
 
 		// ATX heading: # … ######.
-		const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+		const heading = /^(#{1,6})\s+(.*)$/.exec(line.trimStart());
 		if (heading) {
 			const level = Math.min(4, (heading[1] as string).length);
 			out.push(`<h${level}>${renderInline(heading[2] as string)}</h${level}>`);
@@ -326,7 +408,7 @@ export function renderMarkdown(text: string): string {
 		}
 
 		// Horizontal rule: ---, ***, ___ (3+).
-		if (/^([-*_])(\s*\1){2,}\s*$/.test(line)) {
+		if (isHorizontalRule(line)) {
 			out.push('<hr />');
 			i += 1;
 			continue;
@@ -355,10 +437,10 @@ export function renderMarkdown(text: string): string {
 		}
 
 		// Blockquote: > … (runs merge; nested > visual only).
-		if (/^&gt;\s?/.test(line)) {
+		if (/^&gt;\s?/.test(line.trimStart())) {
 			const body: string[] = [];
-			while (i < lines.length && /^&gt;\s?/.test(lines[i] as string)) {
-				body.push((lines[i] as string).replace(/^&gt;\s?/, ''));
+			while (i < lines.length && /^&gt;\s?/.test((lines[i] as string).trimStart())) {
+				body.push((lines[i] as string).trimStart().replace(/^&gt;\s?/, ''));
 				i += 1;
 			}
 			// GFM alert detection (ADR-0056 D4): marker must be the FULL first
@@ -394,11 +476,11 @@ export function renderMarkdown(text: string): string {
 		while (
 			i < lines.length &&
 			(lines[i] as string).trim() !== '' &&
-			!ESCAPED_CODE_FENCE.test((lines[i] as string).trimStart()) &&
-			!/^#{1,6}\s/.test(lines[i] as string) &&
-			!/^&gt;\s?/.test(lines[i] as string) &&
-			!/^(\s*)([-*+]|\d+[.)])\s+/.test(lines[i] as string) &&
-			!/^([-*_])(\s*\1){2,}\s*$/.test(lines[i] as string) &&
+			!isFence(lines[i] as string) &&
+			!/^#{1,6}\s/.test((lines[i] as string).trimStart()) &&
+			!/^&gt;\s?/.test((lines[i] as string).trimStart()) &&
+			!LIST_ITEM_RE.test(lines[i] as string) &&
+			!isHorizontalRule(lines[i] as string) &&
 			// A GFM table STARTS here (row + next-line delimiter) — it
 			// interrupts the paragraph, GitHub/marked behavior.
 			!(isTableRow(lines[i] as string) && i + 1 < lines.length && isDelimiterRow(lines[i + 1] as string))
@@ -581,11 +663,17 @@ function revivePreviewToken(token: string): string {
  */
 export function renderPreviewMarkdown(text: string): string {
 	if (text === '') return '';
-	// Carve fences OUT first and vault tokens only in non-fence segments.
+	// Carve code OUT first and vault tokens only outside it (RCA 2026-12-09
+	// The Quote the Vault Could Not Read): a fence opens only at a line start
+	// (any indent — the block scanner's rule), never mid-line, and an inline
+	// code span — a backtick run, its body, a closing run of the same length
+	// not touching another backtick — is data like a fence body. Before this,
+	// a tag quoted in backticks (`<pre>`) was vaulted and revived as markup.
 	const vault: string[] = [];
 	let body = '';
 	let last = 0;
-	for (const f of text.matchAll(/```[\s\S]*?(```|$)/g)) {
+	const carve = /^\s*```[^\n]*\n[\s\S]*?(?:^\s*```[^\n]*$|$)|(?<!`)(`+)(?!`)([\s\S]*?)(?<!`)\1(?!`)/gm;
+	for (const f of text.matchAll(carve)) {
 		const head = text.slice(last, f.index);
 		body += head.replace(PREVIEW_TOKEN_RE, (t) => `\u0001${vault.push(t) - 1}\u0001`);
 		body += f[0];

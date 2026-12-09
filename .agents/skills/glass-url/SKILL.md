@@ -24,7 +24,7 @@ tools); the scripts below are the route when they are not held — and since
 ADR-0089 (The Slot Ledger) the driver resolves the stamped floor and
 summons the glass ITSELF (D5): no wire recipe for an agent to re-enact.
 The three browser skills share this rule;
-sources: `dev/feature-contract-scenario/browser-driver-dispatch.md`.
+sources: `dev/features/browser-driver-dispatch.md`.
 
 ## Environment contract (read before the first command — RCA 2026-10-30)
 

@@ -4,7 +4,7 @@ Companion to SKILL.md. Read when the `mcp__glass-browser__browser_*`
 tools cannot reach the glass you need (brain re-homed, preset entry
 stale) or when you need evidence the MCP tools cannot produce (stack
 traces, per-frame scroll curves, wire-call counts). The KB companion
-(`dev/feature-contract-scenario/glass-browser-verification.md`,
+(`dev/features/glass-browser-verification.md`,
 "2026-10-28 additions II") carries the WHY; this file is the HOW, every
 pattern battle-tested 2026-10-28 on the operator's own glass (port 9400,
 three session ids, one investigation — the floor-steal RCA).

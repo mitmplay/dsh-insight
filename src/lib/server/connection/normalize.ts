@@ -4,6 +4,7 @@
  * follow/page record expansion, stream-id helper. No state, no I/O.
  */
 import type { DshSessionEvent } from '$lib/server/dsh-connection';
+import type { BirthDoor } from '$lib/server/birth-registry';
 import type { DsiModelSelection, DsiModelGroup, DsiModelDirectory } from '$lib/types';
 
 /** Wire event form (SessionWireEvent as received over follow/page records). */
@@ -212,7 +213,7 @@ export interface RawSessionRow {
 export type ListResult = { items: ReturnType<typeof normalizeSessionRow>[] };
 
 export function normalizeSessionRow(row: RawSessionRow): DsiSessionSummaryPlus {
-	return {
+		return {
 		sessionId: row.sessionId,
 		// Subagent rows lead with the delegation's descriptor label ("Find
 		// DSH /api/respond handler"), not the generic prompt-derived session
@@ -234,7 +235,10 @@ export function normalizeSessionRow(row: RawSessionRow): DsiSessionSummaryPlus {
 		// never a guess). Fork lineage (parentSessionId without origin
 		// 'subagent') passes through untouched — consumers discriminate.
 		parentSessionId: row.parentSessionId ?? null,
-		origin: row.origin ?? null
+		origin: row.origin ?? null,
+		// The Birth Mark (ADR-0104 D1/D2): null until SessionDirectory.listSessions
+		// joins the birth registry — the ONE home that sets it. Never read off agentPreset.
+		birthDoor: null
 	};
 }
 
@@ -254,6 +258,10 @@ export interface DsiSessionSummaryPlus {
 	/** 'subagent' when the harness spawned this session, 'scheduled'
 	 *  when the scheduler opened it (ADR-0057 D1); null for user-made. */
 	origin: 'subagent' | 'scheduled' | null;
+	/** 'telegram' | 'whatsapp' when the session was born through a bot door
+	 *  (ADR-0104 D1 — the birth registry join in SessionDirectory.listSessions);
+	 *  null for every session started from the page. */
+	birthDoor: BirthDoor | null;
 }
 
 function readTitle(row: RawSessionRow): string | null {

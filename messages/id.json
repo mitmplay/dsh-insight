@@ -526,5 +526,8 @@
   "browserCloneHint": "Mengkloning profil Chrome yang terakhir dipakai…",
   "browserCloneFallback": "Gagal mengkloning profil — membuka glass bersih sebagai gantinya",
   "tryAgain": "Coba lagi",
-  "scheduledBadge": "SCH"
+  "scheduledBadge": "SCH",
+"birthBadge": "bot",
+"birthBadgeTelegram": "lahir lewat bot Telegram",
+"birthBadgeWhatsApp": "lahir lewat bot WhatsApp"
 }

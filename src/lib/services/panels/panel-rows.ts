@@ -307,6 +307,9 @@ export function panelRowsFor(input: PanelRowsInput): PanelRow[] {
 			// to the row so the SCH pill derives in the row-item layer —
 			// display passthrough only, never a behavior branch (D3).
 			origin: summary?.origin ?? null,
+			// The Birth Mark (ADR-0104 D2): the registry-joined door rides to the
+			// header the same way — display passthrough, never a behavior branch.
+			birthDoor: summary?.birthDoor ?? null,
 			spawnerTitle,
 			siblingIndex:
 				parentSessionId !== null

@@ -11,6 +11,11 @@ export const API_ROOT = '/api/dsh';
 
 export type FetchLike = typeof fetch;
 
+/** The side doors a session can be born through (ADR-0104 D1) — the wire twin of DSI's
+ *  `$lib/server/birth-registry` BirthDoor; the package cannot import the app, so the
+ *  two literals are restated here and the route remains the validator. */
+export type BirthDoor = 'telegram' | 'whatsapp';
+
 export interface DsiClientOptions {
 	/** DSI origin, e.g. http://127.0.0.1:5201 (trailing slash tolerated). */
 	baseUrl: string;
@@ -94,7 +99,10 @@ export interface DsiCatalog {
 
 export interface DsiClient {
 	/** `agentPreset` absent → no key in the body, byte-identical to a preset-less create (ADR-0100 D3). */
-	createSession(cwd: string, agentPreset?: string): Promise<{ sessionId: string }>;
+	/** `door` ('telegram' | 'whatsapp') is the side door the session is born through
+	 *  (ADR-0104 D1): the route records it in DSI's birth registry. Absent → no
+	 *  key in the body, byte-identical to a door-less create. */
+	createSession(cwd: string, agentPreset?: string, door?: BirthDoor): Promise<{ sessionId: string }>;
 	prompt(sessionId: string, input: { text: string; images?: PromptImagePart[] }): Promise<{ accepted: boolean }>;
 	events(sessionId: string, since: number): Promise<DsiEventsResult>;
 	respond(sessionId: string, rpcId: string, payload: Record<string, unknown>): Promise<{ ok: boolean; accepted: boolean }>;
@@ -141,8 +149,12 @@ export function createDsiClient(options: DsiClientOptions): DsiClient {
 	const session = (id: string): string => `${API_ROOT}/session/${enc(id)}`;
 
 	return {
-		createSession: (cwd, agentPreset) =>
-			call('POST', `${API_ROOT}/sessions`, { cwd, ...(agentPreset ? { agentPreset } : {}) }),
+		createSession: (cwd, agentPreset, door) =>
+			call('POST', `${API_ROOT}/sessions`, {
+				cwd,
+				...(agentPreset ? { agentPreset } : {}),
+				...(door ? { door } : {})
+			}),
 		prompt: (id, { text, images }) =>
 			call('POST', `${session(id)}/prompt`, { text, ...(images === undefined ? {} : { images }) }),
 		events: (id, since) => call('GET', `${session(id)}/events?since=${since}`),

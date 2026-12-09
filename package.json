@@ -1,6 +1,6 @@
 {
 	"name": "@deepseek-insight/dsi",
-	"version": "0.18.0",
+	"version": "0.19.0",
 	"description": "See your multiple agents run on the floor (agent, sub-agent, etc), each conversation on the floor are updated instantly.",
 	"keywords": [
 		"Deepseek",
@@ -23,7 +23,7 @@
 		"build": "vite build",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo '' && node --experimental-strip-types scripts/sync-theme-applier.mjs || echo ''",
-		"check": "svelte-kit sync && node --experimental-strip-types scripts/sync-theme-applier.mjs && svelte-check --tsconfig ./tsconfig.json && svelte-check --tsconfig ./packages/container-base/tsconfig.json",
+		"check": "pnpm --dir packages/chat-bridge run build && svelte-kit sync && node --experimental-strip-types scripts/sync-theme-applier.mjs && svelte-check --tsconfig ./tsconfig.json && svelte-check --tsconfig ./packages/container-base/tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"test": "pnpm --dir packages/chat-bridge run build && vitest run",
 		"test:live": "DSH_LIVE=1 vitest run tests/live",
@@ -69,6 +69,7 @@
 		"@types/ws": "^8.18.1",
 		"@vitest/coverage-v8": "^4.1.11",
 		"happy-dom": "^20.10.6",
+		"marked": "^18.4.0",
 		"sloc": "^0.3.2",
 		"svelte": "^5.56.1",
 		"svelte-check": "^4.6.0",

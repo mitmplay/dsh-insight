@@ -44,14 +44,26 @@ describe('dsi-whatsapp skill — three copies, one quoted description (W4 4.3-T,
 		expect(body).toMatch(/node http/); // the status port is read with node http, not fetch
 	});
 
-	it('the skill names the one command, both spellings, the QR handoff, and that the Telegram bot is never stopped', () => {
+	it('the skill names the one command, both spellings, the five verbs, the QR handoff, and that the Telegram bot is never stopped (ADR-0105)', () => {
 		const { body } = frontmatter(COPIES['repo']!);
-		// ADR-0100 D2 as amended (2026-12-06): the one bot is named — the recipe carries --bot whatsapp on on/off
-		expect(body).toContain('dsi-whatsapp <status|on|off> --bot whatsapp [--slot k]');
-		expect(body).not.toMatch(/dsi-whatsapp <status\|on\|off> \[--slot k\]/); // the bare recipe is gone
-		expect(body).toContain('`floor on --bot whatsapp`');
-		expect(body).toContain('`floor off --bot whatsapp`');
-		expect(body).toContain('--bot <name> is required — which bot? declared: whatsapp');
+		const c = (s: string): string => String.fromCharCode(96) + s + String.fromCharCode(96); // inline code
+		// the recipe is the two-line one: five verbs, bare on/off, pair's flags
+		expect(body).toContain('dsi-whatsapp <status|on|off|pair|unpair> [--bot <name>] [--slot k]');
+		expect(body).toContain('dsi-whatsapp pair --bot <name> [--allow <number>]… [--preset <name>]');
+		expect(body).not.toContain('dsi-whatsapp <status|on|off> --bot whatsapp [--slot k]'); // the one-bot recipe is gone
+		for (const cmd of ['floor on', 'floor off', 'floor pair --bot <name>', 'floor unpair --bot <name>']) expect(body).toContain(c(cmd), cmd);
+		expect(body).toContain('not pairing: this session cannot write <path> — run from a session with full file access'); // ADR-0105 D8
+		expect(body).toContain('skipped (slot k, bot <name>) — not paired — /dsi-whatsapp --pair --bot <name>'); // ADR-0105 D6
+		expect(body).toContain('**4k50 + i**'); // the row rule, not a typed port
+		expect(body).toMatch(/seven per floor; an eighth is "floor full"/);
+		expect(body).not.toMatch(/4k91/);
+		expect(body).toContain('/new --coder'); // ADR-0105 D10
+		expect(body).toMatch(/--pair --bot <name>`? re-pairs it; `?--unpair --bot <name>`? removes it/); // the declared-but-unpaired state
+		expect(body).toContain('not pairing: bot <name> is already paired to <number> — /dsi-whatsapp --unpair --bot <name> first');
+		expect(body).toContain('not pairing: the floor is full — 7 WhatsApp bots on slot k already (ADR-0105 D2)');
+		expect(body).toContain('logged out locally only — remove the device in WhatsApp → Linked devices');
+		expect(body).toContain('no scan within 3 minutes — this bot is declared but not paired'); // the give-up
+		expect(body).toContain('--bot <name> is required — which bot? declared: …'); // named as the Telegram face's rule now
 		expect(body).toContain('pnpm --dir packages/whatsapp-bot floor');
 		expect(body).toMatch(/Pairing is a handoff/);
 		expect(body).toMatch(/never stop the Telegram bot to test WhatsApp/);

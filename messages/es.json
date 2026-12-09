@@ -526,5 +526,8 @@
   "browserCloneHint": "Clonando tu perfil de Chrome más reciente…",
   "browserCloneFallback": "No se pudo clonar tu perfil — se abre un glass limpio en su lugar",
   "tryAgain": "Reintentar",
-  "scheduledBadge": "SCH"
+  "scheduledBadge": "SCH",
+"birthBadge": "bot",
+"birthBadgeTelegram": "nacido por el bot de Telegram",
+"birthBadgeWhatsApp": "nacido por el bot de WhatsApp"
 }

@@ -20,9 +20,9 @@ the browser" below cannot be followed as tools; that was so on this floor
 that day. Use `references/cdp-verification.md` (raw CDP) or the `glass-url`
 scripts, and say so. Real Chrome, the operator's logins, or a Chrome
 profile → `browse-url`. The three browser skills share this rule; sources:
-`dev/feature-contract-scenario/browser-driver-dispatch.md` (C3).
+`dev/features/browser-driver-dispatch.md` (C3).
 
-Companion KB: `dev/feature-contract-scenario/glass-browser-verification.md`
+Companion KB: `dev/features/glass-browser-verification.md`
 (the why and the wire: CDP, the :9515 in-process brain, the three doors).
 This skill is the DO-path.
 Reference (raw-CDP DO-path when the MCP tools cannot reach the glass —

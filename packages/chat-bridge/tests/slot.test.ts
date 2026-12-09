@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	assertBotIndex,
+	assertWhatsAppBotIndex,
+	WHATSAPP_BOTS_PER_FLOOR,
 	assertSlot,
 	BOT_SLOTS_PER_FLOOR,
 	peekSlotFromStamp,
@@ -71,17 +73,25 @@ describe('telegramPortForSlot / statusUrl — floor k owns 4k90 (ADR-0091 D1)', 
 	});
 });
 
-describe('whatsappPortForSlot / whatsappStatusUrl — floor k owns 4k91 (ADR-0098 D8)', () => {
-	it('4191 … 4991, one above the Telegram port', () => {
-		expect(whatsappPortForSlot(1)).toBe(4191);
-		expect(whatsappPortForSlot(9)).toBe(4991);
-		for (let k = 1; k <= 9; k++) expect(whatsappPortForSlot(k)).toBe(telegramPortForSlot(k) + 1);
+describe('whatsappPortForSlot(k, i) / whatsappStatusUrl — floor k owns the row 4k50 + i, seven per floor (ADR-0105 D2)', () => {
+	it('i = 0 → 4k50 (the bot whatsapp), i = 6 → 4k56; floor 1 → 4150 … 4156, floor 9 → 4950 … 4956', () => {
+		expect(WHATSAPP_BOTS_PER_FLOOR).toBe(7);
+		expect(whatsappPortForSlot(1, 0)).toBe(4150);
+		expect(whatsappPortForSlot(1, 6)).toBe(4156);
+		expect(whatsappPortForSlot(9, 0)).toBe(4950);
+		expect(whatsappPortForSlot(9, 6)).toBe(4956);
+		expect(Array.from({ length: WHATSAPP_BOTS_PER_FLOOR }, (_, i) => whatsappPortForSlot(1, i))).toEqual([4150, 4151, 4152, 4153, 4154, 4155, 4156]);
+		// i defaults to 0 — the bot `whatsapp` keeps a one-argument call
+		expect(whatsappPortForSlot(1)).toBe(4150);
 	});
 
-	it('whatsappStatusUrl is http://127.0.0.1:4k91/; slot 0 and 10 are rejected like Telegram', () => {
-		expect(whatsappStatusUrl(1)).toBe('http://127.0.0.1:4191/');
-		expect(whatsappStatusUrl(9)).toBe('http://127.0.0.1:4991/');
-		for (const bad of [0, 10, Number.NaN]) expect(() => whatsappPortForSlot(bad), String(bad)).toThrow(/1–9/);
+	it('whatsappStatusUrl is http://127.0.0.1:4k5i/; an eighth bot, slot 0 or 10, a negative or NaN index die loud', () => {
+		expect(whatsappStatusUrl(1)).toBe('http://127.0.0.1:4150/');
+		expect(whatsappStatusUrl(9, 6)).toBe('http://127.0.0.1:4956/');
+		expect(() => whatsappPortForSlot(1, 7)).toThrow(/bot index must be 0–6 \(got 7\) — the floor is full \(ADR-0105 D2\)/);
+		for (const bad of [0, 10, Number.NaN]) expect(() => whatsappPortForSlot(bad, 0), String(bad)).toThrow(/1–9/);
+		expect(() => whatsappPortForSlot(1, -1)).toThrow(/full/);
+		expect(() => whatsappPortForSlot(1, Number.NaN)).toThrow(/full/);
 	});
 });
 
@@ -106,12 +116,15 @@ describe('telegramPortForSlot(k, i) — the 4k90 band skips the +1 (ADR-0100 D2)
 		expect(assertBotIndex(6)).toBe(6);
 	});
 
-	it('WhatsApp keeps 4k91: no port of the Telegram band is ever WhatsApp’s', () => {
-		expect(whatsappPortForSlot(1)).toBe(4191);
-		expect(telegramPortForSlot(1, 0)).not.toBe(4191);
-		expect(telegramPortForSlot(1, 1)).not.toBe(4191);
+	it('WhatsApp has its own row: no port of the Telegram band is ever WhatsApp’s, for every slot and every pair of indices', () => {
+		expect(whatsappPortForSlot(1)).toBe(4150);
 		for (let k = 1; k <= 9; k++) {
-			for (let i = 0; i < BOT_SLOTS_PER_FLOOR; i++) expect(telegramPortForSlot(k, i), `${k}:${i}`).not.toBe(whatsappPortForSlot(k));
+			for (let i = 0; i < WHATSAPP_BOTS_PER_FLOOR; i++) {
+				const wa = whatsappPortForSlot(k, i);
+				for (let j = 0; j < BOT_SLOTS_PER_FLOOR; j++) expect(telegramPortForSlot(k, j), `${k}:${i} vs ${j}`).not.toBe(wa);
+				// the test band (4k74 / 4k75 = the UI ports), the host port (4k80) and the old single WhatsApp port (4k91) stay clear
+				expect(String(wa).slice(-2)).not.toMatch(/^(74|75|80|91)$/);
+			}
 		}
 	});
 });

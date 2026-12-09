@@ -46,6 +46,8 @@ import { acquireFloorLock, releaseFloorLock } from './lib/floor-lock.mjs';
 import { wireFloorTeardown } from './lib/floor-teardown.mjs';
 import { sweepOrphans } from './lib/floor-sweep.mjs';
 import { ensureTelegramBot, startTelegramBot, parseTg } from './lib/telegram-door.mjs';
+// ADR-0107: the WhatsApp face of the same door — --wa[=<name>].
+import { ensureWhatsAppBot, startWhatsAppBots, parseWa } from './lib/whatsapp-door.mjs';
 import { applySlotSugar } from './lib/slot-sugar.mjs';
 import { isDevFloorAlive, devFloorPid, floorCommand, readFloorEnv } from './lib/dev-floor-procs.mjs';
 import { dsiConfigPath, ensureDsiConfig, setDshAuthToken } from './lib/dsi-config.mjs';
@@ -103,6 +105,15 @@ const USAGE = [
 	'              Reads telegram.bots[] in ~/.dsi/settings.yaml — invalid → one',
 	'              warning, no bot. --tg=<name> for an undeclared name → one',
 	'              line naming the declared bots, nothing started',
+	'      --wa[=<name>]',
+	'              start every declared WhatsApp bot (or just <name>) once the',
+	'              page answers (ADR-0107 D2/D3); installs the bot package',
+	'              (@deepseek-insight/whatsapp-bot) when it is missing. Reads',
+	'              whatsapp.bots[] in ~/.dsi/settings.yaml — invalid → one',
+	'              warning, no bot. A bot that is not paired yet is PAIRED, one',
+	'              per run, and the terminal says where its QR is; the others',
+	'              are named. --wa=<name> for an undeclared name → one line',
+	'              naming the declared bots, nothing started',
 	'      --plugin <add|remove> <pkg> [--profile <p>]',
 	'              run the dsh plugin command, then bounce the floor:',
 	'              killOrphans + token re-sync + re-serve (The Plugin Rack',
@@ -212,6 +223,9 @@ if (command === 'dsh') {
 		// anything boots (so the operator watches the install); start after the
 		// page answers. The flag is parsed HERE, in the door's own parseTg.
 		const tg = parseTg(rest);
+		// ADR-0107 D2–D4: --wa is the second face of the same door — parsed here,
+		// installed before anything boots, started after the page answers.
+		const wa = parseWa(rest);
 		// The Glass Browser (ADR-0029 D7, amendment A6 D7c): --playwright-mcp
 		// opts ANY floor into the in-process MCP brain — a dsi-side flag,
 		// stripped before the host spawn (dsh web would refuse it) and carried
@@ -227,6 +241,7 @@ if (command === 'dsh') {
 		if (withZai) addZaiProvider();
 		if (withOv) runOvPlugin();
 		if (tg.flag) ensureTelegramBot();
+		if (wa.flag) ensureWhatsAppBot();
 		runSkillsMirror();
 		applyDshPathSugar();
 		applyDshVersionSugar();
@@ -249,7 +264,7 @@ if (command === 'dsh') {
 		// DSI_SLOT (ADR-0094 D1): fill the floor's three ports from one digit —
 		// after the mode is known (build → 5k74, dev → 5k75), before the pair reads them.
 		if (!applySlotSugar(mode)) process.exit(64);
-		runSyncedPair(hostArgs, mode, inspectExecArgv, { playwrightMcp: withPlaywrightMcp, telegram: tg.flag, telegramOnly: tg.only });
+		runSyncedPair(hostArgs, mode, inspectExecArgv, { playwrightMcp: withPlaywrightMcp, telegram: tg.flag, telegramOnly: tg.only, whatsapp: wa.flag, whatsappOnly: wa.only });
 	} else if (flag === '--plugin' || flag === '--plugin-restart') {
 		// The Plugin Rack ADR (2026-09-27, D3/D5): the dsh CLI is the writer,
 		// dsi owns the bounce. Install/remove delegates to the launcher rule
@@ -549,6 +564,11 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 	if (opts.telegram === true) {
 		void waitPortListening(uiPort, 60_000).then((up) => startTelegramBot({ uiPort, pageUp: up, only: opts.telegramOnly }));
 	}
+	// ADR-0107 D2/D3: the WhatsApp face follows the page the same way — after
+	// the Telegram door, so a pairing QR is the last thing printed.
+	if (opts.whatsapp === true) {
+		void waitPortListening(uiPort, 60_000).then((up) => startWhatsAppBots({ uiPort, pageUp: up, only: opts.whatsappOnly }));
+	}
 	// ADR-0082 D1 (The Loud Floor): every child exit SPEAKS — role, pid,
 	// exit code or signal — before the sibling dies; our own signal forward
 	// speaks too. The lock releases via the process 'exit' handler above.
@@ -776,6 +796,7 @@ if (command === 'web') {
 	const withDev = rest.includes('--dev');
 	const withOv = rest.includes('--ov');
 	const tg = parseTg(rest);
+	const wa = parseWa(rest); // ADR-0107: the second face of the same door
 	const tokenIdx = rest.indexOf('--token');
 	let token;
 	if (tokenIdx !== -1) {
@@ -787,6 +808,7 @@ if (command === 'web') {
 	}
 	const unknown = rest.filter((arg, i) =>
 		arg !== '--zai' && arg !== '--ov' && arg !== '--dev' && arg !== '--tg' && !arg.startsWith('--tg=')
+			&& arg !== '--wa' && !arg.startsWith('--wa=')
 		&& arg !== '--token' && !(tokenIdx !== -1 && i === tokenIdx + 1)
 	);
 	if (unknown.length > 0) {
@@ -797,6 +819,7 @@ if (command === 'web') {
 	if (withZai) addZaiProvider();
 	if (withOv) runOvPlugin();
 	if (tg.flag) ensureTelegramBot();
+	if (wa.flag) ensureWhatsAppBot();
 	if (!applySlotSugar(withDev ? 'pair' : 'build')) process.exit(64);
 	if (token !== undefined) setDshAuthToken(token);
 	runSkillsMirror();
@@ -805,6 +828,11 @@ if (command === 'web') {
 	if (tg.flag) {
 		const uiPort = process.env.DSI_PORT ?? (withDev ? '5175' : '5174');
 		void waitPortListening(Number(uiPort), 60_000).then((up) => startTelegramBot({ uiPort, pageUp: up, only: tg.only }));
+	}
+	// ADR-0107 D2/D3: same contract for the WhatsApp face — it follows the page.
+	if (wa.flag) {
+		const uiPort = process.env.DSI_PORT ?? (withDev ? '5175' : '5174');
+		void waitPortListening(Number(uiPort), 60_000).then((up) => startWhatsAppBots({ uiPort, pageUp: up, only: wa.only }));
 	}
 	// Same browser-follows-the-UI contract as the pair (runSyncedPair): open
 	// the default browser at the serving port — --dev's Vite server takes

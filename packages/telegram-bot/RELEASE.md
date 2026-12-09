@@ -1,5 +1,13 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.5.0
+
+2026-12-10 — **diagrams as pictures, the coder door, the armed turn** (ADR-0103, ADR-0104, ADR-0106). Publish is **operator-gated** — never run from an agent turn. Stale on npm: the commits below landed after the `telegram-bot-v0.4.0` tag with the version left unchanged.
+
+- **Mermaid replies as pictures, made by the local Chrome** (ADR-0103 D5-D9, `d0ff2da5`, `54cf1158`) — the bot sees the diagrams in a reply, reports them, and sends each as a photo; a picture no longer waits ~5 s for Chrome to close (`b61fc0b9`).
+- **`/new --coder`** (ADR-0104 D5, `16f4c8bc`) — a new session built from the `coder` preset, as on the WhatsApp door.
+- **The Armed Turn** (ADR-0106, `d648934c`) — the door reads the ledger baseline before the prompt and passes it as `since`; one never-started line, never "no reply text". Phone-proven on the operator's Telegram (ADR-0106 Accepted).
+
 ## 0.4.0
 
 2026-12-07 — **groups, names and the turn watcher** (ADR-0100 D5 + D1/D2 amendment, ADR-0101 D7). Publish is **operator-gated** — never run from an agent turn.

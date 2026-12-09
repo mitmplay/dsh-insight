@@ -15,7 +15,7 @@ bytes paint their desk tab.
 The session's write token is a baton with ONE holder. Every rule below
 instantiates it (ADR The Surviving Shell 2026-09-24 + amendments
 2026-11-04; ADR-0079 The Baton Facet 2026-11-23; mechanics:
-`dev/feature-contract-scenario/terminal-driving.md`). Each law is stated
+`dev/features/terminal-driving.md`). Each law is stated
 once — the steps and the checklist only point back at it.
 
 1. **READ before you take.** `GET /api/terminal` is token-free and lists
@@ -241,7 +241,7 @@ Peek NEVER: reattaches, writes bytes, mints or accepts a token. If the
 operator then says "drive it", that is the word — Step 1.
 
 The skill is the DO-path. The WHY and the CONTRACT live in the KB note
-`dev/feature-contract-scenario/terminal-driving.md`; the decisions in ADR
+`dev/features/terminal-driving.md`; the decisions in ADR
 The Surviving Shell (lease + auto-heal) and ADR-0079 The Baton Facet
 (facet + label + release). Each law once, one helper, one pace — on purpose.
 <!-- RCA: AI-Research/YT-Research/2026-06-22 - Why Long Instructions Make AI Dumber - Attention Degradation Science.md -->

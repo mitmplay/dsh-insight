@@ -29,12 +29,15 @@ import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow } fro
 import { peekSlotFromStamp } from '@deepseek-insight/chat-bridge/slot.ts';
 import { startStatusListener, type BotStatus } from '@deepseek-insight/chat-bridge/status-listener.ts';
 import { createTurnWatcher, reverseLookup, type TurnWatcher } from '@deepseek-insight/chat-bridge/turn-watcher.ts';
+import { LEDGER_HEAD } from '@deepseek-insight/chat-bridge/turn-loop.ts';
 
 import { menuCommands, unknownCommandHint } from './commands.ts';
 import { routeGroupMessage, type Peer } from './mention.ts';
 
-import { splitMessage, streamReply, type TelegramOut } from './reply-stream.ts';
-import { createTelegramOut } from './telegram-out.ts';
+import { mermaidSources } from './markdown-telegram.ts';
+import { renderMermaidImage } from './mermaid-image.ts';
+import { splitMessage, streamReply, type StreamReplyOptions, type TelegramOut } from './reply-stream.ts';
+import { createTelegramOut, describeError } from './telegram-out.ts';
 
 /**
  * The telegram: section of ~/.dsi/settings.yaml. `bots` is every declared bot
@@ -170,6 +173,10 @@ export interface BotDeps {
 	load: TelegramMediaLoader;
 	/** Seam for tests; defaults to streamReply. */
 	stream?: typeof streamReply;
+	/** The diagram picture maker (ADR-0103 D6); defaults to the real Chrome render. */
+	renderImage?: typeof renderMermaidImage;
+	/** One line per failure (ADR-0103 D7); defaults to console.error. */
+	log?: (line: string) => void;
 	/** Group routing (ADR-0100 D5): my Telegram username and every other declared bot's. Absent → groups behave as before. */
 	group?: { me: string; peers: string[] };
 	/**
@@ -220,12 +227,23 @@ function busyLine(err: unknown): string | null {
 
 /**
  * A new session for this chat's cwd, built from THIS bot's blueprint when it
- * names one (ADR-0100 D3). No preset → the one-argument call, byte-identical
- * to before.
+ * names one (ADR-0100 D3). `presetOverride` is `/new --coder`'s one-session
+ * blueprint (ADR-0104 D5). Every create says which door it was born through
+ * (ADR-0104 D1) — the door is attributed, never read from the preset.
  */
-async function newSession(deps: BotDeps, cwd: string): Promise<string> {
-	const preset = deps.settings.agentPreset;
-	return (await (preset === undefined ? deps.client.createSession(cwd) : deps.client.createSession(cwd, preset))).sessionId;
+async function newSession(deps: BotDeps, cwd: string, presetOverride?: string): Promise<string> {
+	const preset = presetOverride ?? deps.settings.agentPreset;
+	return (await deps.client.createSession(cwd, preset, 'telegram')).sessionId;
+}
+
+/** `/new [--coder]` (ADR-0104 D5): the preset for THIS session, or a usage line and no create. */
+export const NEW_USAGE = 'usage: /new [--coder]';
+export const CODER_PRESET = 'bot-coder';
+
+export function parseNewArg(arg: string): { preset: string | undefined } | { usage: string } {
+	if (arg.length === 0) return { preset: undefined };
+	if (arg === '--coder') return { preset: CODER_PRESET };
+	return { usage: NEW_USAGE };
 }
 
 /** Build the /N payload for the first pending QUESTION: its Nth option's label. */
@@ -267,6 +285,49 @@ export function matchSkill(skills: readonly DsiSkillRow[], name: string): DsiSki
 }
 
 /**
+ * Diagram pictures for one reply (ADR-0103 D5/D6/D7). The `beforeFinal` hook
+ * renders every mermaid source of the FINAL text (never a streamed edit) and
+ * answers whether the text may point at pictures: only when ALL of them
+ * rendered — all-or-nothing, so a pointer can never dangle. A failed diagram
+ * logs exactly one line and its source stays in the text. The PNGs are kept
+ * and sent after the stream resolves, in document order.
+ */
+export function diagramPictures(deps: Pick<BotDeps, 'out' | 'renderImage' | 'log'>): {
+	beforeFinal: NonNullable<StreamReplyOptions['beforeFinal']>;
+	send: () => Promise<void>;
+} {
+	const render = deps.renderImage ?? renderMermaidImage;
+	const log = deps.log ?? console.error;
+	const pictures: Uint8Array[] = [];
+	return {
+		beforeFinal: async (finalText) => {
+			const sources = mermaidSources(finalText);
+			if (sources.length === 0) return { picturePointers: false };
+			let rendered = 0;
+			for (const source of sources) {
+				try {
+					pictures.push(await render(source));
+					rendered += 1;
+				} catch (err) {
+					log(`[telegram-bot] diagram not rendered, source sent as text (${describeError(err)})`);
+				}
+			}
+			return { picturePointers: rendered === sources.length };
+		},
+		send: async () => {
+			for (const png of pictures) {
+				try {
+					await deps.out.sendPhoto(png);
+				} catch (err) {
+					// ADR-0097's never-fail-a-turn rule: the text is already delivered.
+					log(`[telegram-bot] diagram picture not sent (${describeError(err)})`);
+				}
+			}
+		}
+	};
+}
+
+/**
  * The prompt tail the plain-prompt path and a skill run share: prompt → busy line → stream
  * (ADR-0090 D6 / ADR-0092 D6). ADR-0101 D7: the session is OWNED from just before the prompt
  * until the stream ends (released in `finally` — a refused busy prompt or a thrown stream
@@ -278,7 +339,11 @@ async function promptAndStream(
 	input: Parameters<DsiClient['prompt']>[1]
 ): Promise<void> {
 	deps.ownership?.claim(sessionId);
+	const log = deps.log ?? console.error;
 	try {
+		// ADR-0106 D1: a receipt is not a start. The baseline is the ledger's position BEFORE the
+		// prompt, so the turn loop reads only what this prompt causes — never an earlier answer.
+		const since = (await deps.client.events(sessionId, LEDGER_HEAD)).lastSeq;
 		try {
 			await deps.client.prompt(sessionId, input);
 		} catch (err) {
@@ -289,7 +354,9 @@ async function promptAndStream(
 			}
 			throw err;
 		}
-		await (deps.stream ?? streamReply)({ client: deps.client, sessionId, out: deps.out });
+		const pictures = diagramPictures(deps);
+		await (deps.stream ?? streamReply)({ client: deps.client, sessionId, since, out: deps.out, beforeFinal: pictures.beforeFinal, log: (line) => log(line) });
+		await pictures.send();
 	} finally {
 		deps.ownership?.release(sessionId);
 	}
@@ -310,19 +377,48 @@ export function mappedSessions(map: ChatMap, ownership: TurnOwnership): Array<{ 
  * my mapped sessions is streamed — with the ordinary strategy — to EVERY chat mapped to that
  * session (two chats → both; V1 accepts). Re-reads the map per turn, so /new between turns is honoured.
  */
+/**
+ * Where a FOREIGN turn begins (ADR-0106 D1 for the watcher; the operator's decision of 2026-12-09). The
+ * watcher never prompted, so it holds no baseline from before the prompt. The turn's own first line is
+ * its `turn-lifecycle start` (both RCA ledgers; confirmed on the wire), so the baseline is the line before
+ * the LATEST start. No start in the ledger → undefined, and runTurn falls back to its entry-time read.
+ */
+export async function foreignTurnBaseline(client: Pick<DsiClient, 'events'>, sessionId: string): Promise<number | undefined> {
+	try {
+		const { entries } = await client.events(sessionId, -1);
+		for (let i = entries.length - 1; i >= 0; i--) {
+			const e = entries[i];
+			if (!e || e['kind'] !== 'turn-lifecycle' || e['phase'] !== 'start') continue;
+			const seq = e['seq'];
+			if (typeof seq === 'number') return seq - 1;
+		}
+	} catch {
+		// an unreadable ledger leaves runTurn its own fallback
+	}
+	return undefined;
+}
+
 export function foreignTurnStrategy(deps: {
 	client: Pick<DsiClient, 'turn' | 'events'>;
 	map: ChatMap;
 	stream?: typeof streamReply;
 	makeOut: (chatId: number) => TelegramOut;
 	log?: (line: string) => void;
+	/** The diagram picture maker (ADR-0103 D6); defaults to the real Chrome render. */
+	renderImage?: typeof renderMermaidImage;
 }): (sessionId: string) => Promise<void> {
 	const stream = deps.stream ?? streamReply;
 	const log = deps.log ?? console.error;
 	return async (sessionId) => {
+		// ONE baseline per announcement, read before the first chat's stream: the second chat of a
+		// session attaches after the turn has ended and must read the same delta as the first.
+		const since = await foreignTurnBaseline(deps.client, sessionId);
 		for (const chatId of reverseLookup(deps.map, sessionId)) {
 			try {
-				await stream({ client: deps.client, sessionId, out: deps.makeOut(chatId) });
+				const out = deps.makeOut(chatId);
+				const pictures = diagramPictures({ out, log, ...(deps.renderImage ? { renderImage: deps.renderImage } : {}) });
+				await stream({ client: deps.client, sessionId, ...(since === undefined ? {} : { since }), out, beforeFinal: pictures.beforeFinal });
+				await pictures.send();
 			} catch (err) {
 				log(`[telegram-bot] streaming a foreign turn on ${sessionId} to chat ${chatId} failed: ${err instanceof Error ? err.message : String(err)}`);
 			}
@@ -439,7 +535,12 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 				await replyText(deps, `chat id: ${deps.chatId}\nuser id: ${update.from.id}`);
 				return;
 			case '/new': {
-				const sessionId = await newSession(deps, rec.cwd);
+				const parsed = parseNewArg(arg);
+				if ('usage' in parsed) {
+					await replyText(deps, parsed.usage);
+					return;
+				}
+				const sessionId = await newSession(deps, rec.cwd, parsed.preset);
 				setSession(map, deps.chatId, sessionId);
 				deps.save(map);
 				await replyText(deps, `new session in ${rec.cwd}`);

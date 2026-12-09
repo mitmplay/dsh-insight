@@ -922,7 +922,8 @@ describe('dsh-connection — RPC forwards', () => {
 				workspace: null,
 				turns: null, // no sessionStats on the row — absent-tolerant
 				parentSessionId: null, // no lineage on the row (2026-08-27 lockstep)
-				origin: null
+ 				origin: null,
+ 				birthDoor: null // no birth registry entry (ADR-0104 lockstep)
 			}
 		]);
 	});

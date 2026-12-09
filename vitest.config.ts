@@ -52,7 +52,11 @@ const serverOnlyTestFiles = [
 	// Telegram Bridge (ADR-0090) W1: bridge guard + the two guarded routes.
 	'tests/unit/telegram-config.test.ts',
 	'tests/unit/bridge-guard.test.ts',
-	'tests/unit/bridge-routes.test.ts'
+	'tests/unit/bridge-routes.test.ts',
+	// The Birth Mark (ADR-0104) W1: registry, the create route's door, the list join.
+	'tests/unit/server/birth-registry.test.ts',
+	'tests/unit/server/sessions-route-door.test.ts',
+	'tests/unit/server/session-directory-birth.test.ts'
 ];
 
 // Vitest 4 inline test.projects entries do NOT inherit the root vite

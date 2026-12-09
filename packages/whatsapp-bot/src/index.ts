@@ -13,18 +13,21 @@ import YAML from 'yaml';
 
 import { get, loadChatMap, saveChatMap, setCwd, setSession, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
 import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow, type PromptImagePart } from '@deepseek-insight/chat-bridge/dsi-client.ts';
-import { NO_REPLY, runTurn } from '@deepseek-insight/chat-bridge/turn-loop.ts';
-import { peekSlotFromStamp } from '@deepseek-insight/chat-bridge/slot.ts';
+import { ARM_TIMEOUT_MS, LEDGER_HEAD, NO_REPLY, runTurn } from '@deepseek-insight/chat-bridge/turn-loop.ts';
+import { httpGet, parseStatusBody } from '@deepseek-insight/chat-bridge/floor-plan.ts';
+import { readWhatsAppBots, type WhatsAppBotSpec } from '@deepseek-insight/chat-bridge/bots-config.ts';
+import { peekSlotFromStamp, WHATSAPP_BOTS_PER_FLOOR, whatsappPortForSlot, whatsappStatusUrl } from '@deepseek-insight/chat-bridge/slot.ts';
 
 import { WHATSAPP_BOT_NAME } from './floor-cli.ts';
 import { startStatusListener, type BotStatus } from '@deepseek-insight/chat-bridge/status-listener.ts';
 
-import { authDirForSlot, moveAside, openAuth } from './auth.ts';
+import { authDirFor, authDirForSlot, moveAside, openAuth } from './auth.ts';
+import { guardDecision, siblingIndices, type SiblingNumber } from './number-guard.ts';
 import { composePrompt, landFiles, readInboundMedia, shapeInbound, type MediaDownloader } from './attachments.ts';
 import { renderWhatsAppChunks } from './markdown-whatsapp.ts';
 import type { PresenceHandle } from './presence.ts';
 import { createWhatsAppOut, type WhatsAppOut } from './whatsapp-out.ts';
-import { classify, unknownCommandHint } from './commands.ts';
+import { classify, parseNewArg, unknownCommandHint } from './commands.ts';
 import { onQr } from './qr.ts';
 import { startComposing } from './presence.ts';
 
@@ -41,32 +44,69 @@ export const PKG_VERSION: string = (() => {
 })();
 
 export interface WhatsAppSettings {
-	/** JIDs allowed to drive the floor (ADR-0098 D3). */
+	/** The bridge token — read from 'telegram.token', shared by both doors (ADR-0098 D3). */
+	token: string;
+	/** Every declared WhatsApp bot, in order (ADR-0105 D1): `whatsapp.bots[]`, or the flat block lifted into one bot `whatsapp`. */
+	bots: WhatsAppBotSpec[];
+}
+
+/** What the router needs of the bot it serves: the chosen bot's allow-list, groups flag, blueprint and cwd. */
+export interface BotSettings {
+	/** JIDs allowed to drive the floor (ADR-0098 D3) — normalised phone numbers, this bot's own list (ADR-0105 A6). */
 	allowJids: string[];
 	/** Whether allow-listed senders may talk to the bot inside a group they mention it in. */
 	allowGroups: boolean;
-	/** The bridge token — read from 'telegram.token', shared by both doors (ADR-0098 D3). */
-	token: string;
+	/** Optional blueprint its sessions are built from (ADR-0104 D3); undefined when absent or blank. */
+	agentPreset?: string;
+	/** Optional cwd every create of this bot uses instead of the chat map's (ADR-0105 A6); absent = the chat map's, as before. */
+	cwd?: string;
 }
 
-export const DEFAULT_SETTINGS_PATH = join(homedir(), '.dsi', 'settings.yaml');
-/** This bot's chat map — the path is the face's, the file format chat-bridge's (ADR-0098 D1). */
-export const CHAT_MAP_PATH = join(homedir(), '.dsi', 'whatsapp-chats.json'); // unchanged: a one-bot face's map is not renamed (ADR-0098 D4, BC-6)
+/** The die-loud DETAIL when this bot is started without `--bot <name>`; main() prefixes `[whatsapp-bot] not starting:`. */
+export const MISSING_BOT_LINE = '--bot <name> is required — the floor starts a bot as: node dist/index.js --bot <name> (declared in whatsapp.bots[])';
+export const MISSING_WHATSAPP_LINE = 'is missing the whatsapp: section — add it (see packages/whatsapp-bot/README.md)';
 
-/** The die-loud DETAIL when this bot is started without `--bot whatsapp`; main() prefixes `[whatsapp-bot] not starting:`. */
-export const MISSING_BOT_LINE = '--bot whatsapp is required — the floor starts this bot as: node dist/index.js --bot whatsapp';
+export const DEFAULT_SETTINGS_PATH = join(homedir(), '.dsi', 'settings.yaml');
+/**
+ * The chat map of bot `name` (ADR-0105 D3, keyed by NAME): the bot `whatsapp` keeps today's
+ * `~/.dsi/whatsapp-chats.json` character for character (ADR-0098 D4, BC-6); any other bot gets
+ * `~/.dsi/whatsapp-chats.<name>.json`. The path is the face's, the file format chat-bridge's (ADR-0098 D1).
+ */
+export function chatMapPathFor(name: string, home: string = homedir()): string {
+	return name === WHATSAPP_BOT_NAME ? join(home, '.dsi', 'whatsapp-chats.json') : join(home, '.dsi', `whatsapp-chats.${name}.json`);
+}
+/** The bot `whatsapp`'s map — the name every existing caller uses. */
+export const CHAT_MAP_PATH = chatMapPathFor(WHATSAPP_BOT_NAME);
+
+/** A bare flag (`--logout`) from the process argv: present → true. */
+export function flagFromArgv(argv: readonly string[], flag: string): boolean {
+	return argv.includes(flag);
+}
 
 /**
  * `--bot <name>` or `--bot=<name>` from the process argv (ADR-0100 D2 as amended). undefined when
  * absent; every other token is ignored — a bot started by hand with extra Node flags still boots.
  */
 export function botNameFromArgv(argv: readonly string[]): string | undefined {
+	return valueFlagFromArgv(argv, '--bot');
+}
+
+export function valueFlagFromArgv(argv: readonly string[], flag: string): string | undefined {
 	for (let i = 0; i < argv.length; i++) {
 		const a = argv[i]!;
-		if (a === '--bot') return argv[i + 1] ?? '';
-		if (a.startsWith('--bot=')) return a.slice('--bot='.length);
+		if (a === flag) return argv[i + 1] ?? '';
+		if (a.startsWith(flag + '=')) return a.slice(flag.length + 1);
 	}
 	return undefined;
+}
+
+/** The named bot and its index in the list (= its place in the port row, ADR-0105 D2); a name the list does not hold dies loud naming the declared ones. */
+export function selectWhatsAppBot(bots: readonly WhatsAppBotSpec[], name: string): { spec: WhatsAppBotSpec; index: number } {
+	const index = bots.findIndex((b) => b.name === name);
+	if (index < 0) {
+		throw new Error(`no bot named "${name}" — declared: ${bots.map((b) => b.name).join(', ')||'(none)'}`);
+	}
+	return { spec: bots[index]!, index };
 }
 /**
  * No default DSI_URL (ADR-0091 D3): the stamp names the floor — a bot without one is a bot guessing.
@@ -116,16 +156,17 @@ export function readWhatsAppSettings(path = DEFAULT_SETTINGS_PATH): WhatsAppSett
 	} catch {
 		doc = {};
 	}
-	const rec = (doc['whatsapp'] ?? {}) as Record<string, unknown>;
 	const telegram = (doc['telegram'] ?? {}) as Record<string, unknown>;
-	const jids = Array.isArray(rec['allowJids'])
-		? rec['allowJids'].flatMap((v) => (typeof v === 'string' && v.trim().length > 0 ? [v.trim()] : []))
-		: [];
 	return {
-		allowJids: normaliseAllowJids(jids),
-		allowGroups: rec['allowGroups'] === true,
-		token: typeof telegram['token'] === 'string' ? telegram['token'] : ''
+		token: typeof telegram['token'] === 'string' ? telegram['token'] : '',
+		bots: readWhatsAppBots(doc) // ADR-0105 D1: bots[] is authoritative; the flat block is the one bot `whatsapp`
 	};
+}
+
+/** The chosen bot as the router sees it: its own allow-list with bare phone numbers normalised (operator decision 2026-12-05). */
+export function botSettingsOf(spec: WhatsAppBotSpec): BotSettings {
+	const { name: _name, ...rest } = spec;
+	return { ...rest, allowJids: normaliseAllowJids(spec.allowJids) };
 }
 
 /** The Baileys-agnostic update shape 'routeUpdate' consumes (a subset of Baileys' WAMessage). */
@@ -143,7 +184,7 @@ export interface WaMessage {
 export type RouterClient = Pick<DsiClient, 'createSession' | 'prompt' | 'events' | 'respond' | 'cancel' | 'catalog' | 'turn' | 'file'>;
 
 export interface BotDeps {
-	settings: WhatsAppSettings;
+	settings: BotSettings;
 	client: RouterClient;
 	map: ChatMap;
 	save(map: ChatMap): void;
@@ -239,6 +280,9 @@ const quote = (msg: WaMessage) => ({ key: msg.key, ...(msg.message ? { message: 
  * prompt → busy line → composing presence → ONE final message (chunks, the first quoted) → presence off.
  */
 async function promptAndTurn(deps: BotDeps, msg: WaMessage, sessionId: string, input: Parameters<DsiClient['prompt']>[1]): Promise<RouteResult> {
+	// ADR-0106 D1: a receipt is not a start. The baseline is the ledger's position BEFORE the
+	// prompt, so the turn loop reads only what this prompt causes — never an earlier answer.
+	const since = (await deps.client.events(sessionId, LEDGER_HEAD)).lastSeq;
 	try {
 		await deps.client.prompt(sessionId, input);
 	} catch (err) {
@@ -252,16 +296,16 @@ async function promptAndTurn(deps: BotDeps, msg: WaMessage, sessionId: string, i
 	const presence = deps.startPresence?.() ?? { stop: () => {} };
 	try {
 		let chunks: string[] = [];
-		await (deps.run ?? runTurn)({
+		const outcome = await (deps.run ?? runTurn)({
 			client: deps.client,
 			sessionId,
+			since,
 			strategy: {
 				onStart: async () => {},
 				onText: async () => {}, // no edit loop on WhatsApp (D4): the typing presence is the live signal
 				onFinal: async (finalText) => {
 					if (finalText.length === 0) {
-						// nothing to say → nothing sent
-						deps.log?.(`${LOG_PREFIX} turn done: no reply text from ${sessionId}`);
+						// nothing to say → nothing sent (the log line is chosen by the outcome, below)
 						return;
 					}
 					chunks = renderWhatsAppChunks(finalText).map((c) => c.text);
@@ -272,6 +316,12 @@ async function promptAndTurn(deps: BotDeps, msg: WaMessage, sessionId: string, i
 			}
 			}
 		});
+		if (outcome?.outcome === 'never-started') {
+			// ADR-0106 D2: the turn never began — said plainly, never as "no reply text".
+			deps.log?.(`${LOG_PREFIX} the agent did not start within ${ARM_TIMEOUT_MS / 1000} s — nothing was sent from ${sessionId}`);
+		} else if (chunks.length === 0) {
+			deps.log?.(`${LOG_PREFIX} turn done: no reply text from ${sessionId}`);
+		}
 		return { action: 'turn', sessionId, chunks };
 	} finally {
 		presence.stop();
@@ -285,7 +335,7 @@ async function skillsCommand(deps: BotDeps, msg: WaMessage, arg: string): Promis
 	const rec = get(map, deps.chatId);
 	let sessionId = rec.sessionId;
 	if (sessionId === null) {
-		sessionId = (await client.createSession(rec.cwd)).sessionId;
+		sessionId = (await client.createSession(deps.settings.cwd ?? rec.cwd, deps.settings.agentPreset, 'whatsapp')).sessionId;
 		setSession(map, deps.chatId, sessionId);
 		deps.save(map);
 	}
@@ -323,7 +373,7 @@ async function skillsCommand(deps: BotDeps, msg: WaMessage, arg: string): Promis
 async function ensureSession(deps: BotDeps): Promise<string> {
 	const rec = get(deps.map, deps.chatId);
 	if (rec.sessionId !== null) return rec.sessionId;
-	const { sessionId } = await deps.client.createSession(rec.cwd);
+	const { sessionId } = await deps.client.createSession(deps.settings.cwd ?? rec.cwd, deps.settings.agentPreset, 'whatsapp');
 	setSession(deps.map, deps.chatId, sessionId);
 	deps.save(deps.map);
 	return sessionId;
@@ -386,10 +436,14 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 			case '/id':
 				return reply('chat id: ' + msg.key.remoteJid + '\nyour id: ' + sender);
 			case '/new': {
-				const { sessionId } = await client.createSession(rec.cwd);
+				// ADR-0104 D5 on this door (ADR-0105 D10): --coder builds THIS session from bot-coder; the map record stores no preset.
+				const parsed = parseNewArg(arg);
+				if ('usage' in parsed) return reply(parsed.usage);
+				const cwd = deps.settings.cwd ?? rec.cwd;
+				const { sessionId } = await client.createSession(cwd, parsed.preset ?? deps.settings.agentPreset, 'whatsapp');
 				setSession(map, deps.chatId, sessionId);
 				deps.save(map);
-				return reply(`new session in ${rec.cwd}`);
+				return reply(`new session in ${cwd}`);
 			}
 			case '/ws': {
 				if (arg.length === 0) return reply(`usage: /ws <path>  (current: ${rec.cwd})`);
@@ -461,6 +515,20 @@ export interface LifecycleDeps {
 	reconnect: (delayMs: number) => void;
 	exit: (code: number) => void;
 	authDir: string;
+	/** ADR-0105 D7: called on every 'open'; `first` is the first open of THIS process (the only one a later start's guard may kill). */
+	onOpen?: (ctx: { first: boolean }) => void | Promise<void>;
+	/** ADR-0105 D4: the pair window in ms — set only by the floor command's pair start; absent → today's behaviour, no window. */
+	pairWindowMs?: number;
+	/** Seam for the pair window's clock. */
+	now?: () => number;
+	/** Exit code of the logged-out branch: 1 when the SERVER logged us out, 0 for a --logout run (ADR-0105 D5). */
+	loggedOutExitCode?: number;
+}
+
+/** ADR-0105 D4: no scan inside the window → this line, exit 1. The bot stays declared and unpaired. */
+export function pairWindowElapsedLine(ms: number): string {
+	const minutes = Math.max(1, Math.round(ms / 60_000));
+	return LOG_PREFIX + ' no scan within ' + minutes + ' minute' + (minutes === 1 ? '' : 's') + ' — this bot is declared but not paired';
 }
 
 /** The 'connection.update' branches of PRD §3.6, as a pure state machine over injected effects. */
@@ -468,9 +536,30 @@ export function createLifecycle(deps: LifecycleDeps) {
 	let attempts = 0;
 	let version = 0;
 	let stopped = false;
+	let everOpened = false;
+	const startedAt = (deps.now ?? (() => Date.now()))();
 	return {
 		get version() {
 			return version;
+		},
+		/** ADR-0105 D7/D4: has this process ever opened the socket? */
+		get opened() {
+			return everOpened;
+		},
+		/** Is the pair window still running? false when none was given. */
+		inPairWindow(): boolean {
+			return deps.pairWindowMs !== undefined && (deps.now ?? (() => Date.now()))() - startedAt < deps.pairWindowMs;
+		},
+		/**
+		 * ADR-0105 D4: the window's timer fired. True when it ended the process (no open yet:
+		 * one line, exit 1); false when the bot had already opened, or when no window was given.
+		 */
+		pairWindowElapsed(): boolean {
+			if (deps.pairWindowMs === undefined || everOpened) return false;
+			stopped = true;
+			deps.log(pairWindowElapsedLine(deps.pairWindowMs));
+			deps.exit(1);
+			return true;
 		},
 		onConnectionUpdate(update: Partial<ConnectionState>): void {
 			if (update.qr) {
@@ -480,6 +569,9 @@ export function createLifecycle(deps: LifecycleDeps) {
 			if (update.connection === 'open') {
 				attempts = 0;
 				deps.log(LOG_PREFIX + ' connected — listening for messages');
+				const first = !everOpened;
+				everOpened = true;
+				Promise.resolve(deps.onOpen?.({ first })).catch((err: unknown) => deps.log(LOG_PREFIX + ' open handler failed: ' + (err instanceof Error ? err.message : String(err))));
 			}
 			if (update.connection === 'close') {
 				const code = disconnectCode(update.lastDisconnect?.error);
@@ -487,7 +579,7 @@ export function createLifecycle(deps: LifecycleDeps) {
 					stopped = true;
 					const moved = deps.moveAside(deps.authDir);
 					deps.log(LOG_PREFIX + ' logged out — credentials moved to ' + moved + '; scan the QR again to pair');
-					deps.exit(1);
+					deps.exit(deps.loggedOutExitCode ?? 1);
 					return;
 				}
 				attempts++;
@@ -529,34 +621,100 @@ export function baileysLogger(level: BaileysLogLevel = 'warn', log: (line: strin
 	return logger;
 }
 
+/** ADR-0105 D5: a --logout run that never opens the socket gives up after this long. */
+export const LOGOUT_TIMEOUT_MS = 30_000;
+export const LOGOUT_NOT_REACHED_LINE = '[whatsapp-bot] logout not reached — no connection within 30 s; the credential folder is untouched';
+
+/**
+ * The --logout watchdog (ADR-0105 D5), pure over a clock: `check(now)` ends the run with exit 2
+ * unless the socket opened first. The folder is never touched on this path.
+ */
+export function createLogoutGuard(deps: { startedAt: number; exit: (code: number) => void; log?: (line: string) => void; timeoutMs?: number }) {
+	let opened = false;
+	return {
+		opened: () => {
+			opened = true;
+		},
+		check: (now: number): boolean => {
+			if (opened || now - deps.startedAt < (deps.timeoutMs ?? LOGOUT_TIMEOUT_MS)) return false;
+			(deps.log ?? console.error)(LOGOUT_NOT_REACHED_LINE);
+			deps.exit(2);
+			return true;
+		}
+	};
+}
+
+/**
+ * ADR-0105 D7: ask the other status ports of this floor's row (1 s each; an error = absent)
+ * which number each sibling bot serves. Pure over an injected GET so the guard is testable.
+ */
+export async function siblingNumbersOnFloor(
+	slot: number,
+	myPort: number,
+	get: (url: string, timeoutMs: number) => Promise<{ status: number; text: string }> = httpGet
+): Promise<SiblingNumber[]> {
+	const myIndex = Array.from({ length: WHATSAPP_BOTS_PER_FLOOR }, (_, i) => i).find((i) => whatsappPortForSlot(slot, i) === myPort);
+	if (myIndex === undefined) return [];
+	const out: SiblingNumber[] = [];
+	for (const i of siblingIndices(myIndex, WHATSAPP_BOTS_PER_FLOOR)) {
+		try {
+			const res = await get(whatsappStatusUrl(slot, i), 1000);
+			const body = parseStatusBody(res.text);
+			if (body !== null && body.bot !== undefined) {
+				out.push({ bot: body.bot, number: typeof body.number === 'string' ? body.number : null });
+			}
+		} catch {
+			// absent
+		}
+	}
+	return out;
+}
+
+/** ADR-0105 D4: `DSI_WHATSAPP_PAIR_WINDOW_MS` → the window in ms (a positive integer); unset or junk → undefined (today's behaviour). */
+export function pairWindowMsFromEnv(value: string | undefined): number | undefined {
+	if (value === undefined || !/^\d+$/.test(value.trim())) return undefined;
+	const n = Number(value.trim());
+	return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+}
+
 /** Boot: clear error line + exit 1 on missing settings — no crash loop; the status listener answers before the socket exists. */
+
 export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> {
 	const log = (line: string): void => console.error(line);
-	// W1 (ADR-0100 D5′): this process is THE bot `whatsapp` — it must be started with `--bot whatsapp`.
-	// Dies loud only when --bot is absent or names another bot; unknown extra argv tokens are ignored (BC-8).
-	const botName = botNameFromArgv(process.argv.slice(2));
+	const argv = process.argv.slice(2);
+	// ADR-0100 D2 as amended / ADR-0105 D3: this process is ONE declared bot — it must be started with
+	// `--bot <name>`, and the name must be in the settings list. Extra unknown argv tokens are ignored (BC-8).
+	const botName = botNameFromArgv(argv);
 	if (botName === undefined) {
 		log(LOG_PREFIX + ' not starting: ' + MISSING_BOT_LINE);
 		process.exit(1);
 	}
-	if (botName !== WHATSAPP_BOT_NAME) {
-		log(LOG_PREFIX + ' not starting: --bot ' + botName + ' is not this face' + "'" + 's bot — this face declares one bot: --bot ' + WHATSAPP_BOT_NAME);
-		process.exit(1);
-	}
+	// ADR-0105 D5: `--logout` with `--bot <name>` logs this bot's device out and leaves — no status port, no messages.
+	const logoutRun = flagFromArgv(argv, '--logout');
 	const settingsPath = env['DSI_CONFIG_PATH'] ?? DEFAULT_SETTINGS_PATH;
 	const settings = readWhatsAppSettings(settingsPath);
-	const missing: string[] = [];
-	if (settings.token.length === 0) missing.push('telegram.token');
-	if (missing.length > 0) {
-		log(LOG_PREFIX + ' not starting: ' + settingsPath + ' is missing ' + missing.join(', ') + ' — add the whatsapp: section (see packages/whatsapp-bot/README.md)');
+	if (settings.token.length === 0) {
+		log(LOG_PREFIX + ' not starting: ' + settingsPath + ' is missing telegram.token — add the whatsapp: section (see packages/whatsapp-bot/README.md)');
 		process.exit(1);
 	}
+	if (settings.bots.length === 0) {
+		log(LOG_PREFIX + ' not starting: ' + settingsPath + ' ' + MISSING_WHATSAPP_LINE);
+		process.exit(1);
+	}
+	let spec: WhatsAppBotSpec;
+	try {
+		spec = selectWhatsAppBot(settings.bots, botName).spec;
+	} catch (err) {
+		log(LOG_PREFIX + ' not starting: --bot ' + botName + ': ' + (err instanceof Error ? err.message : String(err)) + ' — start it with a declared name, or add it with /dsi-whatsapp --pair --bot ' + botName);
+		process.exit(1);
+	}
+	const botSettings = botSettingsOf(spec);
 	// Pairing mode (ADR-0098 D3, Live-Verify finding 2026-12-05): the operator cannot know their JID
 	// before the first QR scan, so an empty allow-list must not block boot. In pairing mode /id
 	// answers anyone (the control matrix row); every other command and prompt is refused until the
 	// operator adds their JID and restarts.
-	if (settings.allowJids.length === 0) {
-		log(LOG_PREFIX + ' pairing mode: whatsapp.allowJids is empty — /id answers, everything else is refused; add your JID and restart');
+	if (!logoutRun && botSettings.allowJids.length === 0) {
+		log(LOG_PREFIX + ' pairing mode: bot ' + botName + ' has an empty allowJids — /id answers, everything else is refused; add your JID and restart');
 	}
 
 	const baseUrl = env['DSI_URL'];
@@ -575,36 +733,62 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 	}
 
 	const client = createDsiClient({ baseUrl, token: settings.token });
-	const map = loadChatMap(CHAT_MAP_PATH, 'whatsapp-bot');
-	const save = (m: ChatMap): void => saveChatMap(m, CHAT_MAP_PATH);
+	const chatMapPath = chatMapPathFor(botName); // ADR-0105 D3: keyed by the bot's NAME
+	const map = loadChatMap(chatMapPath, 'whatsapp-bot');
+	const save = (m: ChatMap): void => saveChatMap(m, chatMapPath);
 
 	// Identity endpoint first (ADR-0091 D2): the floor can find this bot the moment it exists —
 	// and, since ADR-0100 D2 as amended (W1), tell it by name: the status body carries `bot` on every face.
-	const statusBody: BotStatus & { bot: string } = { slot, pid: process.pid, upstream: baseUrl, startedAt: new Date().toISOString(), allowCount: settings.allowJids.length, bot: WHATSAPP_BOT_NAME };
+	// ADR-0105 D7: `number` is null until the socket opens — it arrives through setStatus.
+	const statusBody: BotStatus & { bot: string } = { slot, pid: process.pid, upstream: baseUrl, startedAt: new Date().toISOString(), allowCount: botSettings.allowJids.length, bot: botName, number: null };
 	const status = startStatusListener({
-		port: env['DSI_WHATSAPP_PORT'],
+		port: logoutRun ? 0 : env['DSI_WHATSAPP_PORT'], // a --logout run answers no port
 		logPrefix: 'whatsapp-bot',
 		status: statusBody
 	});
 	const statusLine = status.port === null ? 'status: off' : 'status: http://127.0.0.1:' + status.port + '/';
 
-	const authDir = authDirForSlot(slot);
+	const authDir = logoutRun && botName === WHATSAPP_BOT_NAME ? authDirForSlot(slot) : authDirFor(slot, botName); // ADR-0105 D3
 	const { state, saveCreds } = await openAuth(authDir);
 	const writeQr = onQr({ log, stdout: process.stdout });
 
 	let me: string | undefined;
+	// ADR-0105 D4: the pair window is set ONLY by the floor command's pair start.
+	const pairWindowMs = logoutRun ? undefined : pairWindowMsFromEnv(env['DSI_WHATSAPP_PAIR_WINDOW_MS']);
+	const logoutGuard = logoutRun ? createLogoutGuard({ startedAt: Date.now(), exit: (code) => process.exit(code), log }) : null;
 	const lifecycle = createLifecycle({
 		log,
-		onQr: writeQr,
+		onQr: logoutRun ? () => false : writeQr, // a logout run has no QR to show
 		moveAside,
 		exit: (code) => process.exit(code),
 		authDir,
+		...(logoutRun ? { loggedOutExitCode: 0 } : {}),
+		...(pairWindowMs !== undefined ? { pairWindowMs } : {}),
+		// ADR-0105 D7 — the number guard, at every open; it only ever ends the process on the first open of a
+		// start (or inside the pair window) — a reconnect is never killed (guardDecision).
+		onOpen: async ({ first }) => {
+			logoutGuard?.opened();
+			if (logoutRun) {
+				await currentSock?.logout(); // the logged-out branch then moves the folder aside and exits 0
+				return;
+			}
+			const siblings = await siblingNumbersOnFloor(slot, status.port ?? 0);
+			const decision = guardDecision(me, siblings, { first, inPairWindow: lifecycle.inPairWindow() });
+			if (decision.kind === 'refuse') {
+				log(LOG_PREFIX + ' ' + decision.line);
+				if (decision.moveAside) moveAside(authDir); // its OWN fresh credentials, never a sibling's
+				process.exit(1);
+				return;
+			}
+			status.setStatus({ number: decision.number });
+		},
 		// NOT unref'd: the bot's lifetime IS the socket's — an unref'd reconnect let the process exit 0 on its first drop.
 		reconnect: (delayMs) => {
 			setTimeout(() => void connect(), delayMs);
 		}
 	});
 
+	let currentSock: ReturnType<typeof makeWASocket> | undefined;
 	const connect = async (): Promise<void> => {
 		// printQRInTerminal is deliberately absent (BC-7): the QR reaches a terminal through qr.ts only.
 		// Client identity mirrors the production reference (OpenClaw session.ts:242 `['openclaw','cli',VERSION]`):
@@ -622,16 +806,17 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 			syncFullHistory: false, // a bridge does not drag the phone's history
 			markOnlineOnConnect: false
 		});
+		currentSock = sock; // ADR-0105 D5: the --logout run's onOpen logs THIS socket out
 		sock.ev.on('creds.update', () => void saveCreds().catch((err: unknown) => log(LOG_PREFIX + ' saveCreds failed: ' + (err instanceof Error ? err.message : String(err)))));
 		sock.ev.on('connection.update', (u) => {
 			lifecycle.onConnectionUpdate(u);
 			if (u.connection === 'open' && sock.user?.id) {
-				me = sock.user.id; // the mention a group message must carry (D3)
+				me = sock.user.id; // the mention a group message must carry (D3) — and the number the guard compares (ADR-0105 D7)
 				log(LOG_PREFIX + ' paired as ' + me);
 			}
 		});
 		sock.ev.on('messages.upsert', (batch) => {
-			if (batch.type !== 'notify') return;
+			if (logoutRun || batch.type !== 'notify') return; // a --logout run handles no message (ADR-0105 D5)
 			for (const m of batch.messages) {
 				const content = m.message as { conversation?: string; extendedTextMessage?: { text?: string; contextInfo?: { mentionedJid?: string[] } } } | undefined;
 				const text = content?.conversation ?? content?.extendedTextMessage?.text ?? '';
@@ -642,7 +827,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 				log(`${LOG_PREFIX} message from ${m.key.participant ?? chatId}${(m.key as { remoteJidAlt?: string }).remoteJidAlt ? ' (' + (m.key as { remoteJidAlt?: string }).remoteJidAlt + ')' : ''}${m.key.fromMe ? ' (fromMe)' : ''}: ${text.length > 0 ? JSON.stringify(text.slice(0, 60)) : '(media)'}`);
 				const out = createWhatsAppOut(sock, chatId, log);
 				const deps: BotDeps = {
-					settings,
+					settings: botSettings,
 					client,
 					map,
 					save,
@@ -661,7 +846,12 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 		});
 	};
 
-	console.log(LOG_PREFIX + ' bridging WhatsApp → ' + baseUrl + ' (slot ' + slot + '; bot: ' + WHATSAPP_BOT_NAME + '; auth: ' + authDir + '; chats: ' + CHAT_MAP_PATH + '; ' + statusLine + ')');
+	console.log(LOG_PREFIX + (logoutRun ? ' logging out' : ' bridging WhatsApp → ' + baseUrl) + ' (slot ' + slot + '; bot: ' + botName + '; auth: ' + authDir + '; chats: ' + chatMapPath + '; ' + statusLine + ')');
+	if (pairWindowMs !== undefined) {
+		// ADR-0105 D4: no scan inside the window → one line, exit 1; the entry stays and the bot shows unpaired.
+		setTimeout(() => lifecycle.pairWindowElapsed(), pairWindowMs);
+	}
+	if (logoutGuard) setTimeout(() => logoutGuard.check(Date.now()), LOGOUT_TIMEOUT_MS); // ADR-0105 D5: exit 2, folder untouched
 	await connect();
 }
 

@@ -8,10 +8,10 @@
  * over the visible limit splits into follow-up messages). No HTTP of its own —
  * everything goes through dsi-client.
  */
-import { latestAssistantText, NO_REPLY, runTurn } from '@deepseek-insight/chat-bridge/turn-loop.ts';
+import { ARM_TIMEOUT_MS, latestAssistantText, NO_REPLY, runTurn } from '@deepseek-insight/chat-bridge/turn-loop.ts';
 import type { DsiClient } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 
-import { renderTelegramChunks, TELEGRAM_CHUNK_VISIBLE_LIMIT } from './markdown-telegram.ts';
+import { mermaidSources, renderTelegramChunks, TELEGRAM_CHUNK_VISIBLE_LIMIT } from './markdown-telegram.ts';
 
 /** Telegram's edit budget: ~1 edit/s per message. */
 export const EDIT_THROTTLE_MS = 1_000;
@@ -30,6 +30,11 @@ export interface TelegramOut {
 	sendMessage(text: string, formatted?: TelegramFormatted): Promise<{ messageId: number }>;
 	/** Rejects with a grammY-shaped error ({error_code, parameters:{retry_after}}) on 429. */
 	editMessage(messageId: number, text: string, formatted?: TelegramFormatted): Promise<void>;
+	/**
+	 * A picture for this chat (ADR-0103 D8). The seam (`telegram-out.ts`) owns the
+	 * media call; reply-stream itself never sends one.
+	 */
+	sendPhoto(photo: Uint8Array): Promise<{ messageId: number }>;
 }
 
 export interface StreamReplyOptions {
@@ -42,12 +47,29 @@ export interface StreamReplyOptions {
 	throttleMs?: number;
 	/** Visible characters per chunk (ADR-0097 D2). */
 	limit?: number;
+	/**
+	 * ADR-0106 D1: the ledger's `lastSeq` read BEFORE the prompt, so the loop reads only this turn's
+	 * delta. Absent → runTurn reads its baseline at entry (the weaker fallback).
+	 */
+	since?: number;
+	/** One line when the turn never started (ADR-0106 D2); defaults to console.log. */
+	log?: (line: string) => void;
+	/**
+	 * Platform-neutral hook (ADR-0103 D5), awaited ONCE with the final text right
+	 * before the final chunks are built — never during the throttled edits. The
+	 * platform renders the reply's diagrams here and says whether the text may
+	 * point at pictures it will send after this call resolves. A function, not an
+	 * import: this file stays free of any platform's renderer.
+	 */
+	beforeFinal?: (finalText: string) => Promise<{ picturePointers: boolean }>;
 }
 
 export interface StreamReplyResult {
 	messageId: number;
 	/** The final html as delivered: first chunk in the edited message, the rest as follow-ups; `[NO_REPLY]` when nothing. */
 	chunks: string[];
+	/** Mermaid sources in the final text, document order, deduplicated — the platform decides what to do with them. */
+	diagrams: string[];
 }
 
 /** Split on the limit, preferring the last newline before the cut. */
@@ -126,9 +148,10 @@ export async function streamReply(opts: StreamReplyOptions): Promise<StreamReply
 		await edit(messageId, text, formatted);
 	}
 
-	await runTurn({
+	const turn = await runTurn({
 		client,
 		sessionId,
+		...(opts.since === undefined ? {} : { since: opts.since }),
 		now,
 		sleep,
 		strategy: {
@@ -143,7 +166,9 @@ export async function streamReply(opts: StreamReplyOptions): Promise<StreamReply
 				}
 			},
 			onFinal: async (finalText) => {
-				const chunks = finalText.length > 0 ? renderTelegramChunks(finalText, limit) : [];
+				const picturePointers =
+					finalText.length > 0 && opts.beforeFinal ? (await opts.beforeFinal(finalText)).picturePointers : false;
+				const chunks = finalText.length > 0 ? renderTelegramChunks(finalText, limit, { picturePointers }) : [];
 				if (chunks.length <= 1) {
 					const chunk = chunks[0];
 					if (!chunk) await finalEdit(NO_REPLY);
@@ -153,10 +178,19 @@ export async function streamReply(opts: StreamReplyOptions): Promise<StreamReply
 					if (first.html !== shownHtml) await finalEdit(first.text, { html: first.html });
 					for (const chunk of rest) await out.sendMessage(chunk.text, { html: chunk.html });
 				}
-				result = { messageId, chunks: chunks.length > 0 ? chunks.map((c) => c.html) : [NO_REPLY] };
+				result = {
+				messageId,
+				chunks: chunks.length > 0 ? chunks.map((c) => c.html) : [NO_REPLY],
+				diagrams: finalText.length > 0 ? mermaidSources(finalText) : []
+			};
 			}
 		}
 	});
+	if (turn.outcome === 'never-started') {
+		// ADR-0106 D2: the turn never began — said plainly. The placeholder above already shows NO_REPLY
+		// (the ADR's known give-up: this door's onFinal('') edits it).
+		(opts.log ?? console.log)(`[telegram-bot] the agent did not start within ${ARM_TIMEOUT_MS / 1000} s — the phone shows ${NO_REPLY} from ${sessionId}`);
+	}
 	if (!result) throw new Error('runTurn ended without a final text');
 	return result;
 }

@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 
-import { MISSING_DSI_URL_LINE, MISSING_SLOT_LINE, baileysLogger, createLifecycle, parseBaileysLogLevel } from '../src/index.ts';
+import { MISSING_DSI_URL_LINE, MISSING_SLOT_LINE, MISSING_WHATSAPP_LINE, LOGOUT_NOT_REACHED_LINE, baileysLogger, createLifecycle, createLogoutGuard, parseBaileysLogLevel, pairWindowElapsedLine, pairWindowMsFromEnv, siblingNumbersOnFloor } from '../src/index.ts';
+import { guardDecision } from '../src/number-guard.ts';
 
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -53,28 +54,40 @@ describe('boot — one clear line, exit 1, no crash loop (W2 2.5-T)', () => {
 		expect(r.stderr.trim().split('\n')).toHaveLength(1);
 		expect(r.stderr).toContain(MISSING_SLOT_LINE);
 	});
-	it('no --bot → exit 1, ONE line naming --bot whatsapp and the exact command, before settings are read (W1 of ADR-0100 D1/D2 as amended, BC-8)', () => {
+	it('no --bot → exit 1, ONE line naming --bot <name> and the exact command, before settings are read (ADR-0100 D2 as amended, BC-8; ADR-0105 D3)', () => {
 		const r = boot({ DSI_URL: 'http://127.0.0.1:5175' }, undefined, []);
 		expect(r.code).toBe(1);
 		expect(r.stderr.trim().split('\n')).toHaveLength(1);
-		expect(r.stderr.trim()).toBe('[whatsapp-bot] not starting: --bot whatsapp is required — the floor starts this bot as: node dist/index.js --bot whatsapp');
+		expect(r.stderr.trim()).toBe('[whatsapp-bot] not starting: --bot <name> is required — the floor starts a bot as: node dist/index.js --bot <name> (declared in whatsapp.bots[])');
 		expect(r.stdout).not.toMatch(/bridging/);
 	});
 
-	it('--bot ops → exit 1, ONE line naming the one bot this face declares; extra unknown argv tokens are ignored, never fatal', () => {
-		const r = boot({ DSI_URL: 'http://127.0.0.1:5175' }, undefined, ['--bot', 'ops']);
+	it('--bot ghost → exit 1, ONE line naming the declared bots and the fix (ADR-0105 D3); extra unknown argv tokens are ignored, never fatal', () => {
+		const r = boot({ DSI_URL: 'http://127.0.0.1:5175' }, undefined, ['--bot', 'ghost']);
 		expect(r.code).toBe(1);
 		expect(r.stderr.trim().split('\n')).toHaveLength(1);
-		expect(r.stderr.trim()).toMatch(/^\[whatsapp-bot\] not starting: --bot ops is not this face's bot — this face declares one bot: --bot whatsapp$/);
+		expect(r.stderr.trim()).toMatch(/^\[whatsapp-bot\] not starting: --bot ghost: no bot named "ghost" — declared: whatsapp — start it with a declared name, or add it with \/dsi-whatsapp --pair --bot ghost$/);
 		// a hand start with extra Node flags still boots past the guard (it dies later on a missing DSI_URL here, not on --bot)
 		const ok = boot({ DSI_URL: undefined }, undefined, ['--trace-warnings', '--bot=whatsapp']);
 		expect(ok.stderr).toContain(MISSING_DSI_URL_LINE);
 		expect(ok.stderr).not.toMatch(/--bot whatsapp is required/);
 	});
 
-	it('the boot log line names the bot: (slot N; bot: whatsapp; …) — source pin', () => {
+	it('a settings file with no whatsapp: section → ONE line naming it and the README (ADR-0105: an absent section is its own line)', () => {
+		const r = boot({ DSI_URL: 'http://127.0.0.1:5175' }, 'telegram:\n  token: t\n');
+		expect(r.code).toBe(1);
+		expect(r.stderr.trim().split('\n')).toHaveLength(1);
+		expect(r.stderr).toContain(MISSING_WHATSAPP_LINE);
+		expect(r.stderr).not.toContain('telegram.token');
+	});
+
+	it('the boot log line names THIS bot: (slot N; bot <name>; …) — source pin (ADR-0105 D3)', () => {
 		const src = readFileSync(join(pkgRoot, 'src/index.ts'), 'utf8');
-		expect(src).toContain("'; bot: ' + WHATSAPP_BOT_NAME + '; auth: '");
+		expect(src).toContain("'; bot: ' + botName + '; auth: '");
+		expect(src).toContain('authDirFor(slot, botName)'); // the credential folder is keyed by NAME
+		expect(src).not.toContain('loadChatMap(CHAT_MAP_PATH'); // the map is the bot's own, not the constant
+		expect(src).toContain('port: logoutRun ? 0 : env['); // a --logout run answers no status port
+		expect(src).toContain('if (logoutRun || batch.type'); // and handles no message
 	});
 });
 
@@ -156,5 +169,174 @@ describe('lifecycle — connection.update branches (PRD §3.6)', () => {
 		lc.onConnectionUpdate({ connection: 'close' });
 		expect(log.mock.calls[0]?.[0]).toMatch(/connection closed \(no reason\)/);
 		expect(reconnect).toHaveBeenCalledWith(1_000);
+	});
+});
+
+// ─── ADR-0105 The Second Number — W2 2.3-T: the pair window, the number guard, --logout ────
+const AUTH_DIR = '/h/.dsi/whatsapp-auth-1-sales';
+
+/** The lifecycle with spies, a movable clock, and — like main() — the number guard wired into onOpen. */
+function wired(
+	over: Partial<Parameters<typeof createLifecycle>[0]> = {},
+	guard: { me: string | undefined; siblings: { bot: string; number: string | null }[] } = { me: undefined, siblings: [] }
+) {
+	const log = vi.fn();
+	const onQr = vi.fn(() => true);
+	const moveAside = vi.fn((d: string) => d + '.logged-out-x');
+	const reconnect = vi.fn();
+	const exit = vi.fn();
+	const setStatus = vi.fn();
+	let t = 1_000;
+	const guardOnOpen = ({ first }: { first: boolean }): void => {
+			const d = guardDecision(guard.me, guard.siblings, { first, inPairWindow: life.inPairWindow() });
+			if (d.kind === 'refuse') {
+				log('[whatsapp-bot] ' + d.line);
+				if (d.moveAside) moveAside(AUTH_DIR); // its OWN folder
+				exit(1);
+				return;
+			}
+			setStatus({ number: d.number });
+	};
+	const { onOpen: custom, ...rest } = over;
+	const life = createLifecycle({
+		log, onQr, moveAside, reconnect, exit, authDir: AUTH_DIR, now: () => t, ...rest,
+		onOpen: custom ?? guardOnOpen
+	});
+	return { life, log, onQr, moveAside, reconnect, exit, setStatus, tick: (ms: number) => { t += ms; } };
+}
+
+const ME = '6281234:9@s.whatsapp.net';
+const CONFLICT = [{ bot: 'whatsapp', number: '6281234' }];
+const REFUSAL = '[whatsapp-bot] not pairing: bot whatsapp is already paired to 6281234 — one number is one bot (ADR-0105 D7)';
+
+describe('the pair window and the number guard at open (ADR-0105 D4/D7)', () => {
+	it('onOpen is called with first: true once, then first: false on a reconnect; `opened` flips', () => {
+		const onOpen = vi.fn();
+		const f = wired({ onOpen });
+		expect(f.life.opened).toBe(false);
+		f.life.onConnectionUpdate({ connection: 'open' });
+		f.life.onConnectionUpdate({ connection: 'open' });
+		expect(onOpen.mock.calls.map((c) => c[0])).toEqual([{ first: true }, { first: false }]);
+		expect(f.life.opened).toBe(true);
+		expect(f.exit).not.toHaveBeenCalled();
+	});
+
+	it('pair window given and no open before it ends → ONE line (declared but not paired), exit 1, the folder untouched; after an open the timer is a no-op; no window → nothing', () => {
+		const f = wired({ pairWindowMs: 180_000 });
+		expect(f.life.inPairWindow()).toBe(true);
+		f.tick(180_000);
+		expect(f.life.inPairWindow()).toBe(false);
+		expect(f.life.pairWindowElapsed()).toBe(true);
+		expect(f.exit).toHaveBeenCalledWith(1);
+		expect(f.log.mock.calls).toEqual([[pairWindowElapsedLine(180_000)]]);
+		expect(pairWindowElapsedLine(180_000)).toBe('[whatsapp-bot] no scan within 3 minutes — this bot is declared but not paired');
+		expect(pairWindowElapsedLine(60_000)).toBe('[whatsapp-bot] no scan within 1 minute — this bot is declared but not paired');
+		expect(f.moveAside).not.toHaveBeenCalled();
+
+		const g = wired({ pairWindowMs: 1000 });
+		g.life.onConnectionUpdate({ connection: 'open' });
+		g.tick(5000);
+		expect(g.life.pairWindowElapsed()).toBe(false);
+		const h = wired();
+		expect(h.life.inPairWindow()).toBe(false);
+		expect(h.life.pairWindowElapsed()).toBe(false);
+		expect(g.exit).not.toHaveBeenCalled();
+		expect(h.exit).not.toHaveBeenCalled();
+		expect(pairWindowMsFromEnv('180000')).toBe(180_000);
+		expect(pairWindowMsFromEnv(' 9000 ')).toBe(9000);
+		for (const junk of [undefined, '', '0', '-5', '1e3', 'abc', '1.5']) expect(pairWindowMsFromEnv(junk), String(junk)).toBeUndefined();
+	});
+
+	it('open with the SAME number as a sibling inside the pair window → the refusal line, moveAside ONCE on the bot\'s own folder, exit 1', () => {
+		const f = wired({ pairWindowMs: 180_000 }, { me: ME, siblings: CONFLICT });
+		f.life.onConnectionUpdate({ connection: 'open' });
+		expect(f.log.mock.calls.map((c) => c[0])).toContain(REFUSAL);
+		expect(f.moveAside).toHaveBeenCalledTimes(1);
+		expect(f.moveAside).toHaveBeenCalledWith(AUTH_DIR);
+		expect(f.exit).toHaveBeenCalledWith(1);
+		expect(f.setStatus).not.toHaveBeenCalled();
+	});
+
+	it('the same OUTSIDE the window (first open of a later start) → moveAside not called, exit 1; a second open (reconnect) with the conflicting sibling → no exit', () => {
+		const f = wired({}, { me: ME, siblings: CONFLICT });
+		f.life.onConnectionUpdate({ connection: 'open' });
+		expect(f.moveAside).not.toHaveBeenCalled();
+		expect(f.exit).toHaveBeenCalledTimes(1);
+		expect(f.exit).toHaveBeenCalledWith(1);
+		const g = wired({}, { me: ME, siblings: CONFLICT });
+		g.exit.mockClear();
+		g.log.mockClear();
+		g.life.onConnectionUpdate({ connection: 'open' }); // the first open of this process
+		g.life.onConnectionUpdate({ connection: 'open' }); // the reconnect
+		expect(g.exit).toHaveBeenCalledTimes(1); // only the first open ever ends the process
+	});
+
+	it('a DIFFERENT number → the status number is set to its digits and the bot stays up; no number yet → null', () => {
+		const f = wired({ pairWindowMs: 180_000 }, { me: '6285555:1@s.whatsapp.net', siblings: CONFLICT });
+		f.life.onConnectionUpdate({ connection: 'open' });
+		expect(f.setStatus).toHaveBeenCalledWith({ number: '6285555' });
+		expect(f.exit).not.toHaveBeenCalled();
+		const g = wired({}, { me: undefined, siblings: CONFLICT });
+		g.life.onConnectionUpdate({ connection: 'open' });
+		expect(g.setStatus).toHaveBeenCalledWith({ number: null });
+		expect(g.log.mock.calls.map((c) => c[0])).toContain('[whatsapp-bot] connected — listening for messages');
+	});
+});
+
+describe('siblingNumbersOnFloor — one GET per sibling port of the row; an error = absent (ADR-0105 D7)', () => {
+	it('a bot on 4151 asks 4150 and 4152 … 4156, never itself; reports bot + number; skips a foreign body and a refused port', async () => {
+		const asked: string[] = [];
+		const get = async (url: string) => {
+			asked.push(url);
+			if (url.endsWith(':4150/')) return { status: 200, text: JSON.stringify({ ok: true, slot: 1, pid: 7, upstream: 'u', startedAt: 'x', allowCount: 1, bot: 'whatsapp', number: '6281234' }) };
+			if (url.endsWith(':4152/')) return { status: 200, text: JSON.stringify({ ok: true, slot: 1, pid: 8, upstream: 'u', startedAt: 'x', allowCount: 1, bot: 'ops' }) }; // not paired: no number
+			if (url.endsWith(':4153/')) return { status: 200, text: 'hello' }; // foreign
+			throw new Error('ECONNREFUSED');
+		};
+		expect(await siblingNumbersOnFloor(1, 4151, get)).toEqual([{ bot: 'whatsapp', number: '6281234' }, { bot: 'ops', number: null }]);
+		expect(asked).toEqual(['http://127.0.0.1:4150/', 'http://127.0.0.1:4152/', 'http://127.0.0.1:4153/', 'http://127.0.0.1:4154/', 'http://127.0.0.1:4155/', 'http://127.0.0.1:4156/']);
+		const bot0: string[] = [];
+		await siblingNumbersOnFloor(1, 4150, async (url) => { bot0.push(url); throw new Error('x'); });
+		expect(bot0).toHaveLength(6);
+		expect(bot0[0]).toBe('http://127.0.0.1:4151/');
+		expect(await siblingNumbersOnFloor(1, 4999, async () => { throw new Error('x'); })).toEqual([]); // not a port of this row
+	});
+});
+
+describe('--logout — log the device out, let the logged-out branch move the folder aside, exit 0 (ADR-0105 D5)', () => {
+	it('open → the client\'s logout called once; close 401 → moveAside(authDir), exit 0, no reconnect', () => {
+		const f = wired(); // the default: a server-side logout exits 1
+		const logout = vi.fn(async () => {});
+		f.life.onConnectionUpdate({ connection: 'open' });
+		f.life.onConnectionUpdate({ connection: 'close', lastDisconnect: { error: { output: { statusCode: 401 } } } });
+		// the wiring of main(): onOpen calls sock.logout() in a logout run
+		const g = wired({ loggedOutExitCode: 0, onOpen: ({ first }) => { if (first) void logout(); } });
+		g.life.onConnectionUpdate({ connection: 'open' });
+		expect(logout).toHaveBeenCalledTimes(1);
+		g.life.onConnectionUpdate({ connection: 'open' });
+		expect(logout).toHaveBeenCalledTimes(1); // only the first open logs out
+		g.life.onConnectionUpdate({ connection: 'close', lastDisconnect: { error: { output: { statusCode: 401 } } } });
+		expect(g.moveAside).toHaveBeenCalledWith(AUTH_DIR);
+		expect(g.exit).toHaveBeenCalledWith(0);
+		expect(g.reconnect).not.toHaveBeenCalled();
+		expect(g.log.mock.calls.map((c) => c[0])).toContain('[whatsapp-bot] logged out — credentials moved to ' + AUTH_DIR + '.logged-out-x; scan the QR again to pair');
+		// the default exit code of the logged-out branch is still 1 (the server logged us out)
+		f.life.onConnectionUpdate({ connection: 'close', lastDisconnect: { error: { output: { statusCode: 401 } } } });
+		expect(f.exit).toHaveBeenCalledWith(1);
+	});
+
+	it('no connection within 30 s → the "logout not reached" line, exit 2; the folder is untouched; an opened run is never ended', () => {
+		const exit = vi.fn();
+		const log = vi.fn();
+		const g = createLogoutGuard({ startedAt: 1000, exit, log });
+		expect(g.check(30_999)).toBe(false);
+		expect(exit).not.toHaveBeenCalled();
+		expect(g.check(31_000)).toBe(true);
+		expect(exit).toHaveBeenCalledWith(2);
+		expect(log).toHaveBeenCalledWith(LOGOUT_NOT_REACHED_LINE);
+		expect(LOGOUT_NOT_REACHED_LINE).toContain('logout not reached');
+		const h = createLogoutGuard({ startedAt: 0, exit });
+		h.opened();
+		expect(h.check(60_000)).toBe(false);
 	});
 });

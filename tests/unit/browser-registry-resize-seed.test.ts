@@ -9,12 +9,27 @@
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { browserRegistry } from '$lib/server/browser/registry.js';
+import { state } from '$lib/server/browser/entry-state.js';
 
 const opened: string[] = [];
 
 afterAll(async () => {
-	for (const id of opened) await browserRegistry.close(id);
-});
+	// Teardown is not the subject: closeEntry's context.close() has no
+	// ceiling and was observed wedging on a headless glass after a resize
+	// (2026-12-09: the 10s default hook budget expired and failed the FILE
+	// on top of the real assertion). Bound every close; vitest's exit handlers
+	// reap whatever browser is left behind.
+	for (const id of opened) {
+		const t0 = Date.now();
+		const pid = state().entries.get(id)?.pid ?? null;
+		const closed = await Promise.race([
+			browserRegistry.close(id).then(() => true, () => false),
+			new Promise<false>((res) => setTimeout(() => res(false), 8_000))
+		]);
+		console.log('[teardown] close', id.slice(0, 8), closed ? 'ok' : 'WEDGED (pid killed)', (Date.now() - t0) + 'ms');
+		if (!closed && pid) { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } }
+	}
+}, 120_000);
 
 describe('browser registry — seed after resize (ADR-0041 D3)', () => {
 	it('a viewport POST on a silent static page repaints the ring (fresh frame or resize seed)', async () => {
@@ -59,6 +74,37 @@ describe('browser registry — seed after resize (ADR-0041 D3)', () => {
 			return null;
 		}
 
+		/** The active tab's page — the registry's own handle, read-only. */
+		function activePage(id: string): { evaluate: (e: string) => Promise<unknown> } {
+			const e = state().entries.get(id);
+			const h = e?.tabs.get(e.activeTargetId ?? '');
+			if (!h?.page) throw new Error('no active page handle for ' + id);
+			return h.page;
+		}
+
+		/** Frame size in CSS px. captureScreenshot answers in DEVICE pixels
+		 *  (2x on a Retina display, 1x on a 1080p one — whichever display macOS
+		 *  parks the window on decides), while the layout viewport is CSS px.
+		 *  Normalising by the page's own devicePixelRatio keeps the assertion
+		 *  about the REQUESTED size instead of about the display under the
+		 *  window (observed 2026-12-09: 1300x1600 received for a 650x800
+		 *  request — a correct surface, at 2x). */
+		async function frameCssSize(id: string, jpeg: string): Promise<{ w: number; h: number } | null> {
+			const dims = jpegSize(jpeg);
+			if (!dims) return null;
+			const dpr = Number(await activePage(id).evaluate('devicePixelRatio'));
+			const s = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+			return { w: Math.round(dims.w / s), h: Math.round(dims.h / s) };
+		}
+
+		/** The page's real layout viewport (CSS px) — the size the resize was
+		 *  supposed to hand the renderer. */
+		async function innerSize(id: string): Promise<{ w: number; h: number }> {
+			const v = (await activePage(id).evaluate('JSON.stringify([innerWidth, innerHeight])')) as string;
+			const [w, h] = JSON.parse(v) as [number, number];
+			return { w, h };
+		}
+
 		it('a HEADED height-GROW resize repaints at the REQUESTED size — the compositor surface must not stay stale', async () => {
 			// The off-screen window takes the new RENDERER size but macOS never
 			// reallocates the compositor surface: every screencast frame (even
@@ -71,7 +117,8 @@ describe('browser registry — seed after resize (ADR-0041 D3)', () => {
 			await browserRegistry.setViewport(info.id, 500, 700); // height GROW
 			const f = browserRegistry.relay(info.id).latestFrame();
 			expect(f).not.toBeNull();
-			const dims = jpegSize(f!.jpeg);
+			// CSS px (device px / devicePixelRatio) — see frameCssSize
+			const dims = await frameCssSize(info.id, f!.jpeg);
 			// Layout-scale zoom (ADR-0041 amendment): the frame is the LAYOUT
 			// viewport — box/zoom = 625x875 at the config scale 0.8 — and the
 			// mirror's contain-fit renders it at the panel's 500x700. The
@@ -79,6 +126,9 @@ describe('browser registry — seed after resize (ADR-0041 D3)', () => {
 			// comparing box-sized wants against lv-sized frames made the
 			// repair impossible under zoom != 1).
 			expect(dims).toEqual({ w: 625, h: 875 });
+			// the RENDERER took the requested size too — a frame is only truthful
+			// when the page behind it was really resized (not letterboxed)
+			expect(await innerSize(info.id)).toEqual({ w: 625, h: 875 });
 		}, 180_000);
 
 		it('a HEADED birth renders at the REQUESTED size - no chrome guess (BUG 2026-10-26c)', async () => {
@@ -90,11 +140,14 @@ describe('browser registry — seed after resize (ADR-0041 D3)', () => {
 			opened.push(info.id);
 			const f = browserRegistry.relay(info.id).latestFrame();
 			expect(f).not.toBeNull();
-			const dims = jpegSize(f!.jpeg);
+			// CSS px (device px / devicePixelRatio) — see frameCssSize
+			const dims = await frameCssSize(info.id, f!.jpeg);
 			// Layout-scale zoom (ADR-0041 amendment): the birth frame is the
 			// LAYOUT viewport — box/zoom = 650x800 at the config scale 0.8 —
 			// and the mirror's contain-fit renders it at the panel's 520x640.
 			expect(dims).toEqual({ w: 650, h: 800 });
+			// and the renderer agrees: the birth page itself is 520/0.8 x 640/0.8
+			expect(await innerSize(info.id)).toEqual({ w: 650, h: 800 });
 		}, 180_000);
 	});
 });

@@ -63,3 +63,73 @@ describe('auth — the credential directory (W2 2.2-T)', () => {
 		expect(renameSync).toHaveBeenCalledWith('/x/whatsapp-auth-1', '/x/whatsapp-auth-1.logged-out-1970-01-01T00-00-00-000Z');
 	});
 });
+
+// ─── ADR-0105 The Second Number — W2 2.1-T ────────────────────────────────────
+import { mkdirSync, writeFileSync } from 'node:fs';
+
+import { authDirFor, isRegistered } from '../src/auth.ts';
+
+describe('authDirFor — a credential folder per BOT, keyed by name (ADR-0105 D3)', () => {
+	it('the bot whatsapp keeps authDirForSlot character for character; another bot gets -<name>', () => {
+		for (const k of [1, 2, 9]) {
+			expect(authDirFor(k, 'whatsapp', '/home/op')).toBe(authDirForSlot(k, '/home/op'));
+			expect(authDirFor(k, 'whatsapp')).toBe(authDirForSlot(k));
+		}
+		expect(authDirFor(1, 'sales', '/home/op')).toBe('/home/op/.dsi/whatsapp-auth-1-sales');
+		expect(authDirFor(9, 'bot-2', '/home/op')).toBe('/home/op/.dsi/whatsapp-auth-9-bot-2');
+	});
+
+	it('a name that is not BOT_NAME_RE or a slot outside 1–9 throws; nothing is created', () => {
+		expect(() => authDirFor(1, 'Bad_Name', '/home/op')).toThrow(/bot name must match/);
+		expect(() => authDirFor(1, 'Sales', '/home/op')).toThrow(/bot name must match/);
+		expect(() => authDirFor(1, '../x', '/home/op')).toThrow(/bot name must match/);
+		expect(() => authDirFor(0, 'sales', '/home/op')).toThrow(/1–9/);
+		expect(() => authDirFor(10, 'whatsapp', '/home/op')).toThrow(/1–9/);
+	});
+});
+
+describe('isRegistered — whether a folder holds a pairing (ADR-0105 D6)', () => {
+	/** The FIELD LAYOUT of the real ~/.dsi/whatsapp-auth-1/creds.json of a live, paired bot (read 2026-12-09) — NO real keys. */
+	function registeredCreds(): Record<string, unknown> {
+		return {
+			registrationId: 90,
+			// the real file says registered: false while the bot is up and paired — Baileys flips it back after the open
+			registered: false,
+			me: { id: '628123456789:3@s.whatsapp.net', lid: 1234, name: 'op' },
+			noiseKey: { private: [1, 2], public: [1, 2] },
+			signedIdentityKey: { private: [3, 4], public: [3, 4] },
+			signedPreKey: { keyId: 1, publicKey: [5], signature: [6] },
+			nextPreKeyId: 813
+		};
+	}
+
+	it('the real shape (me.id set, a signed identity key present) → true, even with registered: false', () => {
+		const dir = join(tmp(), 'whatsapp-auth-1');
+		mkdirSync(dir);
+		writeFileSync(join(dir, 'creds.json'), JSON.stringify(registeredCreds()));
+		expect(isRegistered(dir)).toBe(true);
+	});
+
+	it('an empty dir → false; a file that is {} → false; a file with no me.id → false; junk → false; never a throw', () => {
+		const empty = join(tmp(), 'whatsapp-auth-1');
+		mkdirSync(empty);
+		expect(isRegistered(empty)).toBe(false); // no creds.json yet
+		writeFileSync(join(empty, 'creds.json'), '{}');
+		expect(isRegistered(empty)).toBe(false);
+		writeFileSync(join(empty, 'creds.json'), JSON.stringify({ ...registeredCreds(), me: {} }));
+		expect(isRegistered(empty)).toBe(false);
+		writeFileSync(join(empty, 'creds.json'), '{not json');
+		expect(isRegistered(empty)).toBe(false);
+		writeFileSync(join(empty, 'creds.json'), 'null');
+		expect(isRegistered(empty)).toBe(false);
+	});
+
+	it('a missing dir → false; the fs is a seam', () => {
+		expect(isRegistered('/nonexistent/whatsapp-auth-1-x')).toBe(false);
+		const existsSync = vi.fn(() => false);
+		const readFileSync = vi.fn();
+		expect(isRegistered('/x', { existsSync, readFileSync })).toBe(false);
+		expect(existsSync).toHaveBeenCalledWith('/x/creds.json');
+		expect(readFileSync).not.toHaveBeenCalled();
+	});
+});

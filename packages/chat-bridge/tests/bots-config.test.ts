@@ -4,7 +4,18 @@ import { readFileSync } from 'node:fs';
 
 import YAML from 'yaml';
 
-import { BotsConfigError, BOT_NAME_RE, chatMapPathFor, coerceIds, parseBots, selectBot, type BotSpec } from '../src/bots-config.ts';
+import {
+	BotsConfigError,
+	BOT_NAME_RE,
+	chatMapPathFor,
+	coerceIds,
+	parseBots,
+	readWhatsAppBots,
+	selectBot,
+	TELEGRAM_FACE_POLICY,
+	WHATSAPP_FACE_POLICY,
+	type BotSpec
+} from '../src/bots-config.ts';
 
 const SECRET = '12' + '3'.repeat(4) + ':AAH' + 'q'.repeat(30);
 
@@ -206,5 +217,68 @@ describe('BC-4 — bots-config is pure (ADR-0100 D1)', () => {
 		const plan = readFileSync(new URL('../src/floor-plan.ts', import.meta.url), 'utf8');
 		expect(plan).not.toMatch(/^import\b.*bots-config/m);
 		expect(plan).not.toMatch(/\bparseBots\b|\bcoerceIds\b|\bchatMapPathFor\b/);
+	});
+});
+
+// ─── ADR-0105 D1 — the WhatsApp list through the same reader rules ────────────
+describe('readWhatsAppBots — bots[] is authoritative; the flat block is ONE bot named whatsapp; no token exists (ADR-0105 D1)', () => {
+	const flat = { agentPreset: 'bot-ops', allowJids: ['6281211168915', '6281212123456'], allowGroups: false };
+
+	it('two entries → two specs in order, each with its own allow-list, groups flag, preset and cwd', () => {
+		const doc = { whatsapp: { bots: [
+			{ name: 'whatsapp', ...flat },
+			{ name: 'sales', allowJids: ['6281'], allowGroups: true, agentPreset: 'bot-coder', cwd: '/tmp/x' }
+		] } };
+		expect(readWhatsAppBots(doc)).toEqual([
+			{ name: 'whatsapp', allowJids: ['6281211168915', '6281212123456'], allowGroups: false, agentPreset: 'bot-ops' },
+			{ name: 'sales', allowJids: ['6281'], allowGroups: true, agentPreset: 'bot-coder', cwd: '/tmp/x' }
+		]);
+	});
+
+	it('a bad name throws naming BOT_NAME_RE; a duplicate name throws; a bots that is not a list throws', () => {
+		expect(() => readWhatsAppBots({ whatsapp: { bots: [{ name: 'Bad_Name' }] } })).toThrow(/whatsapp\.bots\[0\]: name must match \^\[a-z\]\[a-z0-9-\]\{0,31\}\$/);
+		expect(() => readWhatsAppBots({ whatsapp: { bots: [{ name: 'a' }, { name: 'a' }] } })).toThrow(/duplicate bot name "a" \(whatsapp\.bots\[0\] and whatsapp\.bots\[1\]\)/);
+		expect(() => readWhatsAppBots({ whatsapp: { bots: 'nope' } })).toThrow(/whatsapp\.bots must be a list \(got string\)/);
+	});
+
+	it('an entry with no allowJids → [] (pairing mode, no throw); a non-string or blank jid is dropped, a quoted number is trimmed', () => {
+		expect(readWhatsAppBots({ whatsapp: { bots: [{ name: 'new' }] } })).toEqual([{ name: 'new', allowJids: [], allowGroups: false }]);
+		expect(readWhatsAppBots({ whatsapp: { bots: [{ name: 'a', allowJids: [' 6281 ', '', 42, null, '6282'] }] } })[0]!.allowJids).toEqual(['6281', '6282']);
+		expect(readWhatsAppBots({ whatsapp: { bots: [{ name: 'a', allowGroups: 'yes' }] } })[0]!.allowGroups).toBe(false);
+	});
+
+	it('bots: [] → [] (legal: the last unpair leaves it empty); an absent whatsapp section → []', () => {
+		expect(readWhatsAppBots({ whatsapp: { bots: [] } })).toEqual([]);
+		expect(readWhatsAppBots({})).toEqual([]);
+		expect(readWhatsAppBots({ telegram: two() })).toEqual([]);
+	});
+
+	it('the flat block every install has today → one entry whatsapp carrying all three keys', () => {
+		expect(readWhatsAppBots({ whatsapp: flat })).toEqual([{ name: 'whatsapp', allowJids: ['6281211168915', '6281212123456'], allowGroups: false, agentPreset: 'bot-ops' }]);
+		expect(readWhatsAppBots({ whatsapp: { allowGroups: true } })).toEqual([{ name: 'whatsapp', allowJids: [], allowGroups: true }]);
+		expect(readWhatsAppBots({ whatsapp: {} })).toEqual([]); // none of the bot's keys
+		expect(readWhatsAppBots({ whatsapp: { token: 'abc' } })).toEqual([]); // the bridge token is not a bot key
+		expect(() => readWhatsAppBots({ whatsapp: { name: 'x', allowJids: [] } })).toThrow(/flat block may not carry name/);
+	});
+
+	it('flat block plus bots → bots wins and the flat allowJids is not merged', () => {
+		const doc = { whatsapp: { ...flat, bots: [{ name: 'whatsapp', allowJids: [] }] } };
+		expect(readWhatsAppBots(doc)).toEqual([{ name: 'whatsapp', allowJids: [], allowGroups: false }]);
+	});
+});
+
+describe('parseBots with a face policy — three arguments behave as today; the policy only switches the identity and the empty list (ADR-0105 D1)', () => {
+	it('the default policy is Telegram’s: identity botToken, empty list refused with today’s message', () => {
+		expect(TELEGRAM_FACE_POLICY).toEqual({ identity: 'botToken', allowEmpty: false });
+		expect(() => parseBots({ telegram: { bots: [] } }, 'telegram')).toThrow(/telegram\.bots is empty — zero bots is a config error/);
+		expect(() => parseBots({ telegram: { bots: [] } }, 'telegram', 'telegram', TELEGRAM_FACE_POLICY)).toThrow(/telegram\.bots is empty/);
+		expect(parseBots({ telegram: { bots: [] } }, 'telegram', 'telegram', WHATSAPP_FACE_POLICY)).toEqual([]);
+	});
+
+	it('identity name: no token is required or compared; every other Telegram rule (mapping, name, duplicate, allowUserIds) still holds', () => {
+		const doc = { telegram: { bots: [entry({ botToken: undefined, name: 'a' }), entry({ botToken: undefined, name: 'b' })] } };
+		expect(parseBots(doc, 'telegram', 'telegram', WHATSAPP_FACE_POLICY).map((b) => b.name)).toEqual(['a', 'b']);
+		expect(() => parseBots(doc, 'telegram')).toThrow(/is missing botToken/);
+		expect(() => parseBots({ telegram: { bots: [entry({ allowUserIds: [] })] } }, 'telegram', 'telegram', WHATSAPP_FACE_POLICY)).toThrow(/is missing allowUserIds/);
 	});
 });
