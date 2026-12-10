@@ -13,21 +13,22 @@ function settingsYaml(whatsapp: string): string {
 }
 
 // ADR-0104 D3: the WhatsApp door reads the same optional `agentPreset` key Telegram's bots read.
+// ADR-0108 D2: absent, blank or junk → the sealed `bot-std`, never the host default.
 describe('readWhatsAppSettings — agentPreset (ADR-0104 D3)', () => {
-	it('an absent key → undefined (the key is not present at all)', () => {
+	it('an absent key → bot-std (the bot always carries a preset)', () => {
 		const s = readWhatsAppSettings(settingsYaml('  allowJids: ["1@s.whatsapp.net"]\n'));
-		expect(s.bots[0]?.agentPreset).toBeUndefined();
+		expect(s.bots[0]?.agentPreset).toBe('bot-std');
 		expect('agentPreset' in s).toBe(false);
 	});
 
-	it('an empty or blank string → undefined', () => {
-		expect(readWhatsAppSettings(settingsYaml('  agentPreset: ""\n')).bots[0]?.agentPreset).toBeUndefined();
-		expect(readWhatsAppSettings(settingsYaml('  agentPreset: "   "\n')).bots[0]?.agentPreset).toBeUndefined();
+	it('an empty or blank string → bot-std', () => {
+		expect(readWhatsAppSettings(settingsYaml('  agentPreset: ""\n')).bots[0]?.agentPreset).toBe('bot-std');
+		expect(readWhatsAppSettings(settingsYaml('  agentPreset: "   "\n')).bots[0]?.agentPreset).toBe('bot-std');
 	});
 
-	it('a non-string value (a number, a list) → undefined, never guessed', () => {
-		expect(readWhatsAppSettings(settingsYaml('  agentPreset: 42\n')).bots[0]?.agentPreset).toBeUndefined();
-		expect(readWhatsAppSettings(settingsYaml('  agentPreset: [bot-ops]\n')).bots[0]?.agentPreset).toBeUndefined();
+	it('a non-string value (a number, a list) → bot-std, never guessed', () => {
+		expect(readWhatsAppSettings(settingsYaml('  agentPreset: 42\n')).bots[0]?.agentPreset).toBe('bot-std');
+		expect(readWhatsAppSettings(settingsYaml('  agentPreset: [bot-ops]\n')).bots[0]?.agentPreset).toBe('bot-std');
 	});
 
 	it('a named preset is read, trimmed', () => {

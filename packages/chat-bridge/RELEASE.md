@@ -1,5 +1,14 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
+## 0.3.0
+
+2026-12-10 — **the sealed default** (ADR-0108 D2/D3, `164f8f93`). Published by the executing session on the operator's spec instruction (task 3.1); every other publish stays **operator-gated**.
+
+- **`DEFAULT_BOT_PRESET = 'bot-std'`** (`bots-config.ts`) — the one constant both doors share.
+- **Both readers always return a preset** — `parseBots` (Telegram row) and `readWhatsAppBots` (WhatsApp row, list and flat block) return `agentPreset: <key> ?? DEFAULT_BOT_PRESET`; a blank or non-string value falls to `bot-std` too. `agentPreset` is now required (`string`) on `BotSpec` and `WhatsAppBotSpec`. A bot session can no longer be built on the host default, whatever the settings say.
+- **Unchanged on purpose** — `createSession` and the four create sites; `parseBots`' three-argument calls, its die-loud messages and their order.
+- Pinned by tests: `bots-config.test.ts` (22 → 26: the constant, both readers on absent / blank / named, the same default from both; every earlier `toEqual` kept and given the key), BC-4 purity still green.
+
 ## 0.2.0
 
 2026-12-10 — **the second number, the birth door and the armed turn** (ADR-0105, ADR-0104, ADR-0106). Publish is **operator-gated** — never run from an agent turn. Stale on npm: the code below was merged after 0.1.0 with the version left unchanged.

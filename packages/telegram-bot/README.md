@@ -117,7 +117,7 @@ telegram:
     - name: ops                # a second door, for the ops group
       botToken: <token 2>      # never the same token twice: one Telegram token = one live bot
       allowUserIds: ["123456789"]
-      agentPreset: bot-ops        # optional: the blueprint its sessions are built from
+      agentPreset: bot-ops        # optional: the blueprint its sessions are built from; absent: bot-std (ADR-0108 D2)
 ```
 
 `/new` takes one optional argument (ADR-0104 D5): `--coder` builds that one session from the sealed `bot-coder` blueprint instead of the bot's configured preset. Any other argument is answered with `usage: /new [--coder]` and creates nothing. The chat map never stores a preset — the next plain `/new` is the configured one again.
@@ -149,7 +149,7 @@ dsi-telegram off --bot relaywizard-bot # stop exactly that bot — no other bot'
 
 ### Skills per bot: a sealed preset
 
-`agentPreset` names an agent preset the host lists (`GET /api/dsh/presets`). For a bot that must see **only its own skills**, the preset seals the skill scan: a `skill-filesystem` row with `includeDefaultRoots: false` and `customSkillDirs: [~/.dsi/skills/<bot-name>]`. With the flag false the scanner pushes neither the project roots nor `~/.dsh/skills` nor `~/.agents/skills` — the session's `/skills` shows exactly that folder, and `/ws` cannot get around it (the flag ignores the cwd). Every session the bot creates (`/new`, a first message, a lazy `/skills`) is built from it. The full recipe — the preset row, the marker skill, how to register the bundle, and how to prove the seal by catalog — is in the KB: `dev/kb/telegram/telegram-bridge.md`, *Many bots*.
+`agentPreset` names an agent preset the host lists (`GET /api/dsh/presets`). For a bot that must see **only its own skills**, the preset seals the skill scan: a `skill-filesystem` row with `includeDefaultRoots: false` and `customSkillDirs: [~/.dsi/skills/<bot-name>]`. With the flag false the scanner pushes neither the project roots nor `~/.dsh/skills` nor `~/.agents/skills` — the session's `/skills` shows exactly that folder, and `/ws` cannot get around it (the flag ignores the cwd). Every session the bot creates (`/new`, a first message, a lazy `/skills`) is built from it. With no `agentPreset` at all, the bot builds every session from the sealed `bot-std`, never the host default (ADR-0108 D2). The full recipe — the preset row, the marker skill, how to register the bundle, and how to prove the seal by catalog — is in the KB: `dev/kb/telegram/telegram-bridge.md`, *Many bots*.
 
 ## Tests
 

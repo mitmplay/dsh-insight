@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-insight/telegram-bot",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Telegram bridge for DeepSeek Insight — an HTTP client of the existing /api/dsh/* routes plus the two guarded bridge routes (ADR-0090). Node-only; never bundled by DSI's Vite build.",
   "type": "module",
   "engines": {

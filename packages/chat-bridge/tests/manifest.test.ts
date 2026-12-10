@@ -12,9 +12,9 @@ const PKG_DIR = join(import.meta.dirname, '..');
 describe('chat-bridge manifest (Named Door W1 1.1-T)', () => {
 	const pkg = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8'));
 
-	it('is @deepseek-insight/chat-bridge 0.2.0, PUBLIC, type module, with yaml as its only runtime dep', () => {
+	it('is @deepseek-insight/chat-bridge 0.3.0, PUBLIC, type module, with yaml as its only runtime dep', () => {
 		expect(pkg.name).toBe('@deepseek-insight/chat-bridge');
-		expect(pkg.version).toBe('0.2.0');
+		expect(pkg.version).toBe('0.3.0');
 		expect(pkg).not.toHaveProperty('private');
 		expect(pkg.type).toBe('module');
 		expect(Object.keys(pkg.dependencies)).toEqual(['yaml']);

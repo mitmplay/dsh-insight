@@ -40,7 +40,7 @@ function harness(opts: { running?: boolean; text?: string; promptThrows?: unknow
 		events: vi.fn(async () => ({ ok: true as const, entries: [{ kind: 'assistant-message', text: opts.text ?? 'the answer', reasoning: 'never shown' }], lastSeq: 1, running: false, liveStream: null, pendingAnswers: [] }))
 	} as unknown as DsiClient;
 	const map = mapWith(...(opts.chats ?? [[GROUP, SESSION]]));
-	const deps: BotDeps = { settings: { botToken: 't', allowUserIds: [1], token: 'x' }, client, map, save: () => {}, chatId: GROUP, out, load: async () => ({ bytes: Buffer.alloc(0), size: 0 }), ownership };
+	const deps: BotDeps = { settings: { botToken: 't', allowUserIds: [1], token: 'x', agentPreset: 'bot-ops' }, client, map, save: () => {}, chatId: GROUP, out, load: async () => ({ bytes: Buffer.alloc(0), size: 0 }), ownership };
 	return { deps, ownership, client, out, sent, map };
 }
 

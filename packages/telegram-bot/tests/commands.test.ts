@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -34,7 +35,7 @@ function deps(over: Partial<BotDeps> = {}) {
 	const stream = vi.fn(async (_opts: Parameters<typeof streamReply>[0]) => ({ messageId: 1, chunks: [], diagrams: [] }));
 	const load = vi.fn(async () => ({ bytes: Buffer.from('jpg'), size: 3 }));
 	const d: BotDeps = {
-		settings: { botToken: 'x', allowUserIds: [42], token: 't' },
+		settings: { botToken: 'x', allowUserIds: [42], token: 't', agentPreset: 'bot-ops' },
 		client: client as unknown as DsiClient,
 		map: {},
 		save,
@@ -46,6 +47,16 @@ function deps(over: Partial<BotDeps> = {}) {
 	};
 	return { d, client, out, save, stream, load };
 }
+
+/** A router whose settings came from the REAL reader (ADR-0108 D2: the default lives there, so a hand-built fixture cannot show it). */
+function readDeps(yaml: string, over: Partial<BotDeps> = {}) {
+	const p = join(mkdtempSync(join(tmpdir(), 'tg-cmd-')), 'settings.yaml');
+	writeFileSync(p, yaml);
+	const s = readTelegramSettings(p);
+	const spec = s.bots[0]!;
+	return deps({ settings: { botToken: spec.botToken, allowUserIds: spec.allowUserIds, token: s.token, ...(spec.agentPreset === undefined ? {} : { agentPreset: spec.agentPreset }) }, ...over });
+}
+const BARE_YAML = 'telegram:\n  token: t\n  bots:\n    - name: main\n      botToken: x\n      allowUserIds: [42]\n'; // NO agentPreset
 
 const upd = (o: Partial<BotUpdate> = {}): BotUpdate => ({ from: { id: 42 }, chat: { id: 7 }, ...o });
 const replies = (out: { sendMessage: { mock: { calls: unknown[][] } } }) => out.sendMessage.mock.calls.map((c) => String(c[0]));
@@ -76,7 +87,7 @@ describe('routeUpdate — commands (ADR-0090 D4/D8)', () => {
 		const { d, client, out, save } = deps({ map: { '7': { sessionId: 's-old', cwd: '/work/app' } } });
 		await routeUpdate(upd({ text: '/new' }), d);
 		expect(client.createSession).toHaveBeenCalledTimes(1);
-		expect(client.createSession).toHaveBeenCalledWith('/work/app', undefined, 'telegram');
+		expect(client.createSession).toHaveBeenCalledWith('/work/app', 'bot-ops', 'telegram');
 		expect(d.map['7']).toEqual({ sessionId: 's-new', cwd: '/work/app' });
 		expect(save).toHaveBeenCalled();
 		expect(replies(out)).toEqual(['new session in /work/app']);
@@ -301,7 +312,7 @@ describe('routeUpdate — /skills (ADR-0092 D4-D8)', () => {
 	it('no session in the map → createSession(rec.cwd), setSession + save, then catalog with the NEW id', async () => {
 		const { d, client, save } = deps({ map: { '7': { sessionId: null, cwd: '/work/app' } } });
 		await routeUpdate(upd({ text: '/skills' }), d);
-		expect(client.createSession).toHaveBeenCalledWith('/work/app', undefined, 'telegram');
+		expect(client.createSession).toHaveBeenCalledWith('/work/app', 'bot-ops', 'telegram');
 		expect(d.map['7']?.sessionId).toBe('s-new');
 		expect(save).toHaveBeenCalled();
 		expect(client.catalog).toHaveBeenCalledWith('s-new');
@@ -436,20 +447,20 @@ describe('command replies stay plain (ADR-0097 D5)', () => {
 		plainOnly(out, 'busy');
 	});
 });
-
-// ADR-0100 D3: a bot that names a preset builds every session from it; a bot that does not sends the
-// one-argument create — byte-identical to before.
+// ADR-0100 D3 as amended by ADR-0108 D2: a bot that names a preset builds every session from it; a bot
+// that does not builds every session from the sealed `bot-std` — never the host default.
 describe('agentPreset on create (ADR-0100 D3)', () => {
 	const withPreset = () => deps({ settings: { botToken: 'x', allowUserIds: [42], token: 't', agentPreset: 'telegram-ops' } });
 
-	it('/new under a spec with agentPreset sends it; without one the preset argument is undefined — both say the telegram door', async () => {
+
+	it('/new under a spec with agentPreset sends it; without one the preset argument is bot-std — both say the telegram door', async () => {
 		const ops = withPreset();
 		await routeUpdate(upd({ text: '/new' }), ops.d);
 		expect(ops.client.createSession).toHaveBeenCalledTimes(1);
 		expect(ops.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD, 'telegram-ops', 'telegram');
-		const plain = deps();
+		const plain = readDeps(BARE_YAML); // no agentPreset in the file
 		await routeUpdate(upd({ text: '/new' }), plain.d);
-		expect(plain.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD, undefined, 'telegram');
+		expect(plain.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD, 'bot-std', 'telegram');
 	});
 
 	it('first touch (a plain message) and the lazy /skills create both carry the preset', async () => {
@@ -489,8 +500,39 @@ describe('agentPreset on create (ADR-0100 D3)', () => {
 		expect(parseNewArg('--coder ')).toEqual({ usage: NEW_USAGE });
 	});
 
+	// ADR-0108 D2/D3 (W1 1.2-T): the reader's default never shadows a flag.
+	it('a bot with NO agentPreset (read from a settings file): /new --coder creates with bot-coder; the chat map record stores no preset', async () => {
+		const { d, client } = readDeps(BARE_YAML, { map: { '7': { sessionId: 's-old', cwd: '/w' } } });
+		await routeUpdate(upd({ text: '/new --coder' }), d);
+		expect(client.createSession).toHaveBeenCalledTimes(1);
+		expect(client.createSession).toHaveBeenCalledWith('/w', 'bot-coder', 'telegram');
+		expect(d.map['7']).toEqual({ sessionId: 's-new', cwd: '/w' });
+	});
+
+	it('a bot with NO agentPreset (read from a settings file): a bare /new creates with bot-std (the sealed default), never an empty preset', async () => {
+		const { d, client } = readDeps(BARE_YAML, { map: { '7': { sessionId: 's-old', cwd: '/w' } } });
+		await routeUpdate(upd({ text: '/new' }), d);
+		expect(client.createSession).toHaveBeenCalledTimes(1);
+		expect(client.createSession).toHaveBeenCalledWith('/w', 'bot-std', 'telegram');
+	});
+
+	it('a bot with NO agentPreset: /new foo answers NEW_USAGE and creates nothing', async () => {
+		const { d, client, out, save } = readDeps(BARE_YAML, { map: { '7': { sessionId: 's-old', cwd: '/w' } } });
+		await routeUpdate(upd({ text: '/new foo' }), d);
+		expect(replies(out)).toEqual([NEW_USAGE]);
+		expect(client.createSession).not.toHaveBeenCalled();
+		expect(save).not.toHaveBeenCalled();
+		expect(d.map['7']).toEqual({ sessionId: 's-old', cwd: '/w' });
+	});
+
+	it('a bot with agentPreset bot-ops: a bare /new creates with bot-ops', async () => {
+		const ops = deps({ settings: { botToken: 'x', allowUserIds: [42], token: 't', agentPreset: 'bot-ops' } });
+		await routeUpdate(upd({ text: '/new' }), ops.d);
+		expect(ops.client.createSession).toHaveBeenCalledWith(DEFAULT_CWD, 'bot-ops', 'telegram');
+	});
+
 	it('the per-bot allow-list gates /id: a user on ops but not on default is answered only by ops (ADR-0100 D1)', async () => {
-		const ops = deps({ settings: { botToken: 'x', allowUserIds: [7], token: 't' } });
+		const ops = deps({ settings: { botToken: 'x', allowUserIds: [7], token: 't', agentPreset: 'bot-ops' } });
 		await routeUpdate(upd({ from: { id: 7 }, text: '/id' }), ops.d);
 		expect(ops.out.sendMessage).toHaveBeenLastCalledWith('chat id: 7\nuser id: 7');
 		await routeUpdate(upd({ text: '/id' }), ops.d); // 42 is on default, not on ops

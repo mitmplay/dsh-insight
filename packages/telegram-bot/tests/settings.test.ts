@@ -17,7 +17,7 @@ describe('readTelegramSettings — parity with DSI telegram-config.ts (ADR-0100 
 			botToken: '',
 			allowUserIds: [],
 			token: 'deadbeef',
-			bots: [{ name: 'main', botToken: '1:abc', allowUserIds: [7349902759] }]
+			bots: [{ name: 'main', botToken: '1:abc', allowUserIds: [7349902759], agentPreset: 'bot-std' }]
 		});
 	});
 

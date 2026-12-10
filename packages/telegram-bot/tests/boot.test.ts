@@ -175,7 +175,7 @@ describe('--bot — one process per bot, wired by argv (ADR-0100 D1/D2)', () => 
 		expect(id.chatMapPath.endsWith('telegram-chats.default.json')).toBe(true);
 		expect(id.status).toMatchObject({ slot: 1, upstream: 'http://127.0.0.1:5175', allowCount: 1, bot: 'default' });
 		expect(id.label).toBe('bot: default');
-		expect(id.spec.agentPreset).toBeUndefined();
+		expect(id.spec.agentPreset).toBe('bot-std'); // ADR-0108 D2: no key in settings -> the sealed default
 	});
 
 	it('--bot ops → chat map ends telegram-chats.ops.json, status body bot:"ops" with ITS allow-count, label (bot: ops)', () => {
@@ -234,9 +234,9 @@ describe('resolveBotUsernames — who is who on Telegram (ADR-0100 D5)', () => {
 		});
 		const out = await resolveBotUsernames(
 			[
-				{ name: 'default', botToken: 'a', allowUserIds: [1] },
-				{ name: 'ops', botToken: 'bad', allowUserIds: [1] },
-				{ name: 'qa', botToken: 'c', allowUserIds: [1] }
+				{ name: 'default', botToken: 'a', allowUserIds: [1], agentPreset: 'bot-ops' },
+				{ name: 'ops', botToken: 'bad', allowUserIds: [1], agentPreset: 'bot-ops' },
+				{ name: 'qa', botToken: 'c', allowUserIds: [1], agentPreset: 'bot-ops' }
 			],
 			getMe
 		);

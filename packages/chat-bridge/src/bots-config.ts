@@ -16,14 +16,17 @@
  */
  
  /** A bot's name becomes a file name and an argv token, so it is restricted like a subagent name. */
- export const BOT_NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
- 
+export const BOT_NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
+
+/** The blueprint a bot with no `agentPreset` builds every session from — a sealed one, never the host default (ADR-0108 D2). */
+export const DEFAULT_BOT_PRESET = 'bot-std';
+
 export interface BotSpec {
 	name: string;
 	botToken: string;
 	allowUserIds: number[];
-	/** The blueprint every session of this bot is created from (ADR-0100 D3); absent = the host's default preset. */
-	agentPreset?: string;
+	/** The blueprint every session of this bot is created from (ADR-0100 D3). Always set: absent in settings = `bot-std` (ADR-0108 D2), never the host default. */
+	agentPreset: string;
 	cwd?: string;
 }
 
@@ -48,7 +51,8 @@ export interface WhatsAppBotSpec {
 	/** Digits-only JIDs; empty = pairing mode (only /id answers). */
 	allowJids: string[];
 	allowGroups: boolean;
-	agentPreset?: string;
+	/** Always set: absent in settings = `bot-std` (ADR-0108 D2), never the host default. */
+	agentPreset: string;
 	cwd?: string;
 }
 
@@ -164,7 +168,7 @@ export function parseBots(doc: Record<string, unknown>, section: string, label: 
 			name,
 			botToken,
 			allowUserIds,
-			...(agentPreset === undefined ? {} : { agentPreset }),
+			agentPreset: agentPreset ?? DEFAULT_BOT_PRESET,
 			...(cwd === undefined ? {} : { cwd })
 		};
 	});
@@ -218,7 +222,7 @@ function whatsappEntry(e: Record<string, unknown>): Omit<WhatsAppBotSpec, 'name'
 	return {
 		allowJids,
 		allowGroups,
-		...(agentPreset === undefined ? {} : { agentPreset }),
+		agentPreset: agentPreset ?? DEFAULT_BOT_PRESET,
 		...(cwd === undefined ? {} : { cwd })
 	};
 }

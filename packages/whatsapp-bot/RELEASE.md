@@ -1,5 +1,13 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
+## 0.3.0
+
+2026-12-10 — **the sealed default** (ADR-0108 D2/D3, `164f8f93`). Published by the executing session on the operator's spec instruction (task 3.1); every other publish stays **operator-gated**.
+
+- **A bot with no `agentPreset` builds every session from the sealed `bot-std`** — all three create sites (first message, `/new`, lazy `/skills`). The default is applied where settings are read (chat-bridge 0.3.0); no line of this package's `src/` changed. A bot declared without `--preset` is sealed from its first session.
+- **`/new --coder` is unchanged** — it still builds `bot-coder`; the chat map stores no preset.
+- README: `agentPreset` is optional and defaults to `bot-std`. Tests: `router.test.ts` gains the flag-not-shadowed cases; `settings.test.ts` expects `bot-std` for an absent, blank or junk key.
+
 ## 0.2.0
 
 2026-12-10 — **several WhatsApp bots per floor, one per number, declared as a list — and `pair` / `unpair` as floor verbs** (ADR-0105 *The Second Number*, `9bb78612`, `f6f4fb24`). Publish is **operator-gated** — never run from an agent turn.

@@ -1,5 +1,13 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.6.0
+
+2026-12-10 — **the sealed default** (ADR-0108 D2/D3, `164f8f93`). Published by the executing session on the operator's spec instruction (task 3.1); every other publish stays **operator-gated**.
+
+- **A bot with no `agentPreset` builds every session from the sealed `bot-std`** — `/new`, a first message, a lazy `/skills`. The default is applied where settings are read (chat-bridge 0.3.0); no line of this package's `src/` changed.
+- **`/new --coder` is unchanged** — it still builds `bot-coder`; the default never shadows a flag.
+- README: `agentPreset` is optional and defaults to `bot-std`. Tests: `commands.test.ts` gains the flag-not-shadowed cases (settings read through the real reader from a file with no key); hand-built fixtures carry a preset.
+
 ## 0.5.0
 
 2026-12-10 — **diagrams as pictures, the coder door, the armed turn** (ADR-0103, ADR-0104, ADR-0106). Publish is **operator-gated** — never run from an agent turn. Stale on npm: the commits below landed after the `telegram-bot-v0.4.0` tag with the version left unchanged.

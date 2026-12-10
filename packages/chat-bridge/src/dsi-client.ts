@@ -98,7 +98,8 @@ export interface DsiCatalog {
 }
 
 export interface DsiClient {
-	/** `agentPreset` absent → no key in the body, byte-identical to a preset-less create (ADR-0100 D3). */
+	/** `agentPreset` absent → no key in the body, byte-identical to a preset-less create (ADR-0100 D3).
+	 *  A bot never calls it so: the settings reader defaults the key to `bot-std` (ADR-0108 D2). */
 	/** `door` ('telegram' | 'whatsapp') is the side door the session is born through
 	 *  (ADR-0104 D1): the route records it in DSI's birth registry. Absent → no
 	 *  key in the body, byte-identical to a door-less create. */

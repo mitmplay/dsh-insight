@@ -1,3 +1,12 @@
+## 0.19.3
+
+Bumped from 0.19.2 — the sealed default: a bot with no blueprint builds `bot-std`, never the open shelf (ADR-0108). No root code changes; this release records the sub-packages.
+
+### Sub-packages
+- chat-bridge 0.2.0 → 0.3.0 — `DEFAULT_BOT_PRESET = 'bot-std'` in `bots-config.ts`: both settings readers return a preset for every bot (ADR-0108 D2). The installed dsi's caret range (`^0.2.0`) does not reach it; the root must be published with `pnpm publish` for that (not part of this run).
+- telegram-bot 0.5.0 → 0.6.0 — a bot with no `agentPreset` builds every session from `bot-std`; `/new --coder` unchanged (ADR-0108 D2/D3). Installed by `--tg`, unpinned.
+- whatsapp-bot 0.2.0 → 0.3.0 — the same default on the WhatsApp door's three create sites. Installed by `--wa`, unpinned.
+
 ## 0.19.2
 
 Bumped from 0.19.1 — one change: the pinned DSH web release moves up one alpha.

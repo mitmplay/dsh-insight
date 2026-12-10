@@ -5,9 +5,10 @@ import { readFileSync } from 'node:fs';
 import YAML from 'yaml';
 
 import {
-	BotsConfigError,
-	BOT_NAME_RE,
-	chatMapPathFor,
+ BotsConfigError,
+ BOT_NAME_RE,
+DEFAULT_BOT_PRESET,
+ chatMapPathFor,
 	coerceIds,
 	parseBots,
 	readWhatsAppBots,
@@ -78,13 +79,13 @@ function two(): Record<string, unknown> {
 		}
 	});
 
-	it('(b) bots[] order is preserved and the flat keys (except token) are ignored; optional fields are absent, not empty', () => {
+it('(b) bots[] order is preserved and the flat keys (except token) are ignored; an optional field is absent, not empty', () => {
 		const specs = parseBots({ ...two(), telegram: { ...two()['telegram'] as object, botToken: 'the-flat-one', allowUserIds: [99] } }, 'telegram', 'telegram');
 		expect(specs.map((s) => s.name)).toEqual(['default', 'ops']);
 		expect(selectBot(specs, 'ops', 'telegram.bots')).toEqual({ spec: specs[1], index: 1 });
 		expect(selectBot(specs, 'default', 'telegram.bots').index).toBe(0);
 		expect(specs[1]).toEqual({ name: 'ops', botToken: SECRET + '1', allowUserIds: [1, 2], agentPreset: 'telegram-ops', cwd: '/Users/op/ops' });
-		expect(specs[0]).toEqual({ name: 'default', botToken: SECRET + '0', allowUserIds: [7349902759] });
+		expect(specs[0]).toEqual({ name: 'default', botToken: SECRET + '0', allowUserIds: [7349902759], agentPreset: 'bot-std' });
 	});
 
 	it('a non-list bots and an empty bots[] die loud (zero bots is a config error)', () => {
@@ -187,9 +188,9 @@ describe('coerceIds — numeric-string ids are coerced exactly as the old reader
 });
 
 describe('selectBot / chatMapPathFor — the named bot, and where its chats live', () => {
-	const specs: BotSpec[] = [
-		{ name: 'default', botToken: 'a', allowUserIds: [1] },
-		{ name: 'ops', botToken: 'b', allowUserIds: [2] }
+ 	const specs: BotSpec[] = [
+		{ name: 'default', botToken: 'a', allowUserIds: [1], agentPreset: 'bot-std' },
+		{ name: 'ops', botToken: 'b', allowUserIds: [2], agentPreset: 'bot-std' }
 	];
 
 	it('selectBot returns the spec and its index; an unknown name dies loud naming it and the declared bots', () => {
@@ -242,7 +243,7 @@ describe('readWhatsAppBots — bots[] is authoritative; the flat block is ONE bo
 	});
 
 	it('an entry with no allowJids → [] (pairing mode, no throw); a non-string or blank jid is dropped, a quoted number is trimmed', () => {
-		expect(readWhatsAppBots({ whatsapp: { bots: [{ name: 'new' }] } })).toEqual([{ name: 'new', allowJids: [], allowGroups: false }]);
+		expect(readWhatsAppBots({ whatsapp: { bots: [{ name: 'new' }] } })).toEqual([{ name: 'new', allowJids: [], allowGroups: false, agentPreset: 'bot-std' }]);
 		expect(readWhatsAppBots({ whatsapp: { bots: [{ name: 'a', allowJids: [' 6281 ', '', 42, null, '6282'] }] } })[0]!.allowJids).toEqual(['6281', '6282']);
 		expect(readWhatsAppBots({ whatsapp: { bots: [{ name: 'a', allowGroups: 'yes' }] } })[0]!.allowGroups).toBe(false);
 	});
@@ -255,7 +256,7 @@ describe('readWhatsAppBots — bots[] is authoritative; the flat block is ONE bo
 
 	it('the flat block every install has today → one entry whatsapp carrying all three keys', () => {
 		expect(readWhatsAppBots({ whatsapp: flat })).toEqual([{ name: 'whatsapp', allowJids: ['6281211168915', '6281212123456'], allowGroups: false, agentPreset: 'bot-ops' }]);
-		expect(readWhatsAppBots({ whatsapp: { allowGroups: true } })).toEqual([{ name: 'whatsapp', allowJids: [], allowGroups: true }]);
+		expect(readWhatsAppBots({ whatsapp: { allowGroups: true } })).toEqual([{ name: 'whatsapp', allowJids: [], allowGroups: true, agentPreset: 'bot-std' }]);
 		expect(readWhatsAppBots({ whatsapp: {} })).toEqual([]); // none of the bot's keys
 		expect(readWhatsAppBots({ whatsapp: { token: 'abc' } })).toEqual([]); // the bridge token is not a bot key
 		expect(() => readWhatsAppBots({ whatsapp: { name: 'x', allowJids: [] } })).toThrow(/flat block may not carry name/);
@@ -263,7 +264,35 @@ describe('readWhatsAppBots — bots[] is authoritative; the flat block is ONE bo
 
 	it('flat block plus bots → bots wins and the flat allowJids is not merged', () => {
 		const doc = { whatsapp: { ...flat, bots: [{ name: 'whatsapp', allowJids: [] }] } };
-		expect(readWhatsAppBots(doc)).toEqual([{ name: 'whatsapp', allowJids: [], allowGroups: false }]);
+		expect(readWhatsAppBots(doc)).toEqual([{ name: 'whatsapp', allowJids: [], allowGroups: false, agentPreset: 'bot-std' }]);
+	});
+});
+
+ // ─── ADR-0108 D2 — a bot with no blueprint builds bot-std, never the open shelf ──
+describe('DEFAULT_BOT_PRESET — both readers default an absent agentPreset to bot-std (ADR-0108 D2)', () => {
+	it('the constant is bot-std', () => {
+		expect(DEFAULT_BOT_PRESET).toBe('bot-std');
+	});
+
+	it('Telegram reader: no agentPreset → bot-std; a blank string → bot-std; a named one is kept as written', () => {
+		const read = (over: Record<string, unknown>) => parseBots({ telegram: { bots: [entry(over)] } }, 'telegram', 'telegram')[0]!;
+		expect(read({}).agentPreset).toBe('bot-std');
+		expect(read({ agentPreset: '' }).agentPreset).toBe('bot-std');
+		expect(read({ agentPreset: 'bot-ops' }).agentPreset).toBe('bot-ops');
+	});
+
+	it('WhatsApp reader: no agentPreset → bot-std; the flat block with no preset → one entry whatsapp on bot-std; empty and absent stay []', () => {
+		expect(readWhatsAppBots({ whatsapp: { bots: [{ name: 'new' }] } })).toEqual([{ name: 'new', allowJids: [], allowGroups: false, agentPreset: 'bot-std' }]);
+		expect(readWhatsAppBots({ whatsapp: { allowJids: [] } })).toEqual([{ name: 'whatsapp', allowJids: [], allowGroups: false, agentPreset: 'bot-std' }]);
+		expect(readWhatsAppBots({ whatsapp: { bots: [] } })).toEqual([]);
+		expect(readWhatsAppBots({})).toEqual([]);
+	});
+
+	it('both readers return the same default for the same input', () => {
+		const tg = parseBots({ telegram: { bots: [entry()] } }, 'telegram', 'telegram')[0]!;
+		const wa = readWhatsAppBots({ whatsapp: { bots: [{ name: 'ops' }] } })[0]!;
+		expect(tg.agentPreset).toBe(DEFAULT_BOT_PRESET);
+		expect(wa.agentPreset).toBe(DEFAULT_BOT_PRESET);
 	});
 });
 

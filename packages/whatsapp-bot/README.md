@@ -22,7 +22,7 @@ A floor runs **up to seven WhatsApp bots, one per number** (ADR-0105 *The Second
 whatsapp:
   allowJids: ["628123456789"]       # your WhatsApp number — country code first, no "+" needed
   allowGroups: false                  # true = also answer inside a group when someone @mentions you
-  agentPreset: bot-ops                # optional: the blueprint its sessions are built from (ADR-0104 D3)
+  agentPreset: bot-ops                # optional: the blueprint its sessions are built from (ADR-0104 D3); absent: bot-std (ADR-0108 D2)
 telegram:
   token: "<random 48-hex secret>"    # the password the bot uses to talk to DSI — SHARED with the Telegram door
 ```
@@ -30,7 +30,7 @@ telegram:
 - `allowJids` is **who may talk to your agents** — just phone numbers: digits only, country code first (`+62 812 3456 789` → `"628123456789"`). A leading `+`, spaces and dashes are tolerated, and WhatsApp's long form (`"628123456789@s.whatsapp.net"`) still works. **Quote the number** — an unquoted one is read by YAML as a number and silently ignored.
 - You may leave it empty (`[]`) for now. The bot then starts in **pairing mode**: it answers `/id` and refuses everything else with `Not authorized.` That is the normal path the first time, because you learn your id *from* the bot (step 4).
 - The bridge token is the **same `telegram.token`** the Telegram door reads (ADR-0098 D3) — no second secret. If the `telegram:` section already exists, add nothing to it. `openssl rand -hex 24` makes a token.
-- `agentPreset` is optional and mirrors the Telegram bots' key: it names an agent preset the host lists (`GET /api/dsh/presets`), and every session this door creates (a first message, `/new`, a lazy `/skills`) is built from it. Absent or blank → the harness default. Like the Telegram door, the settings are read once at start: change it, then restart the bot. Every create also says `door: whatsapp`, so DSI's sidebar marks these sessions with a `bot` badge (ADR-0104). `/new [--coder]` answers here as on Telegram (ADR-0104 D5, ADR-0105 D10): `--coder` builds that one session from `bot-coder`; the chat map stores no preset.
+- `agentPreset` is optional and mirrors the Telegram bots' key: it names an agent preset the host lists (`GET /api/dsh/presets`), and every session this door creates (a first message, `/new`, a lazy `/skills`) is built from it. Absent or blank → `bot-std`, a sealed blueprint: with no key the bot builds every session from the sealed `bot-std`, never the host default (ADR-0108 D2). Like the Telegram door, the settings are read once at start: change it, then restart the bot. Every create also says `door: whatsapp`, so DSI's sidebar marks these sessions with a `bot` badge (ADR-0104). `/new [--coder]` answers here as on Telegram (ADR-0104 D5, ADR-0105 D10): `--coder` builds that one session from `bot-coder`; the chat map stores no preset.
 
 ### 2. Install the bot once (outside a checkout)
 
