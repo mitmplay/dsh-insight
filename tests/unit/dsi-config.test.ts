@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { dsiConfigPath, ensureDsiConfig, isRecord, setDshAuthToken } from '../../bin/lib/dsi-config.mjs';
+import { dsiConfigPath, dsiTemplatePath, ensureDsiConfig, isRecord, setDshAuthToken } from '../../bin/lib/dsi-config.mjs';
 
 const saved: Record<string, string | undefined> = {};
 let home: string;
@@ -90,6 +90,17 @@ describe('setDshAuthToken — `dsi dsh --token`, atomic, idempotent', () => {
 	});
 });
 
+describe('dsiTemplatePath — the ONE name of the shipped template home (ADR-0109 D1)', () => {
+	it('with the env unset ends in template/dsi-preset', () => {
+		expect(dsiTemplatePath()).toMatch(/template[/\\]dsi-preset$/);
+	});
+
+	it('is the env value when DSI_TEMPLATE_PATH is set', () => {
+		process.env.DSI_TEMPLATE_PATH = '/x/y';
+		expect(dsiTemplatePath()).toBe('/x/y');
+	});
+});
+
 describe('ensureDsiConfig — the first-run seed (ENOENT 2026-11-04)', () => {
 	it('clones the shipped template settings.yaml into a fresh home, before any child spawns', () => {
 		const template = join(home, 'template', '.dsi');
@@ -99,12 +110,18 @@ describe('ensureDsiConfig — the first-run seed (ENOENT 2026-11-04)', () => {
 		ensureDsiConfig();
 		expect(readFileSync(configPath, 'utf-8')).toBe('home:\n  refreshMs: 9\n');
 		expect(log).toHaveBeenCalledWith(`dsi dsh: seeded first-run config at ${configPath}`);
+		expect(error).not.toHaveBeenCalled(); // the template was there: nothing to announce
 	});
 
 	it('degrades to an empty mapping when the template is absent — still a writable target', () => {
 		process.env.DSI_TEMPLATE_PATH = join(home, 'no-such-template');
 		ensureDsiConfig();
 		expect(readFileSync(configPath, 'utf-8')).toBe('{}\n');
+		// ADR-0109 D2: the degrade names the path it looked at — exactly one line.
+		expect(error).toHaveBeenCalledTimes(1);
+		const line = error.mock.calls[0].join(' ');
+		expect(line).toBe(`dsi dsh: no shipped template settings at ${join(home, 'no-such-template', 'settings.yaml')} — wrote an empty settings file`);
+		expect(line.split('\n')).toHaveLength(1);
 	});
 
 	it('never touches an existing config — the operator\'s file is the user layer', () => {

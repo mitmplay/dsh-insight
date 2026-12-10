@@ -1,6 +1,6 @@
 {
 	"name": "@deepseek-insight/dsi",
-	"version": "0.19.3",
+	"version": "0.19.4",
 	"description": "See your multiple agents run on the floor (agent, sub-agent, etc), each conversation on the floor are updated instantly.",
 	"keywords": [
 		"Deepseek",
@@ -31,7 +31,8 @@
 		"start": "node build",
 		"dsi": "node bin/dsi.mjs",
 		"init:config": "node scripts/init-config.mjs",
-		"prepublishOnly": "pnpm run build",
+		"prepublishOnly": "node scripts/template-pack-gate.mjs && pnpm run build",
+		"pack:gate": "node scripts/template-pack-gate.mjs --verify",
 		"verify-ui-i18n": "node --experimental-strip-types scripts/verify-ui-i18n.ts",
 		"i18n:compile": "paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide"
 	},

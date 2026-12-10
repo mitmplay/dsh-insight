@@ -28,6 +28,14 @@ export function dsiConfigPath() {
 	return process.env.DSI_CONFIG_PATH ?? path.join(homedir(), '.dsi', 'settings.yaml');
 }
 
+/** The shipped template home — one name for every launcher reader: $DSI_TEMPLATE_PATH,
+ *  else `template/dsi-preset` under the package root (ADR-0109, The Template Home).
+ *  The server's own default (settings-document.ts templateHomePath) is pinned
+ *  equal to it by tests/unit/template-default.test.ts. */
+export function dsiTemplatePath() {
+	return process.env.DSI_TEMPLATE_PATH ?? path.join(packageRoot, 'template', 'dsi-preset');
+}
+ 
 /** First-run seed (ENOENT 2026-11-04): when the DSI config file is absent,
  *  clone the shipped template settings.yaml — the same source the server's
  *  first-start bootstrap uses (src/lib/server/settings-document.ts via
@@ -39,11 +47,15 @@ export function ensureDsiConfig() {
 	const configPath = dsiConfigPath();
 	if (existsSync(configPath)) return;
 	mkdirSync(path.dirname(configPath), { recursive: true });
-	const template = path.join(
-		process.env.DSI_TEMPLATE_PATH ?? path.join(packageRoot, 'template', '.dsi'),
-		'settings.yaml'
-	);
-	writeFileSync(configPath, existsSync(template) ? readFileSync(template, 'utf-8') : '{}\n', 'utf-8');
+	const templateSettings = path.join(dsiTemplatePath(), 'settings.yaml');
+	if (existsSync(templateSettings)) {
+		writeFileSync(configPath, readFileSync(templateSettings, 'utf-8'), 'utf-8');
+	} else {
+		// The degrade says which case it met (ADR-0109 D2): a quiet fallback is
+		// how a renamed template hid for eleven days.
+		writeFileSync(configPath, '{}\n', 'utf-8');
+		console.error(`dsi dsh: no shipped template settings at ${templateSettings} — wrote an empty settings file`);
+	}
 	console.log(`dsi dsh: seeded first-run config at ${configPath.startsWith(homedir()) ? `~${configPath.slice(homedir().length)}` : configPath}`);
 }
 

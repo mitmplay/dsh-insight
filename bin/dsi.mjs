@@ -50,7 +50,7 @@ import { ensureTelegramBot, startTelegramBot, parseTg } from './lib/telegram-doo
 import { ensureWhatsAppBot, startWhatsAppBots, parseWa } from './lib/whatsapp-door.mjs';
 import { applySlotSugar } from './lib/slot-sugar.mjs';
 import { isDevFloorAlive, devFloorPid, floorCommand, readFloorEnv } from './lib/dev-floor-procs.mjs';
-import { dsiConfigPath, ensureDsiConfig, setDshAuthToken } from './lib/dsi-config.mjs';
+import { dsiConfigPath, dsiTemplatePath, ensureDsiConfig, setDshAuthToken } from './lib/dsi-config.mjs';
 import { runOvPlugin } from './lib/ov-plugin.mjs';
 import { applyDshPathSugar, applyDshVersionSugar, dshWebVersion, dshPackageCached, warnIfFirstRunDownload, hostPortFromArgs } from './lib/host-launch.mjs';
 
@@ -735,7 +735,7 @@ function startDsiDevServer(defaultPort = '5175', dshBase = undefined, mode = 'pa
 		env: {
 			...process.env,
 			// Same first-start bootstrap seam as the built server.
-			DSI_TEMPLATE_PATH: process.env.DSI_TEMPLATE_PATH ?? path.join(packageRoot, 'template', '.dsi'),
+			DSI_TEMPLATE_PATH: dsiTemplatePath(),
 			// Dev-floor marker (RCA 2026-09-27): the plugin-rack bounce reads
 			// this from the API server's env to re-serve --dev instead of the
 			// stale build. Nothing else may set it.
@@ -767,7 +767,7 @@ function startDsiServer(defaultPort = '5174', dshBase = undefined, opts = {}) {
 			HOST: process.env.HOST ?? '127.0.0.1',
 			// First-start bootstrap seam: the server clones template/dsi-preset to ~/.dsi
 			// when the operator home is absent (src/lib/server/settings-document.ts).
-			DSI_TEMPLATE_PATH: process.env.DSI_TEMPLATE_PATH ?? path.join(packageRoot, 'template', '.dsi'),
+			DSI_TEMPLATE_PATH: dsiTemplatePath(),
 			// A6 D7c: the brain marker rides EVERY floor, build included — the
 			// vite child got it via startDsiDevServer's devModeEnv spread; the
 			// built server was silently dropping it (caught by the live gate).

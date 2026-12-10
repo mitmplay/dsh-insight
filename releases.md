@@ -1,3 +1,16 @@
+## 0.19.4
+
+Bumped from 0.19.3 — the template home: a first run gives `~/.dsi` the shipped settings, prompts and resources again (ADR-0109). 0.19.3 was never published, so this release also carries its sub-package ranges to npm for the first time.
+
+### Bug fixes
+- **A fresh machine got an empty settings file and no prompt library** — the shipped template was renamed to `template/dsi-preset` (0.14.3 → 0.19.3) and four readers still built `template/.dsi`. `dsiTemplatePath()` in `bin/lib/dsi-config.mjs` is now the launcher's one name for it (`bin/dsi.mjs` takes it at both sites), and the server's `templateHomePath` defaults to the same folder. Pinned by `tests/unit/dsi-config.test.ts`, `tests/unit/home-template.test.ts`, and `tests/unit/template-default.test.ts` — the test that leaves the `DSI_TEMPLATE_PATH` seam unset and resolves the real default.
+- **The seed fell back in silence** — when no shipped `settings.yaml` is found the launcher still writes an empty settings file (a stripped package must start), and now prints one stderr line naming the path it looked at.
+- **The package shipped another database's write log** — `template/.dsi/prompts.sqlite-shm` and `-wal` (gitignored, on the publisher's disk) reached npm because `files` ships the working tree. `scripts/template-pack-gate.mjs` runs first in `prepublishOnly`: it deletes `*-shm` / `*.sqlite-wal` under `template/` and refuses to publish while the file list differs from the eight expected files. Pinned by `tests/unit/template-pack-gate.test.ts`.
+- **Homes the bug already touched repair themselves on their next start** — in the bootstrap's top-up branch only: `prompts.sqlite-shm` / `-wal` beside an absent `prompts.sqlite` are removed, and a settings file that holds nothing but `dsh.authToken` gains the template's top-level keys with the token kept. Every other existing settings file stays byte-identical (five tests).
+
+### Sub-packages
+- None bumped — chat-bridge 0.3.0, telegram-bot 0.6.0, whatsapp-bot 0.3.0 and container-base 0.3.4 are unchanged and match npm. This root publish is what finally delivers the chat-bridge 0.3.0 range recorded under 0.19.3.
+
 ## 0.19.3
 
 Bumped from 0.19.2 — the sealed default: a bot with no blueprint builds `bot-std`, never the open shelf (ADR-0108). No root code changes; this release records the sub-packages.

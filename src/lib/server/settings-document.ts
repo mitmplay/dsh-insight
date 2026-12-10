@@ -13,7 +13,7 @@
  * route (wave 2) is the only consumer of these functions.
  */
 
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -92,7 +92,7 @@ export function migrateLegacyDsiConfig(settingsPath: string, legacyPath?: string
  *  by bin/dsi.mjs from the package root) → `template/dsi-preset` under the cwd
  *  (dev runs). */
 export function templateHomePath(templatePath?: string): string {
-	return templatePath ?? process.env.DSI_TEMPLATE_PATH ?? join(process.cwd(), 'template', '.dsi');
+	return templatePath ?? process.env.DSI_TEMPLATE_PATH ?? join(process.cwd(), 'template', 'dsi-preset');
 }
 
 /** Outcome of a first-start bootstrap attempt. */
@@ -110,6 +110,14 @@ export type EnsureHomeResult = 'exists' | 'cloned' | 'merged' | 'no-template';
  * the seed signature (settings.yaml present) keeps arbitrary pre-created
  * directories untouched. A missing template is a silent no-op so builds
  * without one degrade to the defaults contract.
+ *
+ * Repair of the homes a stale template path produced (ADR-0109 D5), in the
+ * top-up branch only: (a) `prompts.sqlite-shm` / `prompts.sqlite-wal` beside
+ * an ABSENT `prompts.sqlite` are another database's leftovers and go before
+ * the copy lands the real one; (b) when settings.yaml is the launcher's
+ * stub — a mapping whose only top-level key is `dsh` — the template's
+ * absent top-level keys are added and nothing present is changed. Every
+ * other settings file stays byte-identical.
  * @param homePath - test seam overriding the operator home directory.
  * @param templatePath - test seam overriding the template directory.
  * @returns `exists` (home present and nothing added), `cloned` (full template
@@ -128,10 +136,38 @@ export function ensureDsiHome(homePath?: string, templatePath?: string): EnsureH
 	// or the token watcher) gets topped up — arbitrary pre-created dirs stay
 	// untouched.
 	if (!existsSync(join(home, 'settings.yaml'))) return 'exists';
+	repairTouchedHome(home, template);
 	cpSync(template, home, { recursive: true, force: false, errorOnExist: false });
 	return 'merged';
 }
 
+/** ADR-0109 D5: mend a home the stale-template bug left partial. Never
+ *  throws — a settings file that is not the exact launcher stub, or does
+ *  not parse, is left byte-identical. */
+function repairTouchedHome(home: string, template: string): void {
+	// (a) stray sidecars beside an absent database: the copy would otherwise
+	// pair the template's prompts.sqlite with another database's write log.
+	if (!existsSync(join(home, 'prompts.sqlite'))) {
+		for (const name of ['prompts.sqlite-shm', 'prompts.sqlite-wal']) {
+			const stray = join(home, name);
+			if (existsSync(stray)) {
+				try { unlinkSync(stray); } catch { /* read-only home: the copy still tops up */ }
+			}
+		}
+	}
+	// (b) the stub fill.
+	try {
+		const settingsPath = join(home, 'settings.yaml');
+		const stub = parse(readFileSync(settingsPath, 'utf-8'));
+		if (!isConfigRecord(stub) || Object.keys(stub).length !== 1 || !('dsh' in stub)) return;
+		const shipped = parse(readFileSync(join(template, 'settings.yaml'), 'utf-8'));
+		if (!isConfigRecord(shipped)) return;
+		writeAtomic(settingsPath, stringify({ ...shipped, ...stub }));
+	} catch {
+		// Not ours to repair (unparseable, unreadable) — leave it alone.
+	}
+}
+ 
 /** Atomic write: temp file in the target directory, then rename. */
 function writeAtomic(path: string, text: string): void {
 	mkdirSync(dirname(path), { recursive: true });

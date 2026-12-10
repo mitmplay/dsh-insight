@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 
 import {
 	ensureDsiHome,
@@ -21,6 +22,9 @@ beforeEach(() => {
 	mkdirSync(template, { recursive: true });
 	writeFileSync(join(template, 'settings.yaml'), 'home:\n  refreshMs: 1234\n', 'utf-8');
 	writeFileSync(join(template, 'prompts.sqlite'), 'seed-bytes', 'utf-8');
+	mkdirSync(join(template, 'resources'));
+	writeFileSync(join(template, 'resources', 'skills-reff.md'), '# skills', 'utf-8');
+	writeFileSync(join(template, 'config.json'), '{}', 'utf-8');
 });
 
 afterEach(() => {
@@ -29,6 +33,78 @@ afterEach(() => {
 });
 
 describe('ensureDsiHome', () => {
+	it('defaults to template/dsi-preset under the cwd when DSI_TEMPLATE_PATH is unset (ADR-0109 D1)', () => {
+		delete process.env.DSI_TEMPLATE_PATH;
+		const shipped = join(process.cwd(), 'template', 'dsi-preset');
+		expect(templateHomePath()).toBe(shipped);
+		for (const entry of ['settings.yaml', 'prompts.sqlite', 'a2a.sqlite', 'resources']) {
+			expect(existsSync(join(shipped, entry)), entry).toBe(true);
+		}
+		process.env.DSI_TEMPLATE_PATH = '/elsewhere/template';
+		expect(templateHomePath()).toBe('/elsewhere/template');
+	});
+
+	// ADR-0109 D5: homes the stale template path left partial repair on their
+	// next start; every other settings file stays byte-identical.
+	it('D5a — removes stray sidecars beside an absent prompts.sqlite, then lands the database', () => {
+		mkdirSync(home, { recursive: true });
+		writeFileSync(join(home, 'settings.yaml'), 'home:\n  refreshMs: 9\n', 'utf-8');
+		writeFileSync(join(home, 'prompts.sqlite-shm'), '', 'utf-8');
+		writeFileSync(join(home, 'prompts.sqlite-wal'), '', 'utf-8');
+		expect(ensureDsiHome(home, template)).toBe('merged');
+		expect(readdirSync(home).sort()).toEqual(['config.json', 'prompts.sqlite', 'resources', 'settings.yaml']);
+		expect(readFileSync(join(home, 'prompts.sqlite'), 'utf-8')).toBe('seed-bytes');
+	});
+
+	it('D5a — keeps the sidecars of a database the home already has', () => {
+		mkdirSync(home, { recursive: true });
+		writeFileSync(join(home, 'settings.yaml'), 'home:\n  refreshMs: 9\n', 'utf-8');
+		writeFileSync(join(home, 'prompts.sqlite'), 'live', 'utf-8');
+		writeFileSync(join(home, 'prompts.sqlite-wal'), 'log', 'utf-8');
+		expect(ensureDsiHome(home, template)).toBe('merged');
+		expect(readFileSync(join(home, 'prompts.sqlite-wal'), 'utf-8')).toBe('log');
+	});
+
+	it('D5b — fills the launcher stub with the template keys and keeps its token', () => {
+		mkdirSync(home, { recursive: true });
+		writeFileSync(join(home, 'settings.yaml'), 'dsh:\n  authToken: t\n', 'utf-8');
+		expect(ensureDsiHome(home, template)).toBe('merged');
+		const doc = parse(readFileSync(join(home, 'settings.yaml'), 'utf-8')) as Record<string, unknown>;
+		expect(doc['dsh']).toEqual({ authToken: 't' });
+		expect(doc['home']).toEqual({ refreshMs: 1234 });
+		expect(Object.keys(doc).sort()).toEqual(['dsh', 'home']);
+	});
+
+	it('D5b — a settings file with other keys stays byte-identical', () => {
+		mkdirSync(home, { recursive: true });
+		writeFileSync(join(home, 'settings.yaml'), 'home:\n  refreshMs: 9\n', 'utf-8');
+		expect(ensureDsiHome(home, template)).toBe('merged');
+		expect(readFileSync(join(home, 'settings.yaml'), 'utf-8')).toBe('home:\n  refreshMs: 9\n');
+	});
+
+	it('D5b — a settings file holding home and dsh stays byte-identical', () => {
+		mkdirSync(home, { recursive: true });
+		const text = 'home:\n  refreshMs: 9\ndsh:\n  authToken: keep\n';
+		writeFileSync(join(home, 'settings.yaml'), text, 'utf-8');
+		expect(ensureDsiHome(home, template)).toBe('merged');
+		expect(readFileSync(join(home, 'settings.yaml'), 'utf-8')).toBe(text);
+	});
+
+	it('D5b — an unparseable settings file stays byte-identical and does not throw', () => {
+		mkdirSync(home, { recursive: true });
+		const text = 'home: [unclosed\n';
+		writeFileSync(join(home, 'settings.yaml'), text, 'utf-8');
+		expect(() => ensureDsiHome(home, template)).not.toThrow();
+		expect(readFileSync(join(home, 'settings.yaml'), 'utf-8')).toBe(text);
+	});
+
+	it('D5b — a stub without a parseable template settings file is left alone', () => {
+		mkdirSync(home, { recursive: true });
+		writeFileSync(join(home, 'settings.yaml'), 'dsh:\n  authToken: t\n', 'utf-8');
+		rmSync(join(template, 'settings.yaml'));
+		expect(() => ensureDsiHome(home, template)).not.toThrow();
+		expect(readFileSync(join(home, 'settings.yaml'), 'utf-8')).toBe('dsh:\n  authToken: t\n');
+	});
 	it('clones the template into a missing home', () => {
 		expect(ensureDsiHome(home, template)).toBe('cloned');
 		expect(readSettingsDocument('dsi', join(home, 'settings.yaml')).text).toContain('refreshMs: 1234');

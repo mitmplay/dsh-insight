@@ -139,7 +139,7 @@ describe('dsi.mjs — first-run config seed (ENOENT 2026-11-04)', () => {
 	it('the seed clones the template settings.yaml and never touches an existing config', () => {
 		const fn = configLib.slice(configLib.indexOf('function ensureDsiConfig'), configLib.indexOf('function setDshAuthToken'));
 		expect(fn).toContain('existsSync(configPath)'); // early-return guard
-		expect(fn).toContain("'template', '.dsi'"); // shipped template source
+		expect(fn).toContain('dsiTemplatePath()'); // shipped template source — the ONE name (ADR-0109 D1)
 		expect(fn).toContain("'{}\\n'"); // degrade-to-empty fallback
 	});
 });
