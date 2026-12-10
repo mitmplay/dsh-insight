@@ -1,3 +1,17 @@
+## 0.19.1
+
+Bumped from 0.19.0 — a repair release, no feature: the published 0.19.0 manifest is broken and npm will not let the same version go out twice.
+
+### Bug fixes
+- **A root that can be installed** — `dsi@0.19.0` was published with `npm publish`, which copies the manifest verbatim, so it declares `"@deepseek-insight/chat-bridge": "workspace:^"`; npm cannot resolve that and a clean install of 0.19.0 fails (`pnpm add` → `ERR_PNPM_WORKSPACE_PKG_NOT_FOUND`). Nothing in the code changed for this: the release exists so the root goes out through `pnpm publish`, which rewrites the range to `^0.2.0` (pack gate: `workspace:` count 0 on the packed 0.19.1). The same fault was in 0.18.0.
+- **Typecheck clean for the packages' prepublish chain** (`5bb9d4e3`) — 14 errors in the test files of `chat-bridge` and `whatsapp-bot` stopped `prepublishOnly` (typecheck → test → publint) for those two packages; all three bot packages now pass it. Test files only; none of them ships in a tarball.
+
+### Docs
+- The WhatsApp Flag's live gate rerun on the PUBLISHED `whatsapp-bot@0.2.0` passes — slot 1's bots answer `already running`, a first run on slot 9 ends at an announced QR against the npm build; ADR-0107 Amendment 6 (`0c032094`).
+
+### Sub-packages
+- None bumped — chat-bridge 0.2.0, telegram-bot 0.5.0, whatsapp-bot 0.2.0 and container-base 0.3.4 are unchanged since 0.19.0 and match npm.
+
 ## 0.19.0
 
 Bumped from 0.18.0 — five waves on the bot side of the floor: Mermaid End to End (ADR-0103), The Birth Mark (ADR-0104), The Second Number (ADR-0105), The Armed Turn retry (ADR-0106) and The WhatsApp Flag, the second launcher door `--wa` (ADR-0107).
