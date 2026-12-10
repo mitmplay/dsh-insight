@@ -1,6 +1,10 @@
 {
   "bundles": [
     {
+      "name": "@local/dsh-tool-dispatch",
+      "dir": "tool-dispatch"
+    },
+    {
       "name": "@local/dsh-telegram-presets",
       "dir": "bot-presets",
       "required": [

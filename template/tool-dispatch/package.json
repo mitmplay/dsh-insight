@@ -1,0 +1,28 @@
+{
+  "name": "@local/dsh-tool-dispatch",
+  "version": "1.0.0",
+  "description": "The dispatch tool (ADR-0101): a bot's agent hands a task to a declared peer's group session through the harness, with the correlation protocol written in. No token, no Telegram, no waiting.",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "cordis.patch.yml",
+    "package.json"
+  ],
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "devDependencies": {
+    "vitest": "^4.1.9"
+  }
+}

@@ -1,0 +1,8 @@
+# @local/dsh-tool-dispatch — an empty bundle patch on purpose (ADR-0101 D3 / D9).
+#
+# The dispatch tool is PRESET-SCOPED: it is mounted by one row under preset-telegram-ops in
+# ~/agentic-ai/strata-poly/telegram-presets/cordis.patch.yml, never profile-wide — relaywizard-bot
+# (no preset) must not get it in V1. This file exists so the bundle has the standard shape
+# (package.json dsh.bundle.patch); installing the bundle registers the package name, and the
+# preset row is what makes the tool live for a bot.
+- insert: []

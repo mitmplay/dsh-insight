@@ -1,3 +1,18 @@
+## 0.19.6
+
+Bumped from 0.19.5 — the dispatch bundle ships: `bot-ops` is no longer a listed-but-broken blueprint on a clean machine.
+
+### Bug fixes
+- **`bot-ops` opened every session with an error on a clean machine** — `DSH RPC gateway/internal: resume failed … tool-dispatch (@local/dsh-tool-dispatch): never started`. The `bot-ops` row names the dispatch plugin, but that plugin is a separate bundle which the package never shipped, and the blueprint bundle declares no dependency on it, so nothing installed it. The bundle now ships as `template/tool-dispatch/` (a byte-for-byte copy: plain JavaScript, no runtime dependency, no build step, an empty overlay), and `blueprints.json` lists it first, so a clean profile mounts it before the blueprints. Analysis: `dev/kb/rca/2026-12/2026-12-10 - RCA — The Blueprint That Borrowed a Tool`. Regression tests: `tests/unit/template-pack-gate.test.ts` ("the dispatch bundle is a prerequisite…", "a shipped bundle is self-contained…") and `tests/unit/blueprint-shelf.test.ts` ("lists the dispatch bundle before the blueprint bundle…").
+- **The pack gate names the six new files** — `scripts/template-pack-gate.mjs` `EXPECTED` grows from 14 to 20, so a package cannot ship without the dispatch bundle.
+
+### Still open
+- Not yet shown live: no clean-machine run has yet opened a working `bot-ops` with this bundle.
+- The start-up check still asks only whether the three blueprints are listed, not whether the host marks one `broken`.
+
+### Sub-packages
+- None bumped — chat-bridge 0.3.0, telegram-bot 0.6.0, whatsapp-bot 0.3.0 and container-base 0.3.4 are unchanged and match npm.
+
 ## 0.19.5
 
 Bumped from 0.19.4 — the blueprint shelf: a machine that never ran DSI gets the three bot blueprints installed and checked before a bot door starts (ADR-0111).

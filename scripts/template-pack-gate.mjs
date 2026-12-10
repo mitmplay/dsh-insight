@@ -35,7 +35,13 @@ export const EXPECTED = Object.freeze([
 	'dsi-preset/resources/plugins-reff.md',
 	'dsi-preset/resources/skills-reff.md',
 	'local-chat-preset/cordis.patch.yml',
-	'local-chat-preset/package.json'
+	'local-chat-preset/package.json',
+	'tool-dispatch/cordis.patch.yml',
+	'tool-dispatch/package.json',
+	'tool-dispatch/src/host.js',
+	'tool-dispatch/src/index.js',
+	'tool-dispatch/src/peers.js',
+	'tool-dispatch/src/protocol.js'
 ]);
 
 /** A SQLite sidecar: `*-shm` or `*.sqlite-wal`. */

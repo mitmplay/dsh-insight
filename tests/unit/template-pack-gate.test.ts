@@ -39,7 +39,7 @@ afterEach(() => {
 });
 
 describe('template-pack-gate', () => {
-	it('EXPECTED is the eight template files of ADR-0109 plus the six blueprint files of ADR-0111', () => {
+	it('EXPECTED is the eight template files of ADR-0109 plus the blueprint and dispatch files of ADR-0111', () => {
 		expect([...EXPECTED].sort()).toEqual([
 			'bot-presets/blueprints.json',
 			'bot-presets/cordis.patch.yml',
@@ -54,7 +54,13 @@ describe('template-pack-gate', () => {
 			'dsi-preset/resources/skills-reff.md',
 			'dsi-preset/settings.yaml',
 			'local-chat-preset/cordis.patch.yml',
-			'local-chat-preset/package.json'
+			'local-chat-preset/package.json',
+			'tool-dispatch/cordis.patch.yml',
+			'tool-dispatch/package.json',
+			'tool-dispatch/src/host.js',
+			'tool-dispatch/src/index.js',
+			'tool-dispatch/src/peers.js',
+			'tool-dispatch/src/protocol.js'
 		]);
 	});
 
@@ -119,13 +125,56 @@ describe('template bot-presets — the Blueprint Shelf (ADR-0111)', () => {
 		};
 	const blueprintRows = () => (rowsOf('bot-presets').insert ?? []).filter((row) => row.config?.id?.startsWith('bot-'));
 
-	it('the manifest names the two shipped bundles, by the package name each carries', () => {
-		expect(manifest.bundles.map((bundle) => bundle.dir).sort()).toEqual(['bot-presets', 'local-chat-preset']);
+	it('the manifest names the three shipped bundles, by the package name each carries, dispatch first', () => {
+		expect(manifest.bundles.map((bundle) => bundle.dir)).toEqual(['tool-dispatch', 'bot-presets', 'local-chat-preset']);
 		for (const bundle of manifest.bundles) {
 			const pkg = JSON.parse(readFileSync(join(real, bundle.dir, 'package.json'), 'utf-8')) as { name: string; dsh?: { bundle?: unknown } };
 			expect(pkg.name).toBe(bundle.name);
 			expect(pkg.dsh?.bundle).toBeDefined(); // dsh mounts it as a bundle and records the entry in the profile itself
 		}
+	});
+
+	it('the dispatch bundle is a prerequisite: listed first, no preset of its own, an empty overlay, plain JavaScript (RCA 2026-12-10)', () => {
+		expect(manifest.bundles[0]).toEqual({ name: '@local/dsh-tool-dispatch', dir: 'tool-dispatch' });
+		const pkg = JSON.parse(readFileSync(join(real, 'tool-dispatch', 'package.json'), 'utf-8')) as { name: string; files: string[]; scripts?: Record<string, string>; dependencies?: unknown; devDependencies?: unknown };
+		expect(pkg.name).toBe('@local/dsh-tool-dispatch');
+		expect(pkg.dependencies ?? {}).toEqual({}); // no runtime dependency
+		expect(Object.keys(pkg.scripts ?? {})).toEqual(['test']); // no build step
+		// it ships exactly what its own files list names
+		const shipped = files(join(real, 'tool-dispatch')).map((rel) => rel.split('/').slice(0, 1)[0]);
+		expect([...new Set(shipped)].sort()).toEqual([...pkg.files].sort());
+		// its overlay adds no row: installing it only makes the package resolvable for the bot-ops row
+		expect((rowsOf('tool-dispatch') as { insert?: unknown }).insert).toEqual([]);
+		// its sources import node built-ins and their own files, nothing else
+		for (const file of readdirSync(join(real, 'tool-dispatch', 'src'))) {
+			for (const match of readFileSync(join(real, 'tool-dispatch', 'src', file), 'utf-8').matchAll(/from\s+'([^']+)'/g)) {
+				expect(match[1]!.startsWith('node:') || match[1]!.startsWith('./'), `${file} imports ${match[1]}`).toBe(true);
+			}
+		}
+	});
+
+	it('a shipped bundle is self-contained: every plugin a shipped row names is dsh\'s own or a bundle the manifest ships (RCA 2026-12-10)', () => {
+		/** every `name: '@…'` in a parsed patch, at any depth */
+		const pluginNames = (value: unknown, out = new Set<string>()): Set<string> => {
+			if (Array.isArray(value)) value.forEach((item) => pluginNames(item, out));
+			else if (value !== null && typeof value === 'object') {
+				for (const [key, item] of Object.entries(value)) {
+					if (key === 'name' && typeof item === 'string' && item.startsWith('@')) out.add(item);
+					else pluginNames(item, out);
+				}
+			}
+			return out;
+		};
+		const names = new Set(manifest.bundles.map((bundle) => bundle.name));
+		for (const bundle of manifest.bundles) {
+			const pkg = JSON.parse(readFileSync(join(real, bundle.dir, 'package.json'), 'utf-8')) as { dependencies?: Record<string, string> };
+			for (const plugin of pluginNames(rowsOf(bundle.dir))) {
+				if (plugin.startsWith('@deepseek-ai/')) continue; // ships inside dsh itself
+				expect(names.has(plugin) || pkg.dependencies?.[plugin] !== undefined, `${bundle.dir} names ${plugin}, which nothing ships`).toBe(true);
+			}
+		}
+		// the row that left bot-ops broken on a clean machine
+		expect(pluginNames(rowsOf('bot-presets'))).toContain('@local/dsh-tool-dispatch');
 	});
 
 	it('every required and advisory id is a row of its own bundle', () => {
