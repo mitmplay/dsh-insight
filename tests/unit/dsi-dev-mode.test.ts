@@ -161,7 +161,9 @@ describe('dsi.mjs source contract (wiring pins)', () => {
     const teardownSrc = readFileSync('bin/lib/floor-teardown.mjs', 'utf8');
     expect(teardownSrc.includes('host?.kill?.(signal)')).toBe(true);
     expect(teardownSrc.includes('ui?.kill?.(signal)')).toBe(true);
-    expect(src.includes('wireFloorTeardown({ host, ui })')).toBe(true);
+    // ADR-0111 D5: the exit seam carries the refused-door exit code (70); the
+    // wiring call itself is unchanged in shape.
+    expect(src.includes('wireFloorTeardown({ host, ui, exitProcess: (code) => process.exit(doorRefused ? 70 : code) })')).toBe(true);
   });
 
   it('usage documents --dev in-process', () => {

@@ -22,7 +22,7 @@
             config:
               serverName: browse
               transport: stdio
-              command: /Users/wharsojo/.local/bin/browse
+              command: !!js process.env.DSI_BROWSE || 'browse'
               args: [ mcp ]
               env: {}
               cwd: !!js process.cwd()

@@ -204,3 +204,104 @@ describe('dsh-web-synced.sh — update_token survives a missing settings.yaml (E
 		expect(readFileSync(configPath, 'utf-8')).not.toContain('tok-bad'); // untouched
 	});
 });
+
+/**
+ * ADR-0111 The Blueprint Shelf (2.2-T) — the launcher's ensure step and the
+ * door gate, pinned structurally the way this file pins the mirror: source
+ * order (bin/dsi.mjs executes at import) plus the lib's real behaviour in
+ * tests/unit/blueprint-shelf.test.ts.
+ */
+describe('dsi.mjs — The Blueprint Shelf wiring (ADR-0111)', () => {
+	const shelf = readFileSync(join(repoRoot, 'bin', 'lib', 'blueprint-shelf.mjs'), 'utf-8');
+	const all = (needle: string) => [...cli.matchAll(new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'))].map((m) => m.index ?? -1);
+	const fn = (name: string) => {
+		const start = cli.indexOf(`function ${name}(`);
+		expect(start, name).toBeGreaterThan(-1);
+		const end = cli.indexOf('\n}\n', start);
+		return cli.slice(start, end);
+	};
+
+	it('imports the shelf module', () => {
+		expect(cli).toContain("from './lib/blueprint-shelf.mjs'");
+		for (const name of ['ensureBlueprints', 'waitForBlueprints']) expect(cli).toContain(name);
+	});
+
+	it('runSkillsMirror passes BOTH shipped skill folders (ADR-0111 fact 8)', () => {
+		const body = fn('runSkillsMirror');
+		expect(body).toContain("['.agents', 'skills']");
+		expect(cli).toContain("from './lib/mirror-skills.mjs'"); // the shared mirror, not a second copier
+	});
+
+	it('ensureBlueprints() sits after the skills mirror and before the children, on BOTH paths', () => {
+		const mirrors = all('\trunSkillsMirror();');
+		const ensures = all('ensureBlueprints({ templateRoot:');
+		expect(mirrors).toHaveLength(2);
+		expect(ensures).toHaveLength(2);
+		// pair path: the mirror call, then the ensure inside runSyncedPair, then the host spawn
+		expect(mirrors[0]).toBeLessThan(cli.indexOf('runSyncedPair(hostArgs'));
+		expect(ensures[0]).toBeGreaterThan(cli.indexOf('async function runSyncedPair('));
+		expect(ensures[0]).toBeLessThan(cli.indexOf("spawn('/bin/sh', [script, ...hostSpawnArgs]"));
+		// web path: the mirror call, the ensure, the child
+		expect(mirrors[1]).toBeLessThan(ensures[1]);
+		expect(ensures[1]).toBeLessThan(cli.indexOf('const child ='));
+		// it is read from the package template, one level above the template home
+		expect(cli).toContain("ensureBlueprints({ templateRoot: path.resolve(dsiTemplatePath(), '..'), webVersion: dshWebVersion() });");
+	});
+
+	it('ensureBlueprints runs on every start: neither call sits under a bot flag', () => {
+		for (const line of cli.split('\n').filter((text) => text.includes('ensureBlueprints({ templateRoot:'))) {
+			expect(line).toMatch(/^\tensureBlueprints\(/); // one tab: function-body level, not inside an `if`
+		}
+		const pair = cli.slice(cli.indexOf('async function runSyncedPair('), cli.indexOf('function startDoorGated('));
+		expect(pair).not.toMatch(/if \((opts\.telegram|opts\.whatsapp|tg\.flag|wa\.flag)[^\n]*\n[^\n]*ensureBlueprints/);
+	});
+
+	it('each of the four door sites is reached through the readiness check — none calls a door start directly', () => {
+		expect(all("startDoorGated('telegram',")).toHaveLength(2); // pair + web
+		expect(all("startDoorGated('whatsapp',")).toHaveLength(2);
+		const telegram = all('startTelegramBot({');
+		const whatsapp = all('startWhatsAppBots({');
+		expect(telegram).toHaveLength(2);
+		expect(whatsapp).toHaveLength(2);
+		for (const at of [...telegram, ...whatsapp]) {
+			// the door start is the callback of a gated call on the same line
+			expect(cli.slice(cli.lastIndexOf('\n', at), at)).toContain('startDoorGated(');
+		}
+		expect(cli).not.toMatch(/\.then\(\(up\) => start(TelegramBot|WhatsAppBots)\(/); // the old direct form is gone
+	});
+
+	it('the gate sits INSIDE the page-listening step and keeps the door contract', () => {
+		const body = fn('startDoorGated');
+		expect(body.indexOf('waitPortListening(')).toBeLessThan(body.indexOf('waitForBlueprints('));
+		expect(body.indexOf('waitForBlueprints(')).toBeLessThan(body.indexOf('start(up)'));
+		expect(body).toContain('if (!verdict.ok)');
+		expect(body).toContain('start(up);');
+	});
+
+	it('a refusal is one stderr line naming the door and the missing blueprints, and makes the floor exit 70', () => {
+		const body = fn('startDoorGated');
+		expect(body).toContain('not started — blueprint(s) missing from the host:');
+		expect(body).toContain('not started — blueprint check unreachable:');
+		expect(body).toContain('doorRefused = true;');
+		expect(body).toContain('process.exitCode = 70;');
+		expect(body).toContain('console.error(');
+		// both floors honour the flag where they exit
+		expect(cli).toContain('exitProcess: (code) => process.exit(doorRefused ? 70 : code)');
+		expect(cli).toContain('process.exit(signal ? 1 : doorRefused ? 70 : (code ?? 1));');
+		// local-chat is reported and never gates
+		expect(body).toContain('advisoryMissing');
+		expect(body).not.toMatch(/advisoryMissing\.length\s*>\s*0\)\s*[^\n]*return/);
+	});
+
+	it('the page keeps serving: the refusal returns from the door callback only', () => {
+		const body = fn('startDoorGated');
+		expect(body).not.toContain('process.exit('); // 70 is the floor\'s EVENTUAL exit code
+		expect(body).not.toContain('child.kill');
+		expect(body).not.toContain('.kill(');
+	});
+
+	it('the shelf module carries the shared layer and no second copy of it', () => {
+		for (const shared of ["from './dsi-config.mjs'", "from './mirror-skills.mjs'", "from './plugin-chain.mjs'", "from './ov-plugin.mjs"]) expect(shelf).toContain(shared);
+		expect(shelf).not.toMatch(/node_modules|from 'yaml'|from 'zod'/); // node built-ins and the repo's own bin/lib only
+	});
+});

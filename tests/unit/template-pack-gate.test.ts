@@ -1,10 +1,13 @@
-/** ADR-0109 D3: the package ships the template clean and whole. */
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+/** ADR-0109 D3: the package ships the template clean and whole. ADR-0111 D1/D4/D7: it also ships the bot blueprints. */
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { parse } from 'yaml';
+
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { CORDIS_YAML_OPTIONS } from '../../bin/lib/cordis-dialect.mjs';
 import { clean, EXPECTED, isSidecar, verify } from '../../scripts/template-pack-gate.mjs';
 
 const real = join(import.meta.dirname, '..', '..', 'template');
@@ -36,8 +39,14 @@ afterEach(() => {
 });
 
 describe('template-pack-gate', () => {
-	it('EXPECTED is the eight shipped template files', () => {
+	it('EXPECTED is the eight template files of ADR-0109 plus the six blueprint files of ADR-0111', () => {
 		expect([...EXPECTED].sort()).toEqual([
+			'bot-presets/blueprints.json',
+			'bot-presets/cordis.patch.yml',
+			'bot-presets/markers/coder-marker/SKILL.md',
+			'bot-presets/markers/ops-marker/SKILL.md',
+			'bot-presets/markers/std-marker/SKILL.md',
+			'bot-presets/package.json',
 			'dsi-preset/a2a.sqlite',
 			'dsi-preset/config.json',
 			'dsi-preset/prompts.sqlite',
@@ -91,5 +100,107 @@ describe('template-pack-gate', () => {
 		expect(verify(template)).toEqual(['.DS_Store']);
 		expect(clean(template)).toEqual([]);
 		expect(readFileSync(join(template, '.DS_Store'), 'utf-8')).toBe('finder');
+	});
+});
+
+/** ADR-0111 1.2-T / 1.3-T — the shipped blueprints against their manifest. */
+describe('template bot-presets — the Blueprint Shelf (ADR-0111)', () => {
+	type Skill = { name: string; source: 'package' | 'global' | 'marker'; packageDir?: string };
+	type Bundle = { name: string; dir: string; required?: string[]; advisory?: string[] };
+	const manifest = JSON.parse(readFileSync(join(real, 'bot-presets', 'blueprints.json'), 'utf-8')) as {
+		bundles: Bundle[];
+		skills: Record<string, Skill[]>;
+	};
+	const repo = join(real, '..');
+	const rowsOf = (dir: string) =>
+		// a patch file is a list of loader entries; `- insert: […]` is the one the shipped bundles use
+		(({ insert, ...rest }) => ({ insert, ...rest }))(parse(readFileSync(join(real, dir, 'cordis.patch.yml'), 'utf-8'), CORDIS_YAML_OPTIONS)[0]) as {
+			insert?: { config?: { id?: string; order?: number; plugins?: { id: string; config?: Record<string, unknown> }[] } }[];
+		};
+	const blueprintRows = () => (rowsOf('bot-presets').insert ?? []).filter((row) => row.config?.id?.startsWith('bot-'));
+
+	it('the manifest names the two shipped bundles, by the package name each carries', () => {
+		expect(manifest.bundles.map((bundle) => bundle.dir).sort()).toEqual(['bot-presets', 'local-chat-preset']);
+		for (const bundle of manifest.bundles) {
+			const pkg = JSON.parse(readFileSync(join(real, bundle.dir, 'package.json'), 'utf-8')) as { name: string; dsh?: { bundle?: unknown } };
+			expect(pkg.name).toBe(bundle.name);
+			expect(pkg.dsh?.bundle).toBeDefined(); // dsh mounts it as a bundle and records the entry in the profile itself
+		}
+	});
+
+	it('every required and advisory id is a row of its own bundle', () => {
+		for (const bundle of manifest.bundles) {
+			const ids = (rowsOf(bundle.dir).insert ?? []).map((row) => row.config?.id);
+			for (const id of [...(bundle.required ?? []), ...(bundle.advisory ?? [])]) expect(ids).toContain(id);
+		}
+	});
+
+	it('the three blueprint rows keep order 21, 22, 23 and seal only their own folder', () => {
+		const byId = new Map(blueprintRows().map((row) => [row.config?.id, row.config]));
+		expect(byId.size).toBe(3);
+		expect(byId.get('bot-ops')?.order).toBe(21);
+		expect(byId.get('bot-coder')?.order).toBe(22);
+		expect(byId.get('bot-std')?.order).toBe(23);
+		for (const [id, config] of byId) {
+			const seal = config?.plugins?.find((plugin) => plugin.id === 'skill-filesystem')?.config as { includeDefaultRoots?: boolean; customSkillDirs?: string[] };
+			expect(seal?.includeDefaultRoots).toBe(false);
+			// fact 10: the folder is the whole seal — one entry, a `!!js` that joins ~/.dsi/skills/<blueprint>
+			expect(seal?.customSkillDirs).toHaveLength(1);
+			expect((seal?.customSkillDirs?.[0] as { __jsExpr?: string } | undefined)?.__jsExpr).toBe(
+				"process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:os').homedir(), '.dsi', 'skills', '" + id + "')"
+			);
+		}
+	});
+
+	it('every package skill exists in the repo, in the folder the manifest names, with a SKILL.md', () => {
+		for (const skills of Object.values(manifest.skills)) {
+			for (const skill of skills) {
+				if (skill.source !== 'package') continue;
+				expect(['.agents/skills', 'skills']).toContain(skill.packageDir);
+				expect(existsSync(join(repo, skill.packageDir!, skill.name, 'SKILL.md'))).toBe(true);
+			}
+		}
+	});
+
+	it('every marker exists under template/bot-presets/markers, one per blueprint, and no extra ships', () => {
+		const markers = Object.values(manifest.skills).flat().filter((skill) => skill.source === 'marker');
+		expect(markers).toHaveLength(3);
+		for (const [blueprint, skills] of Object.entries(manifest.skills)) {
+			const own = skills.filter((skill) => skill.source === 'marker');
+			expect(own).toHaveLength(1);
+			expect(existsSync(join(real, 'bot-presets', 'markers', own[0]!.name, 'SKILL.md'))).toBe(true);
+			expect(blueprint).toMatch(/^bot-(std|ops|coder)$/);
+		}
+		const listed = new Set(markers.map((marker) => marker.name));
+		expect(readdirSync(join(real, 'bot-presets', 'markers')).every((name) => listed.has(name))).toBe(true);
+	});
+
+	it('exactly two skills are global (brainstorming, bro); the three lists hold the 17 sealed entries', () => {
+		const all = Object.values(manifest.skills).flat();
+		expect(Object.keys(manifest.skills).sort()).toEqual(['bot-coder', 'bot-ops', 'bot-std']);
+		expect(all).toHaveLength(17);
+		expect([...new Set(all.filter((skill) => skill.source === 'global').map((skill) => skill.name))].sort()).toEqual(['brainstorming', 'bro']);
+		expect(all.filter((skill) => skill.source === 'package')).toHaveLength(10); // 8 shipped skills, browse-url in all three
+		expect(all.filter((skill) => skill.source === 'global')).toHaveLength(4); // 2 skills, each sealed by two blueprints
+		expect(all.filter((skill) => skill.source === 'marker')).toHaveLength(3);
+		for (const skills of Object.values(manifest.skills)) expect(new Set(skills.map((skill) => skill.name)).size).toBe(skills.length);
+	});
+
+	it('no shipped row names an operator home directory (ADR-0111 D7)', () => {
+		for (const bundle of manifest.bundles) {
+			const text = readFileSync(join(real, bundle.dir, 'cordis.patch.yml'), 'utf-8');
+			expect(text).not.toMatch(/\/Users\//);
+			expect(text).not.toMatch(/\/home\/[^/\s]+\//);
+		}
+	});
+
+	it('the local-chat browse command is an on-the-machine expression, and the row still parses in the dialect', () => {
+		const text = readFileSync(join(real, 'local-chat-preset', 'cordis.patch.yml'), 'utf-8');
+		expect(text.match(/^\s*command: (.+)$/m)?.[1]).toBe("!!js process.env.DSI_BROWSE || 'browse'");
+		const browse = rowsOf('local-chat-preset').insert?.[0]?.config?.plugins?.find((plugin) => plugin.id === 'mcp-browse')?.config;
+		// the dialect keeps an expression as its marker object; a reader that does not know the tag collapses it to a bare string
+		expect(browse?.command).toEqual({ __jsExpr: "process.env.DSI_BROWSE || 'browse'" });
+		expect(browse?.cwd).toEqual({ __jsExpr: 'process.cwd()' });
+		expect(browse?.failOnStartupError).toBe(false);
 	});
 });

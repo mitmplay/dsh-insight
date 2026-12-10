@@ -1,0 +1,201 @@
+# Agent presets "bot-ops", "bot-coder" and "bot-std": the THREE SEALED blueprints of the floor's side doors
+# (ADR-0100 D3, renamed and extended by ADR-0104 D3/D4; bot-std added by ADR-0108 D1/D2).
+#
+# A bot is a session factory; these rows are what every session it makes is built from.
+# `bot-ops` is bound to BOTH doors (Telegram's whezagl-bot and the WhatsApp bots); `bot-coder` is
+# the repo-work blueprint `/new --coder` builds ONE session from; `bot-std` is the blueprint a bot
+# with NO `agentPreset` in settings builds every session from (the settings reader's default) — a bot
+# never falls back to the open shelf.
+# The profile-level plugin skill `office` rides in every session (ADR-0108 amendment, 2026-12-10); each
+# tool-skill row excludes it: hidden from the model, uncallable by /office (it stays named in /skills).
+# The seal is the skill-filesystem row in each: includeDefaultRoots false + customSkillDirs. With the
+# flag false the scanner pushes NEITHER the project roots NOR ~/.dsh/skills NOR ~/.agents/skills —
+# the scan list is exactly customSkillDirs. There is no /ws around it (the flag is not
+# cwd-sensitive). Recipe: deepseek-insight/dev/kb/telegram-bridge.md, section "Many bots".
+- insert:
+    - id: preset-bot-ops
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: bot-ops
+        name: Bot Ops
+        description: Sealed blueprint for the floor's ops bot, bound to both the Telegram and the WhatsApp doors — persona, bash, files and ONLY the skills under ~/.dsi/skills/bot-ops.
+        order: 21
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: You are the ops bot — a helpful operations assistant reached over Telegram. Reply concisely in plain text; Telegram renders limited Markdown.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              includeDefaultRoots: false
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:os').homedir(), '.dsi', 'skills', 'bot-ops')
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+            config:
+              excludedSkills:
+                - office
+          # ADR-0101 D3/D9: the dispatch tool — ONE declared peer, never self, single group, busy-guarded,
+          # correlation written in. Mounted ONLY here (bot-ops — D4 keeps it out of bot-coder):
+          # relaywizard-bot has no preset and
+          # must not get it in V1. dsiHome follows the skill-filesystem row's own !!js convention.
+          - id: tool-dispatch
+            name: '@local/dsh-tool-dispatch'
+            config:
+              me: whezagl-bot
+              myUsername: whezagl_bot
+              dsiHome: !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:os').homedir(), '.dsi')
+              peers:
+                - name: relaywizard-bot
+                  username: Relaywizard_bot
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+    # ADR-0104 D4: the second sealed blueprint — a coder that works the repo's ASDLC/RCA flow over
+    # a chat. SAME plugin list as bot-ops MINUS tool-dispatch (one declared identity, ADR-0101 D3/D9).
+    # Its seal is ~/.dsi/skills/bot-coder (photocopies of dsi-adr, dsi-spec, dsi-task, dsi-rca,
+    # dsi-spcheck, brainstorming + coder-marker). dsi-sync and dsi-bump-up are ABSENT, not blocked.
+    - id: preset-bot-coder
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: bot-coder
+        name: Bot Coder
+        description: Sealed blueprint for repo work over a chat — ASDLC and RCA skills ONLY, under ~/.dsi/skills/bot-coder, and no dispatch tool.
+        order: 22
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: You are the coder bot — a coder that works through ASDLC and RCA, reached over a chat. Reply concisely in plain text; chat clients render limited Markdown.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              includeDefaultRoots: false
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:os').homedir(), '.dsi', 'skills', 'bot-coder')
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+            config:
+              excludedSkills:
+                - office
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+    # ADR-0108 D1: the third sealed blueprint — a general assistant over a chat. Same plugin list as
+    # bot-coder (NO tool-dispatch). Its seal is ~/.dsi/skills/bot-std (browse-url + std-marker). It is
+    # what a bot with no agentPreset builds every session from (ADR-0108 D2), so no bot session
+    # reaches the open shelf.
+    - id: preset-bot-std
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: bot-std
+        name: Bot Std
+        description: Sealed default blueprint for a bot that names none — a general assistant over a chat, ONLY the skills under ~/.dsi/skills/bot-std
+        order: 23
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: You are a general assistant reached over a chat (Telegram or WhatsApp). Reply concisely in plain text; chat clients render limited Markdown.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              includeDefaultRoots: false
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:os').homedir(), '.dsi', 'skills', 'bot-std')
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+            config:
+              excludedSkills:
+                - office
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

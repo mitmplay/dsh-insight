@@ -52,6 +52,7 @@ import { applySlotSugar } from './lib/slot-sugar.mjs';
 import { isDevFloorAlive, devFloorPid, floorCommand, readFloorEnv } from './lib/dev-floor-procs.mjs';
 import { dsiConfigPath, dsiTemplatePath, ensureDsiConfig, setDshAuthToken } from './lib/dsi-config.mjs';
 import { runOvPlugin } from './lib/ov-plugin.mjs';
+import { ensureBlueprints, waitForBlueprints, REQUIRED_BLUEPRINTS } from './lib/blueprint-shelf.mjs';
 import { applyDshPathSugar, applyDshVersionSugar, dshWebVersion, dshPackageCached, warnIfFirstRunDownload, hostPortFromArgs } from './lib/host-launch.mjs';
 
 // Layman-facing help: wrapped near 76 columns, continuation lines indented,
@@ -462,6 +463,32 @@ function openBrowser(url, delayMs = 2000) {
 	}, delayMs);
 }
 
+/** ADR-0111 D5: a bot door starts ONLY when the host lists the three
+ *  blueprints. The check sits INSIDE the page-listening step (the door
+ *  contract, ADR-0093 D7 / ADR-0107 D2: a door follows the page), because
+ *  the list is the page's own route. Refused = one stderr line naming what
+ *  is missing, and the floor's eventual exit code becomes 70; the page keeps
+ *  serving. `local-chat` is reported and never gates. */
+let doorRefused = false;
+function startDoorGated(door, uiPort, start) {
+	void waitPortListening(Number(uiPort), 60_000).then(async (up) => {
+		const verdict = await waitForBlueprints(uiPort);
+		if (!verdict.ok) {
+			doorRefused = true;
+			process.exitCode = 70;
+			console.error(verdict.unreachable !== null
+				? `dsi dsh: ${door} not started — blueprint check unreachable: ${verdict.unreachable}`
+				: `dsi dsh: ${door} not started — blueprint(s) missing from the host: ${verdict.missing.join(', ')}`);
+			return;
+		}
+		if (verdict.advisoryMissing.length > 0) {
+			console.log(`dsi dsh: preset(s) the host does not list (reported only, a door does not wait for them): ${verdict.advisoryMissing.join(', ')}`);
+		}
+		console.log(`dsi dsh: blueprints verified on the host — ${verdict.presets.filter((id) => REQUIRED_BLUEPRINTS.includes(id)).join(', ')}; ${door} may start`);
+		start(up);
+	});
+}
+
 /** Run the PAIR in the foreground: scripts/dsh-web-synced.sh (dsh web plus
  *  the live token watcher) as the host, then the dsi build — or, with dev,
  *  the Vite dev server (`pnpm dev`'s surface) — as the UI. The pair shares
@@ -483,6 +510,11 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 	// template clone only runs later, inside the UI child). Seed it BEFORE any
 	// child spawns so the first token announce lands, not "token capture failed".
 	ensureDsiConfig();
+	// ADR-0111 D2: every start ensures the blueprints — the skills mirror ran
+	// just before this call (bin/dsi.mjs, the dsh branch), the seal and the
+	// installs land here, BEFORE the host child spawns (the host reads the
+	// profile at boot). With or without a bot flag. Never throws.
+	ensureBlueprints({ templateRoot: path.resolve(dsiTemplatePath(), '..'), webVersion: dshWebVersion() });
 	// ADR-0082 D2 (The Loud Floor): ONE floor per checkout. The pid+boottime
 	// lockfile lives at the checkout root, so each worktree lane (ADR-0072)
 	// locks itself independently. Refused = exit 64 naming the holder pid;
@@ -562,17 +594,17 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 	// ADR-0093 D7 (--tg): the bot dials the page, so it starts only after the
 	// page answers — the stamp names this floor (5174 build / 5175 dev → slot 1).
 	if (opts.telegram === true) {
-		void waitPortListening(uiPort, 60_000).then((up) => startTelegramBot({ uiPort, pageUp: up, only: opts.telegramOnly }));
+		startDoorGated('telegram', uiPort, (up) => startTelegramBot({ uiPort, pageUp: up, only: opts.telegramOnly }));
 	}
 	// ADR-0107 D2/D3: the WhatsApp face follows the page the same way — after
 	// the Telegram door, so a pairing QR is the last thing printed.
 	if (opts.whatsapp === true) {
-		void waitPortListening(uiPort, 60_000).then((up) => startWhatsAppBots({ uiPort, pageUp: up, only: opts.whatsappOnly }));
+		startDoorGated('whatsapp', uiPort, (up) => startWhatsAppBots({ uiPort, pageUp: up, only: opts.whatsappOnly }));
 	}
 	// ADR-0082 D1 (The Loud Floor): every child exit SPEAKS — role, pid,
 	// exit code or signal — before the sibling dies; our own signal forward
 	// speaks too. The lock releases via the process 'exit' handler above.
-	wireFloorTeardown({ host, ui });
+	wireFloorTeardown({ host, ui, exitProcess: (code) => process.exit(doorRefused ? 70 : code) });
 }
 
 /** Kill orphaned dsh/dsi leftovers — ADR-0082 D3: only TRUE orphans (the
@@ -689,10 +721,16 @@ function addZaiProvider() {
  *  per-skill copy-only-if-absent, every repo skill, failures warn and
  *  never block the launch. Silent when nothing was copied or warned. */
 function runSkillsMirror() {
-	const report = mirrorSkills(
-		path.join(packageRoot, '.agents', 'skills'),
-		path.join(homedir(), '.agents', 'skills')
-	);
+	// ADR-0111 fact 8: BOTH shipped folders — `skills/` carries five of the
+	// eight sealed skills and never reached a clean machine's shelf before.
+	const mirrorDir = path.join(homedir(), '.agents', 'skills');
+	const report = { copied: [], skipped: [], warned: [] };
+	for (const folder of ['.agents', 'skills']) {
+		const part = mirrorSkills(path.join(packageRoot, ...folder.split('/')), mirrorDir);
+		report.copied.push(...part.copied);
+		report.skipped.push(...part.skipped);
+		report.warned.push(...part.warned);
+	}
 	for (const name of report.warned) {
 		console.error(`dsi: skills mirror — could not copy ${name} (skipping)`);
 	}
@@ -823,16 +861,18 @@ if (command === 'web') {
 	if (!applySlotSugar(withDev ? 'pair' : 'build')) process.exit(64);
 	if (token !== undefined) setDshAuthToken(token);
 	runSkillsMirror();
+	// ADR-0111 D2: same ensure step as the pair, after the mirror, before the child.
+	ensureBlueprints({ templateRoot: path.resolve(dsiTemplatePath(), '..'), webVersion: dshWebVersion() });
 	const child = withDev ? startDsiDevServer() : startDsiServer();
 	// ADR-0093 D7 (--tg): same contract as the pair — the bot follows the page.
 	if (tg.flag) {
 		const uiPort = process.env.DSI_PORT ?? (withDev ? '5175' : '5174');
-		void waitPortListening(Number(uiPort), 60_000).then((up) => startTelegramBot({ uiPort, pageUp: up, only: tg.only }));
+		startDoorGated('telegram', uiPort, (up) => startTelegramBot({ uiPort, pageUp: up, only: tg.only }));
 	}
 	// ADR-0107 D2/D3: same contract for the WhatsApp face — it follows the page.
 	if (wa.flag) {
 		const uiPort = process.env.DSI_PORT ?? (withDev ? '5175' : '5174');
-		void waitPortListening(Number(uiPort), 60_000).then((up) => startWhatsAppBots({ uiPort, pageUp: up, only: wa.only }));
+		startDoorGated('whatsapp', uiPort, (up) => startWhatsAppBots({ uiPort, pageUp: up, only: wa.only }));
 	}
 	// Same browser-follows-the-UI contract as the pair (runSyncedPair): open
 	// the default browser at the serving port — --dev's Vite server takes
@@ -845,6 +885,6 @@ if (command === 'web') {
 		});
 	}
 	child.on('exit', (code, signal) => {
-		process.exit(signal ? 1 : (code ?? 1));
+		process.exit(signal ? 1 : doorRefused ? 70 : (code ?? 1)); // ADR-0111 D5: a refused door makes the floor's exit code 70
 	});
 }

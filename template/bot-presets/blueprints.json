@@ -1,0 +1,106 @@
+{
+  "bundles": [
+    {
+      "name": "@local/dsh-telegram-presets",
+      "dir": "bot-presets",
+      "required": [
+        "bot-std",
+        "bot-ops",
+        "bot-coder"
+      ]
+    },
+    {
+      "name": "@local/dsh-local-chat-preset",
+      "dir": "local-chat-preset",
+      "advisory": [
+        "local-chat"
+      ]
+    }
+  ],
+  "skills": {
+    "bot-std": [
+      {
+        "name": "browse-url",
+        "source": "package",
+        "packageDir": ".agents/skills"
+      },
+      {
+        "name": "std-marker",
+        "source": "marker"
+      }
+    ],
+    "bot-ops": [
+      {
+        "name": "brainstorming",
+        "source": "global"
+      },
+      {
+        "name": "bro",
+        "source": "global"
+      },
+      {
+        "name": "browse-url",
+        "source": "package",
+        "packageDir": ".agents/skills"
+      },
+      {
+        "name": "dsi-telegram",
+        "source": "package",
+        "packageDir": ".agents/skills"
+      },
+      {
+        "name": "dsi-whatsapp",
+        "source": "package",
+        "packageDir": ".agents/skills"
+      },
+      {
+        "name": "ops-marker",
+        "source": "marker"
+      }
+    ],
+    "bot-coder": [
+      {
+        "name": "brainstorming",
+        "source": "global"
+      },
+      {
+        "name": "bro",
+        "source": "global"
+      },
+      {
+        "name": "browse-url",
+        "source": "package",
+        "packageDir": ".agents/skills"
+      },
+      {
+        "name": "dsi-adr",
+        "source": "package",
+        "packageDir": "skills"
+      },
+      {
+        "name": "dsi-rca",
+        "source": "package",
+        "packageDir": "skills"
+      },
+      {
+        "name": "dsi-spcheck",
+        "source": "package",
+        "packageDir": "skills"
+      },
+      {
+        "name": "dsi-spec",
+        "source": "package",
+        "packageDir": "skills"
+      },
+      {
+        "name": "dsi-task",
+        "source": "package",
+        "packageDir": "skills"
+      },
+      {
+        "name": "coder-marker",
+        "source": "marker"
+      }
+    ]
+  }
+}

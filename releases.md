@@ -1,3 +1,26 @@
+## 0.19.5
+
+Bumped from 0.19.4 — the blueprint shelf: a machine that never ran DSI gets the three bot blueprints installed and checked before a bot door starts (ADR-0111).
+
+### Features
+- **The bot blueprints ship in the package** — `template/bot-presets/` carries the bundle (`@local/dsh-telegram-presets`: `bot-std`, `bot-ops`, `bot-coder`), `blueprints.json` (the 17 sealed entries and where each comes from) and the three markers, copied byte-for-byte from the source bundle. The pack gate's `EXPECTED` names the six files, so a package cannot ship without them (`tests/unit/template-pack-gate.test.ts`).
+- **Every `dsi dsh` start ensures the blueprints** — new `bin/lib/blueprint-shelf.mjs`: the shipped skills are mirrored to `~/.agents/skills` (absent only), each sealed folder `~/.dsi/skills/<blueprint>/` is built as links to those skills plus copies of the markers, and each bundle the profile does not mount is copied to `~/.dsi/bundles/` and installed with `dsh plugin add`. It runs with or without `--tg` / `--wa`, before any child (`tests/unit/blueprint-shelf.test.ts`).
+- **A sealed skill is a link, not a photocopy** — an edit to a global skill reaches a sealed bot without a re-copy. An entry already in a sealed folder is never replaced; a skill with no source on the machine (`brainstorming`, `bro`) is reported in one line and never invented (ADR-0111 D3/D4).
+- **A profile that already mounts a bundle is left alone** — wherever it mounts it from; a mount from another path is named and untouched.
+- **The skill mirror covers both shipped folders** — `skills/` (five of the eight sealed skills) now reaches a clean machine beside `.agents/skills` (ADR-0111 fact 8).
+- **`local-chat` stops naming one operator's home directory** — its browse command is `!!js process.env.DSI_BROWSE || 'browse'`, resolved on the machine when the plugin activates (ADR-0111 D7; proven on dsh 0.2.3-alpha.4).
+
+### Behaviour changes
+- **A bot door starts only when the host lists the three blueprints.** The check sits inside the page-listening step and waits up to 60 s for a real preset list. If one is missing, `dsi dsh` prints `telegram not started — blueprint(s) missing from the host: <names>` (or `… blueprint check unreachable: <cause>`), the page keeps serving, and the floor's exit code becomes **70**. `local-chat` is reported and never gates (`tests/unit/dsi-cli.test.ts`, `dsi-telegram-door.test.ts`, `dsi-whatsapp-door.test.ts`).
+- **A failed install is a loud line, not a silent dead bot** — dsh's own diagnostic is printed and the bundle is named; exit 127 from dsh means pnpm is not on PATH.
+- `profileHasBundle` is extracted from `runOvPlugin` as the one definition of "this profile mounts a bundle"; `--ov` behaviour is unchanged (`tests/unit/dsi-ov-plugin.test.ts`).
+
+### Not yet proven live
+- The first-run proof on a clean machine (ADR-0111 D8: presets listed before the door, a `bot-std` session born with a sealed catalog) has **not** been run against this release — the logic is unit-tested only. Until its dispatch bundle ships, `bot-ops` is listed on a clean machine as `broken: tool-dispatch … never started`.
+
+### Sub-packages
+- None bumped — chat-bridge 0.3.0, telegram-bot 0.6.0, whatsapp-bot 0.3.0 and container-base 0.3.4 are unchanged and match npm.
+
 ## 0.19.4
 
 Bumped from 0.19.3 — the template home: a first run gives `~/.dsi` the shipped settings, prompts and resources again (ADR-0109). 0.19.3 was never published, so this release also carries its sub-package ranges to npm for the first time.

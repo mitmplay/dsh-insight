@@ -14,6 +14,17 @@ import path from 'node:path';
 
 import { dshWebVersion } from './host-launch.mjs';
 
+/** The one definition of "this profile mounts <pkg>" (ADR-0111, shared
+ *  layer): the dependency AND the bundle entry, both recorded by dsh. A
+ *  profile manifest without either mark does not mount it. */
+/** @param {unknown} manifest @param {string} pkg @returns {boolean} */
+export function profileHasBundle(manifest, pkg) {
+	const profile = /** @type {{ dependencies?: Record<string, unknown>, dsh?: { profile?: { bundles?: unknown[] } } } } */ (manifest);
+	const deps = profile?.dependencies ?? {};
+	const bundles = profile?.dsh?.profile?.bundles ?? [];
+	return deps[pkg] !== undefined && bundles.includes(pkg);
+}
+
 /** The OpenViking memory plugin DSI's host profile wants. Client-side only:
  *  it never starts openviking-server — it reconnects on its own once the
  *  server is healthy (KB 2026-09-16 §2). */
@@ -33,15 +44,13 @@ export function runOvPlugin() {
 	);
 	if (existsSync(manifestPath)) {
 		try {
-			const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8'));
-			const deps = manifest?.dependencies ?? {};
-			const bundles = manifest?.dsh?.profile?.bundles ?? [];
-			if (deps[OV_PLUGIN] !== undefined && bundles.includes(OV_PLUGIN)) {
+			const manifest = /** @type {unknown} */ (JSON.parse(readFileSync(manifestPath, 'utf-8')));
+			if (profileHasBundle(manifest, OV_PLUGIN)) {
 				console.log(`dsi dsh: ${OV_PLUGIN} already installed in the ${profile} profile — nothing to do`);
 				return;
 			}
 		} catch (error) {
-			console.error(`dsi dsh: cannot parse ${manifestPath}: ${error?.message ?? error}`);
+			console.error(`dsi dsh: cannot parse ${manifestPath}: ${/** @type {{ message?: string }} */ (error)?.message ?? String(error)}`);
 			process.exit(65);
 		}
 	}

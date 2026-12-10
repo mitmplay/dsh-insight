@@ -268,9 +268,11 @@ describe('launcher wiring — --wa / --wa=<name> in both branches (ADR-0107 D2/D
 		expect(syncBranch).toContain('whatsapp: wa.flag, whatsappOnly: wa.only');
 	});
 
-	it('runSyncedPair starts the WhatsApp bots only after the UI port answers, passing the name', () => {
+	it('runSyncedPair starts the WhatsApp bots only after the UI port answers AND the host lists the blueprints (ADR-0107 D2, ADR-0111 D5), passing the name', () => {
 		const pair = src.slice(src.indexOf('async function runSyncedPair'), src.indexOf('async function killOrphans'));
-		expect(pair).toMatch(/waitPortListening\(uiPort, [\d_]+\)\.then\(\(up\) => startWhatsAppBots\(\{ uiPort, pageUp: up, only: opts\.whatsappOnly \}\)\)/);
+		// the page wait and the blueprint check both live inside startDoorGated (pinned in dsi-cli.test.ts)
+		expect(pair).toMatch(/startDoorGated\('whatsapp', uiPort, \(up\) => startWhatsAppBots\(\{ uiPort, pageUp: up, only: opts\.whatsappOnly \}\)\)/);
+		expect(pair).not.toMatch(/\.then\(\(up\) => startWhatsAppBots\(/); // never ungated
 		expect(pair).toContain('if (opts.whatsapp === true)');
 	});
 

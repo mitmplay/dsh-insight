@@ -22,6 +22,12 @@ const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Every file the package may hold under template/, as `/`-joined paths relative to it. */
 export const EXPECTED = Object.freeze([
+	'bot-presets/blueprints.json',
+	'bot-presets/cordis.patch.yml',
+	'bot-presets/markers/coder-marker/SKILL.md',
+	'bot-presets/markers/ops-marker/SKILL.md',
+	'bot-presets/markers/std-marker/SKILL.md',
+	'bot-presets/package.json',
 	'dsi-preset/a2a.sqlite',
 	'dsi-preset/config.json',
 	'dsi-preset/prompts.sqlite',
