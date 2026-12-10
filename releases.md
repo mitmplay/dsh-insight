@@ -1,3 +1,13 @@
+## 0.19.2
+
+Bumped from 0.19.1 — one change: the pinned DSH web release moves up one alpha.
+
+### Features
+- **DSH 0.2.3-alpha.4** — `package.json` `dsh.webVersion` goes `0.2.3-alpha.3` → `0.2.3-alpha.4`, the pin `dsi dsh` launches (`npx @deepseek-ai/dsh@<pin>`) and the page reports as `DSH_VERSION`. Pinned by `tests/unit/dsi-host-launch.test.ts`, `dsi-ov-plugin.test.ts`, `version.test.ts`, `vite-dsh-host.test.ts` (33 pass).
+
+### Sub-packages
+- None bumped — chat-bridge 0.2.0, telegram-bot 0.5.0, whatsapp-bot 0.2.0 and container-base 0.3.4 are unchanged and match npm.
+
 ## 0.19.1
 
 Bumped from 0.19.0 — a repair release, no feature: the published 0.19.0 manifest is broken and npm will not let the same version go out twice.
