@@ -28,12 +28,19 @@ export interface DsiClientOptions {
 export class DsiClientError extends Error {
 	readonly status: number;
 	readonly code: string;
+	/**
+	 * The host's own `details` off the route's error body (ADR-0110 D4) — e.g. `{ reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' }`.
+	 * DECLARED, not initialised: under `target: ES2022` a real class field would be DEFINED as `undefined`, so an
+	 * error raised without details would list `details` among its keys. Assigned only when the body carries it.
+	 */
+	declare readonly details?: unknown;
 
-	constructor(status: number, code: string, message: string) {
+	constructor(status: number, code: string, message: string, details?: unknown) {
 		super(`DSI ${status} ${code}: ${message}`);
 		this.name = 'DsiClientError';
 		this.status = status;
 		this.code = code;
+		if (details !== undefined) this.details = details;
 	}
 }
 
@@ -138,10 +145,10 @@ export function createDsiClient(options: DsiClientOptions): DsiClient {
 			parsed = null;
 		}
 		if (!res.ok) {
-			const rec = (parsed ?? {}) as { error?: { code?: unknown; message?: unknown } };
+			const rec = (parsed ?? {}) as { error?: { code?: unknown; message?: unknown; details?: unknown } };
 			const code = typeof rec.error?.code === 'string' ? rec.error.code : `http-${res.status}`;
 			const message = typeof rec.error?.message === 'string' ? rec.error.message : res.statusText;
-			throw new DsiClientError(res.status, code, message);
+			throw new DsiClientError(res.status, code, message, rec.error?.details);
 		}
 		return parsed as T;
 	}

@@ -1,3 +1,21 @@
+## 0.19.7
+
+Bumped from 0.19.6 — the WhatsApp door sees a photo: a message reaches Baileys whole, the reason for a failure reaches the chatter, and a photo the model cannot look at is kept and asked for again by path (ADR-0110, W1–W4).
+
+### Features
+- **The WhatsApp door hands Baileys the whole message** (ADR-0110 D1, D2, `d560a699`) — the envelope, not a summary of it; a failed download is logged with the shape it was handed (D8). Ships in whatsapp-bot 0.4.0.
+- **The chatter is told why** (ADR-0110 D4, `f0608745`) — `DsiClientError` carries the host's details; `prompt-fallback` is the ninth bridge module; busy means busy on both doors. Ships in chat-bridge 0.4.0, telegram-bot 0.7.0 and whatsapp-bot 0.4.0.
+- **A photo is kept, never dropped** (ADR-0110 D5–D7, `607cf9d5`) — on the model-no-images refusal both doors say so, land each image as a file, and ask once more with its path; documents are never landed twice. Ships in telegram-bot 0.7.0 and whatsapp-bot 0.4.0.
+
+### Notes
+- ADR-0110 is Accepted by the phone proof: a photo to `whatsapp-2` reaches glm-5.4 as a 48 KB jpeg and is described (`81592aa2`). ADR-0111, the Blueprint Shelf, is Accepted by operator decision with desk point 6 waived (`3d51441b`); the spec of ADR-0110 carries its pre-implementation correction (`f1bba592`).
+- The dsi-preset prompts database is refreshed (`8b5927e4`).
+
+### Sub-packages
+- chat-bridge 0.3.0 → 0.4.0 — the reason reaches the chatter, and prompt-fallback joins the bridge (published separately; the installed dsi requires it through its range)
+- telegram-bot 0.6.0 → 0.7.0 — busy means busy, and the photo is kept (installed by `--tg`, unpinned)
+- whatsapp-bot 0.3.0 → 0.4.0 — the whole envelope, the reason, and the photo kept (installed by `--wa`, unpinned)
+
 ## 0.19.6
 
 Bumped from 0.19.5 — the dispatch bundle ships: `bot-ops` is no longer a listed-but-broken blueprint on a clean machine.

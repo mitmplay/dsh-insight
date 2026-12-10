@@ -1,5 +1,13 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
+## 0.4.0
+
+2026-12-10 — **the reason reaches the chatter** (ADR-0110 D4, `f0608745`). Publish is **operator-gated**.
+
+- **`DsiClientError` carries the host's details** (`src/dsi-client.ts`) — a failed call keeps what the host said, so a door can pass the reason on instead of a bare status. Pinned by `tests/dsi-client.test.ts`.
+- **`prompt-fallback` is the ninth bridge module** (`src/prompt-fallback.ts`) — the fallback for a prompt that does not resolve. Pinned by `tests/prompt-fallback.test.ts`.
+- **The pack pins list nine modules** — both bots' `tests/publish/manifest.test.ts` count the modules this package ships.
+
 ## 0.3.0
 
 2026-12-10 — **the sealed default** (ADR-0108 D2/D3, `164f8f93`). Published by the executing session on the operator's spec instruction (task 3.1); every other publish stays **operator-gated**.

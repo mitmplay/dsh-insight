@@ -14,9 +14,9 @@ describe('publish manifest (W1 1.1-T)', () => {
 
 	// E1: the bridge is COMPILED INTO dist/ (scripts/bundle-bridge.mjs), so it is a build-time (dev) dependency;
 	// as a runtime dep the tarball would demand a private, never-published package and `npm install` would fail.
-	it('is public, versioned 0.6.0, with grammy + marked + mermaid + playwright-core + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (D1/D5 + marked (ADR-0097 D1) + ADR-0098 D1/E1 + ADR-0103 D6)', () => {
+	it('is public, versioned 0.7.0, with grammy + marked + mermaid + playwright-core + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (D1/D5 + marked (ADR-0097 D1) + ADR-0098 D1/E1 + ADR-0103 D6)', () => {
 		expect(pkg).not.toHaveProperty('private');
-		expect(pkg.version).toBe('0.6.0');
+		expect(pkg.version).toBe('0.7.0');
 		expect(pkg.type).toBe('module');
 		expect(Object.keys(pkg.dependencies).sort()).toEqual(['grammy', 'marked', 'mermaid', 'playwright-core', 'yaml']);
 		// ADR-0103 D6: the picture maker's deps — the same playwright-core the page uses; no browser download is ever attempted.
@@ -73,7 +73,7 @@ describe('publish manifest (W1 1.1-T)', () => {
 		expect(paths.filter((p) => p.startsWith('src/'))).toEqual([]); // the source tree stays out of the tarball
 		// E1: the bridge is stowed INSIDE dist/ — exactly the six compiled modules, never a src/*.ts nor scripts/
 		expect(paths.filter((p) => p.includes('chat-bridge')).sort()).toEqual(
-			['bots-config', 'chat-map', 'dsi-client', 'floor-plan', 'slot', 'status-listener', 'turn-loop', 'turn-watcher'].map((m) => `dist/chat-bridge/src/${m}.js`)
+			['bots-config', 'chat-map', 'dsi-client', 'floor-plan', 'prompt-fallback', 'slot', 'status-listener', 'turn-loop', 'turn-watcher'].map((m) => `dist/chat-bridge/src/${m}.js`)
 		);
 		expect(paths.filter((p) => p.startsWith('scripts/') || p.endsWith('.ts'))).toEqual([]);
 		const stowaways = paths.filter((p) => p.startsWith('tests/') || p.startsWith('node_modules/'));

@@ -7,6 +7,8 @@
  * Pure shaping + injected effects: the Baileys download is injected (index.ts), the landing goes through
  * dsi-client. R3 (recorded, not changed): the file route hard-codes its inbox to `<workspace>/.telegram-inbox/`
  * (`src/routes/api/dsh/session/[sessionId]/file/+server.ts:26`) — WhatsApp documents land there too.
+ * The downloader is handed the WHOLE message (`key` + `message`), because that is the only shape Baileys opens
+ * (ADR-0110 D1): handed the bare content it reads one level too deep and throws `No message present`.
  */
 import { PROMPT_IMAGE_MEDIA_TYPES } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import type { DsiClient, PromptImageMediaType, PromptImagePart } from '@deepseek-insight/chat-bridge/dsi-client.ts';
@@ -32,8 +34,21 @@ export type MediaMessage = Record<string, unknown>;
 /** Downloads one media item's bytes — owned by index.ts (`downloadMediaMessage`). */
 export type MediaDownloader = (media: InboundMedia, message: MediaMessage) => Promise<Buffer>;
 
+/** One failed download, with the diagnostics the log keeps (ADR-0110 D8) — never a prompt line. */
+export interface MediaFailure {
+	name: string;
+	/** The status the error carries, when any — the KEY IS ABSENT when it carries none. */
+	status?: number;
+	/** The error's message. */
+	message: string;
+	/** The keys of the content the error was handed: `err.data.message`'s, else the whole message's. */
+	keys: string[];
+}
+
 export interface ShapeDeps {
 	downloadMediaMessage: MediaDownloader;
+	/** The whole message as Baileys delivered it (`key` + `message`) — the downloader's second argument (ADR-0110 D1). */
+	fullMessage: Record<string, unknown>;
 	capBytes?: number;
 	/** Seam for the generated fallback name's timestamp. */
 	now?: () => number;
@@ -53,6 +68,8 @@ export interface ShapedInbound {
 	caption: string;
 	/** One line per thing that did not make it (too large, download failed). */
 	notes: string[];
+	/** One entry per FAILED download — the log's record of the shape it was handed (ADR-0110 D8). */
+	failures: MediaFailure[];
 }
 
 const MEDIA_KEYS: Record<string, MediaKind> = {
@@ -110,7 +127,7 @@ function isPromptImageMediaType(value: string): value is PromptImageMediaType {
 export async function shapeInbound(message: MediaMessage | undefined, deps: ShapeDeps): Promise<ShapedInbound> {
 	const cap = deps.capBytes ?? WHATSAPP_FILE_CAP_BYTES;
 	const now = deps.now ?? (() => Date.now());
-	const shaped: ShapedInbound = { images: [], files: [], caption: '', notes: [] };
+	const shaped: ShapedInbound = { images: [], files: [], caption: '', notes: [], failures: [] };
 	const captions: string[] = [];
 	for (const media of readInboundMedia(message)) {
 		if (media.caption) captions.push(media.caption);
@@ -121,9 +138,10 @@ export async function shapeInbound(message: MediaMessage | undefined, deps: Shap
 		}
 		let bytes: Buffer;
 		try {
-			bytes = await deps.downloadMediaMessage(media, message ?? {});
+			bytes = await deps.downloadMediaMessage(media, deps.fullMessage);
 		} catch (err) {
 			shaped.notes.push(`"${name}" could not be downloaded (${err instanceof Error ? err.message : String(err)})`);
+			shaped.failures.push(mediaFailure(name, err, deps.fullMessage));
 			continue;
 		}
 		if (bytes.length > cap) {
@@ -139,6 +157,21 @@ export async function shapeInbound(message: MediaMessage | undefined, deps: Shap
 	}
 	shaped.caption = captions.join('\n');
 	return shaped;
+}
+
+/** The log's record of a failed download: status, message, and the keys of the content the error was handed. */
+function mediaFailure(name: string, err: unknown, wholeMessage: Record<string, unknown> | undefined): MediaFailure {
+	const e = err as { output?: { statusCode?: unknown }; status?: unknown; data?: { message?: unknown } } | null | undefined;
+	const status = e?.output?.statusCode ?? e?.status;
+	const handed: unknown = e?.data?.message;
+	const content = handed && typeof handed === 'object' ? handed : wholeMessage?.message;
+	const keys = content && typeof content === 'object' ? Object.keys(content) : [];
+	return {
+		name,
+		...(typeof status === 'number' ? { status } : {}),
+		message: err instanceof Error ? err.message : String(err),
+		keys
+	};
 }
 
 /** Land every file through the guarded file route; a failure is one note, never a failed turn. */

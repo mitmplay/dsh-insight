@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { NOTHING_TO_ANSWER, NOT_AUTHORIZED, botSettingsOf, isAllowedSender, normaliseAllowJids, normaliseJidEntry, readWhatsAppSettings, routeUpdate, selectWhatsAppBot, type RouterClient, type BotSettings, type WaMessage } from '../src/index.ts';
 import { unknownCommandHint } from '../src/commands.ts';
+import type { InboundMedia } from '../src/attachments.ts';
 import { keyOf, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
+import { DsiClientError } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { ARM_TIMEOUT_MS, LEDGER_HEAD } from '@deepseek-insight/chat-bridge/turn-loop.ts';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,8 +22,12 @@ function readDeps(yaml: string, over: Partial<Parameters<typeof routeUpdate>[1]>
 }
 const BARE_YAML = 'whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n  allowGroups: false\n'; // NO agentPreset
 
+const KEY = { remoteJid: OP, fromMe: false, id: 'm1' };
+
+/** The default message and its envelope — `full` is the Baileys message as received (`key` + `message`), ADR-0110 D1. */
 function msg(partial: Partial<WaMessage> = {}): WaMessage {
-	return { key: { remoteJid: OP, fromMe: false, id: 'm1' }, text: 'hi', message: { conversation: 'hi' }, ...partial };
+	const merged = { key: KEY, text: 'hi', message: { conversation: 'hi' }, ...partial };
+	return { ...merged, full: partial.full ?? { key: merged.key, message: merged.message } };
 }
 
 /** Everything the router touches, as spies — `run` drives `onFinal` itself so no turn loop runs. */
@@ -248,6 +254,36 @@ describe('router — the turn (W3 3.3-T)', () => {
 		expect(stop).toHaveBeenCalledTimes(1);
 	});
 
+	it('a TEXT prompt refused with session/attachment-invalid (MODEL_DOES_NOT_SUPPORT_IMAGES) → REJECTS with that error; nothing says busy; no presence, no run (ADR-0110 D4)', async () => {
+		const { err } = await refusedPrompt(new DsiClientError(502, 'session/attachment-invalid', 'Model "m" does not support image input.', { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' }));
+		expect(err).toMatchObject({ status: 502, code: 'session/attachment-invalid' });
+	});
+
+	it('session/not-found on prompt → rejects, nothing said', async () => {
+		const { err } = await refusedPrompt(new DsiClientError(502, 'session/not-found', 'gone'));
+		expect(err.message).toBe('DSI 502 session/not-found: gone');
+	});
+
+	it('host-unreachable on 503 → rejects, nothing said (a non-2xx status alone is not busy)', async () => {
+		const { err } = await refusedPrompt(new DsiClientError(503, 'host-unreachable', 'down'));
+		expect(err.message).toBe('DSI 503 host-unreachable: down');
+	});
+
+/** Drives a text prompt whose `prompt` rejects with `err`; asserts nothing was said and no turn began; returns the spies. */
+async function refusedPrompt(err: DsiClientError) {
+	const { d, send, sendPlain, startPresence, run, client } = deps();
+	Object.assign(client, { prompt: vi.fn(async () => { throw err; }) });
+	d.client = client as unknown as RouterClient;
+	const p = routeUpdate(msg({ text: 'x' }), d);
+	await expect(p).rejects.toBe(err);
+	expect(send).not.toHaveBeenCalled();
+	expect(sendPlain).not.toHaveBeenCalledWith(expect.stringMatching(/busy/));
+	expect(sendPlain).not.toHaveBeenCalled();
+	expect(startPresence).not.toHaveBeenCalled();
+	expect(run).not.toHaveBeenCalled();
+	return { send, sendPlain, startPresence, run, err };
+}
+
 	it('session/agent-busy on prompt → one honest line, no turn, no presence', async () => {
 		const { d, sendPlain, startPresence, client } = deps();
 		const { DsiClientError } = await import('@deepseek-insight/chat-bridge/dsi-client.ts');
@@ -287,11 +323,182 @@ describe('router — media (W4 4.1-T, ADR-0098 D7)', () => {
 		expect(d.client.prompt).toHaveBeenCalledWith(expect.any(String), { text: expect.stringMatching(/^"big\.zip" is too large \(21 MB, cap 20 MB\) — not attached$/) });
 	});
 
+	it('the downloader is handed the WHOLE message: .key equal to the message key, .message the identical content object (ADR-0110 D1)', async () => {
+		const dl = vi.fn(async (_media: InboundMedia, _full: Record<string, unknown>) => Buffer.from('abcd'));
+		const content = { imageMessage: { mimetype: 'image/jpeg', caption: 'what is this?' } };
+		const { d } = deps({ downloadMediaMessage: dl });
+		await routeUpdate(mediaMsg(content), d);
+		expect(dl).toHaveBeenCalledTimes(1);
+		const full = dl.mock.calls[0]?.[1] as unknown;
+		expect(full).toEqual({ key: KEY, message: content });
+		expect((full as { message: unknown }).message).toBe(content);
+	});
+
+	it('a failed download (Boom: output.statusCode 400, data.message = { imageMessage }) → the prompt note is byte-identical to today, and ONE log line carries status, message and keys (ADR-0110 D8)', async () => {
+		const err = Object.assign(new Error('No message present'), { output: { statusCode: 400 }, data: { message: { imageMessage: {} } } });
+		const { d, log } = deps({ downloadMediaMessage: async () => { throw err; } });
+		const r = await routeUpdate(mediaMsg({ imageMessage: { mimetype: 'image/jpeg' } }, 'look'), d);
+		expect(r.action).toBe('turn');
+		const promptMock = d.client.prompt as unknown as { mock: { calls: unknown[][] } };
+		expect(promptMock.mock.calls[0]?.[1]).toEqual({ text: expect.stringMatching(/^look\n\n"image-\d{4}-[^"]+" could not be downloaded \(No message present\)$/) });
+		const text = (promptMock.mock.calls[0]?.[1] as { text: string }).text;
+		expect(text).toMatch(/^look\n\n"image-\d{4}-[^"]+" could not be downloaded \(No message present\)$/);
+		const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('media:'));
+		expect(lines).toHaveLength(1);
+		expect(lines[0]).toMatch(/^\[whatsapp-bot\] media: image-\d{4}-\S+ — 400 No message present keys=imageMessage$/);
+	});
+
+	it('a successful download → log is never called with a media: line', async () => {
+		const { d, log } = deps({ downloadMediaMessage: async () => Buffer.from('abcd') });
+		await routeUpdate(mediaMsg({ imageMessage: { mimetype: 'image/jpeg' } }, 'see'), d);
+		expect(d.client.prompt).toHaveBeenCalledTimes(1);
+		expect(log.mock.calls.some((c) => String(c[0]).includes('media:'))).toBe(false);
+	});
+
 	it('no downloader configured → media is noted, never fetched, and the turn still runs', async () => {
 		const { d } = deps();
 		await routeUpdate(mediaMsg({ imageMessage: { mimetype: 'image/jpeg' } }), d);
 		expect(d.client.prompt).toHaveBeenCalledWith(expect.any(String), { text: 'media is not supported on this bot' });
 	});
+});
+
+describe('router — the model cannot read images: keep the photo, ask once more (ADR-0110 D5–D7)', () => {
+		const mediaMsg = (message: Record<string, unknown>, text = '') => msg({ text, message });
+		const INK = Buffer.from('abcd');
+		const PATH = "/ws/.telegram-inbox/2026-12-05T01-00-00-000Z/";
+		const BUSY = 'The agent is busy — try again shortly, or /cancel.';
+
+		/** A router whose first prompt is refused with the model refusal; the retry is accepted, or refused with `retryErr`. */
+		function fallback(over: Parameters<typeof deps>[0] = {}, retryErr?: DsiClientError) {
+			const h = deps({ downloadMediaMessage: async () => INK, ...over });
+			const refusal = new DsiClientError(502, 'session/attachment-invalid', 'Model "m" does not support image input.', { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' });
+			const prompt = vi.fn(async () => {
+				if (prompt.mock.calls.length === 1) throw refusal;
+				if (prompt.mock.calls.length === 2 && retryErr) throw retryErr;
+				return { accepted: true };
+			});
+			Object.assign(h.client, { prompt });
+			h.d.client = h.client as unknown as RouterClient;
+			return h;
+		}
+		const said = (sendPlain: { mock: { calls: unknown[][] } }) => sendPlain.mock.calls.map((c) => String(c[0]));
+		type PromptCalls = { mock: { calls: [string, { text: string } & Record<string, unknown>][]; invocationCallOrder: number[] } };
+		type FileMock = { mock: { calls: [string, { name: string }][]; invocationCallOrder: number[] } };
+		const LINE1 = "The model can't read images, so I've attached the photo as a file for the agent instead.";
+		const LINE_FAIL = "The model can't read images, and saving the photo as a file failed — it could not be passed on.";
+		const second = (client: unknown) => (client as PromptCalls).mock.calls[1]?.[1];
+
+		it('(a) a photo, NO caption → one file call, the line, and the second prompt is paths + line with NO images key', async () => {
+			const { d, sendPlain, client } = fallback();
+			const r = await routeUpdate(mediaMsg({ imageMessage: { mimetype: 'image/jpeg' } }), d);
+			expect(r.action).toBe('turn');
+			expect(client.file).toHaveBeenCalledTimes(1);
+			expect(client.file).toHaveBeenCalledWith(expect.any(String), { name: expect.stringMatching(/^image-\d{4}-.*\.bin$/), mediaType: 'image/jpeg', data: INK.toString('base64') });
+			expect(said(sendPlain)).toEqual([LINE1]);
+			expect(said(sendPlain)[0]).toMatch(/model can't read images/i);
+			expect(said(sendPlain)[0]).toContain('the photo');
+			const name = (client.file as unknown as FileMock).mock.calls[0]?.[1].name;
+			expect(second(client.prompt)).toEqual({ text: 'Attached files:\n- ' + PATH + name + '\n\n' + LINE1 });
+			expect(client.prompt).toHaveBeenCalledTimes(2);
+		});
+
+		it('(b) a photo with the caption `what is this?` → block, then the caption, then the line', async () => {
+			const { d, client } = fallback();
+			// on the wire a captioned photo carries its caption on the media only (the message text is empty)
+			await routeUpdate(mediaMsg({ imageMessage: { mimetype: 'image/jpeg', caption: 'what is this?' } }), d);
+			const name = (client.file as unknown as FileMock).mock.calls[0]?.[1].name;
+			expect(second(client.prompt)).toEqual({ text: 'Attached files:\n- ' + PATH + name + '\n\nwhat is this?\n\n' + LINE1 });
+		});
+
+		it('(c) photo + a PDF in one message → file called exactly TWICE in total (PDF before, image after) and ONE block, PDF then image', async () => {
+			const { d, client, log } = fallback();
+			await routeUpdate(mediaMsg({ imageMessage: { mimetype: 'image/jpeg' }, documentMessage: { mimetype: 'application/pdf', fileName: 'spec.pdf' } }, 'review'), d);
+			const files = (client.file as unknown as FileMock).mock;
+			const prompts = (client.prompt as unknown as PromptCalls).mock;
+			expect(files.calls).toHaveLength(2);
+			expect(files.calls.map((c) => c[1].name)[0]).toBe('spec.pdf');
+			expect(files.calls.map((c) => c[1].name)[1]).toMatch(/^image-/);
+			expect(files.invocationCallOrder[0] ?? 0).toBeLessThan(prompts.invocationCallOrder[0] ?? 0);
+			expect(files.invocationCallOrder[1] ?? 0).toBeGreaterThan(prompts.invocationCallOrder[0] ?? 0);
+			expect(second(client.prompt)).toEqual({ text: 'Attached files:\n- ' + PATH + 'spec.pdf\n- ' + PATH + files.calls[1]?.[1].name + '\n\nreview\n\n' + LINE1 });
+			expect(log.mock.calls.some((c) => String(c[0]).includes('media:'))).toBe(false);
+		});
+
+		it('(d) a photo AND an image-typed document (a.png) — the most one message carries — with one landing refused → `1 of 2`, one path in the retry', async () => {
+			const { d, client, sendPlain } = fallback();
+			const file = vi.fn(async (_s: string, input: { name: string }) => {
+				if (input.name === 'a.png') throw new Error('route down');
+				return { ok: true, path: PATH + input.name };
+			});
+			Object.assign(client, { file });
+			await routeUpdate(mediaMsg({ imageMessage: { mimetype: 'image/jpeg' }, documentMessage: { mimetype: 'image/png', fileName: 'a.png' } }), d);
+			expect(file).toHaveBeenCalledTimes(2);
+			expect(said(sendPlain)).toEqual(["The model can't read images, so I've attached 1 of 2 as files for the agent instead."]);
+			const text = second(client.prompt)?.text ?? '';
+			expect(text.match(/^- .+$/gm)).toHaveLength(1);
+			expect(text).toContain(PATH + 'image-');
+		});
+
+		it('(e) file rejects, no caption → prompt called exactly ONCE, ONE reply, the line says the save failed', async () => {
+			const { d, client, sendPlain, run } = fallback();
+			const file = vi.fn(async () => { throw new Error('route down'); });
+			Object.assign(client, { file });
+			const r = await routeUpdate(mediaMsg({ imageMessage: { mimetype: 'image/jpeg' } }), d);
+			expect(client.prompt).toHaveBeenCalledTimes(1);
+			expect(r).toEqual({ action: 'reply', text: LINE_FAIL });
+			expect(said(sendPlain)).toEqual([LINE_FAIL]);
+			expect(run).not.toHaveBeenCalled();
+		});
+
+		it('(f) file rejects, caption present → the retry is the caption + the failed-save line', async () => {
+			const { d, client } = fallback();
+			const file = vi.fn(async () => { throw new Error('route down'); });
+			Object.assign(client, { file });
+			await routeUpdate(mediaMsg({ imageMessage: { mimetype: 'image/jpeg' } }, 'what is this?'), d);
+			expect(client.prompt).toHaveBeenCalledTimes(2);
+			expect(second(client.prompt)).toEqual({ text: 'what is this?\n\n' + LINE_FAIL });
+		});
+
+		it('(g) the retry is refused busy → TWO replies (the line, then the busy line); run not called', async () => {
+			const { d, client, sendPlain, run, stop } = fallback({}, new DsiClientError(502, 'session/agent-busy', 'busy'));
+			const r = await routeUpdate(mediaMsg({ imageMessage: { mimetype: 'image/jpeg' } }, 'see'), d);
+			expect(r).toEqual({ action: 'reply', text: BUSY });
+			expect(said(sendPlain)).toEqual([LINE1, BUSY]);
+			expect(client.prompt).toHaveBeenCalledTimes(2);
+			expect(run).not.toHaveBeenCalled();
+			expect(stop).not.toHaveBeenCalled();
+		});
+
+		it('(h) the retry is refused session/not-found → rejects with that error (after the line)', async () => {
+			const { d, sendPlain, run } = fallback({}, new DsiClientError(502, 'session/not-found', 'gone'));
+			await expect(routeUpdate(mediaMsg({ imageMessage: { mimetype: 'image/jpeg' } }), d)).rejects.toThrow('DSI 502 session/not-found: gone');
+			expect(said(sendPlain)).toEqual([LINE1]);
+			expect(run).not.toHaveBeenCalled();
+		});
+
+		it('(i) the ledger baseline is RE-READ: events is asked for LEDGER_HEAD TWICE before run (ADR-0106 D1)', async () => {
+			const { d, client, run } = fallback();
+			await routeUpdate(mediaMsg({ imageMessage: { mimetype: 'image/jpeg' } }, 'see'), d);
+			const events = client.events as unknown as { mock: { calls: [string, number][]; invocationCallOrder: number[] } };
+			expect(events.mock.calls.filter((c) => c[1] === LEDGER_HEAD)).toHaveLength(2);
+			expect(events.mock.invocationCallOrder[1] ?? 0).toBeGreaterThan((client.prompt as unknown as PromptCalls).mock.invocationCallOrder[0] ?? 0);
+			expect(events.mock.invocationCallOrder[1] ?? 0).toBeLessThan(run.mock.invocationCallOrder[0] ?? 0);
+		});
+
+		it('(j) a TEXT-only prompt refused with the model reason still rejects — file is never called, the fallback is not entered', async () => {
+			const { d, client } = fallback();
+			await expect(routeUpdate(msg({ text: 'plain' }), d)).rejects.toThrow('does not support image input');
+			expect(client.file).not.toHaveBeenCalled();
+			expect(client.prompt).toHaveBeenCalledTimes(1);
+		});
+
+		it('(k) order: file runs BEFORE the line is sent — the line reports the landing result', async () => {
+			const { d, client, sendPlain } = fallback();
+			await routeUpdate(mediaMsg({ imageMessage: { mimetype: 'image/jpeg' } }), d);
+			const fileAt = (client.file as unknown as FileMock).mock.invocationCallOrder[0];
+			expect(fileAt).toBeDefined();
+			expect(fileAt).toBeLessThan(sendPlain.mock.invocationCallOrder[0] ?? 0);
+		});
 });
 
 describe('router — the commands (W3 3.3-T, ADR-0090 D4/D8 + ADR-0092 D4)', () => {

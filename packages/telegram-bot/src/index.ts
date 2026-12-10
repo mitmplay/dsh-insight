@@ -26,6 +26,7 @@ import { chatMapPathFor, parseBots, selectBot, type BotSpec } from '@deepseek-in
 import { shapeAttachments, TELEGRAM_FILE_CAP_BYTES, type TelegramMediaLoader } from './attachments.ts';
 import { get, keyOf, loadChatMap, saveChatMap, setCwd, setSession, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
 import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow } from '@deepseek-insight/chat-bridge/dsi-client.ts';
+import { classifyPromptError, imagesToLandings, noImagesLine, withLandedPaths } from '@deepseek-insight/chat-bridge/prompt-fallback.ts';
 import { peekSlotFromStamp } from '@deepseek-insight/chat-bridge/slot.ts';
 import { startStatusListener, type BotStatus } from '@deepseek-insight/chat-bridge/status-listener.ts';
 import { createTurnWatcher, reverseLookup, type TurnWatcher } from '@deepseek-insight/chat-bridge/turn-watcher.ts';
@@ -217,13 +218,8 @@ async function replyLong(deps: BotDeps, text: string): Promise<void> {
 	for (const part of splitMessage(text)) await deps.out.sendMessage(part);
 }
 
-/** The host's busy code (dsh-rpc SUBAGENT_REJECTION_CODES) → one honest line, no retry. */
-function busyLine(err: unknown): string | null {
-	if (err instanceof DsiClientError && (err.code === 'session/agent-busy' || err.status === 502)) {
-		return 'The agent is busy — try again shortly, or /cancel.';
-	}
-	return null;
-}
+/** The ONE busy line (both doors share the copy) — said only when the host said `session/agent-busy`. */
+const BUSY = 'The agent is busy — try again shortly, or /cancel.';
 
 /**
  * A new session for this chat's cwd, built from THIS bot's blueprint when it
@@ -328,7 +324,8 @@ export function diagramPictures(deps: Pick<BotDeps, 'out' | 'renderImage' | 'log
 }
 
 /**
- * The prompt tail the plain-prompt path and a skill run share: prompt → busy line → stream
+ * The prompt tail the plain-prompt path and a skill run share: prompt → busy line → (ADR-0110 D5: on the
+ * model-no-images refusal, land the photos, say so, ask once more) → stream
  * (ADR-0090 D6 / ADR-0092 D6). ADR-0101 D7: the session is OWNED from just before the prompt
  * until the stream ends (released in `finally` — a refused busy prompt or a thrown stream
  * never leaves it claimed), so the turn watcher never double-streams this turn (R3).
@@ -343,16 +340,43 @@ async function promptAndStream(
 	try {
 		// ADR-0106 D1: a receipt is not a start. The baseline is the ledger's position BEFORE the
 		// prompt, so the turn loop reads only what this prompt causes — never an earlier answer.
-		const since = (await deps.client.events(sessionId, LEDGER_HEAD)).lastSeq;
+		let since = (await deps.client.events(sessionId, LEDGER_HEAD)).lastSeq;
 		try {
 			await deps.client.prompt(sessionId, input);
 		} catch (err) {
-			const busy = busyLine(err);
-			if (busy) {
-				await replyText(deps, busy);
+			// ADR-0110 D4: busy means busy — only the host's `session/agent-busy` says so; anything else is re-thrown.
+			if (classifyPromptError(err)?.kind === 'busy') {
+				await replyText(deps, BUSY);
 				return;
 			}
-			throw err;
+			const images = input.images ?? [];
+			if (classifyPromptError(err)?.kind !== 'model-no-images' || images.length === 0) throw err;
+			// ADR-0110 D5–D7: the model cannot look. Say so, keep each photo as a FILE, ask once more with its path.
+			// One shot by construction: the retry carries text only, and this runs only in the catch of a prompt
+			// that carried images. Documents were landed by the shaper and are never landed again (D6).
+			const landed: string[] = [];
+			for (const image of imagesToLandings(images)) {
+				try {
+					landed.push((await deps.client.file(sessionId, image)).path);
+				} catch {
+					// a failed landing is a lost path, never a failed turn — the line says how many were saved (D7)
+				}
+			}
+			const line = noImagesLine(landed.length, images.length);
+			await replyText(deps, line);
+			if (landed.length === 0 && input.text.trim().length === 0) return; // an empty retry is not sent
+			const retry = { text: withLandedPaths(input.text, landed) + '\n\n' + line };
+			// ADR-0106 D1: the retry is a new start — the baseline is re-read BEFORE the stream watches it.
+			since = (await deps.client.events(sessionId, LEDGER_HEAD)).lastSeq;
+			try {
+				await deps.client.prompt(sessionId, retry);
+			} catch (err2) {
+				if (classifyPromptError(err2)?.kind === 'busy') {
+					await replyText(deps, BUSY);
+					return;
+				}
+				throw err2;
+			}
 		}
 		const pictures = diagramPictures(deps);
 		await (deps.stream ?? streamReply)({ client: deps.client, sessionId, since, out: deps.out, beforeFinal: pictures.beforeFinal, log: (line) => log(line) });

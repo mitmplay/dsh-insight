@@ -112,9 +112,9 @@ sequenceDiagram
     H-->>D: attachment-invalid / MODEL_DOES_NOT_SUPPORT_IMAGES
     D-->>B: 502 {code, details.reason}
     B->>B: classify → model-no-images
-    B-->>U: "the model can't read images …"
     B->>D: file(name, mediaType, base64)  (per image)
     D-->>B: {path}
+    B-->>U: "the model can't read images …"
     B->>D: prompt(retry text — no images)
     D->>H: session.prompt
 ```

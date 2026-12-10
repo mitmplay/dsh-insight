@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { WHATSAPP_FILE_CAP_BYTES, composePrompt, fallbackName, inboxSafeName, landFiles, readInboundMedia, shapeInbound } from '../src/attachments.ts';
+import { WHATSAPP_FILE_CAP_BYTES, composePrompt, type InboundMedia, fallbackName, inboxSafeName, landFiles, readInboundMedia, shapeInbound } from '../src/attachments.ts';
 
 const bytes = (n: number, fill = 'x'): Buffer => Buffer.alloc(n, fill);
+
+/** The whole message as Baileys delivers it — the downloader's second argument (ADR-0110 D1). */
+const KEY = { remoteJid: '1@s.whatsapp.net', fromMe: false, id: 'm1' };
+const FULL = { key: KEY, message: { imageMessage: { mimetype: 'image/png' } } };
 
 function downloader(...buffers: Buffer[]) {
 	const queue = [...buffers];
@@ -12,14 +16,14 @@ function downloader(...buffers: Buffer[]) {
 describe('attachments — the media split (W4 4.1-T, ADR-0098 D7)', () => {
 	it('an imageMessage → images[0] as base64, with WhatsApp\'s mimetype (jpeg default), no file landing', async () => {
 		const dl = downloader(bytes(4, 'a'));
-		const s = await shapeInbound({ imageMessage: { mimetype: 'image/png' } }, { downloadMediaMessage: dl });
+		const s = await shapeInbound({ imageMessage: { mimetype: 'image/png' } }, { fullMessage: FULL, downloadMediaMessage: dl });
 		expect(s.images).toEqual([{ mediaType: 'image/png', data: bytes(4, 'a').toString('base64'), name: expect.stringMatching(/^image-\d{4}-.*\.bin$/) }]);
 		expect(s.files).toEqual([]);
 		expect(dl).toHaveBeenCalledTimes(1);
 	});
 
 	it('a documentMessage → files[0] with the SENT filename, mimetype and base64 data', async () => {
-		const s = await shapeInbound({ documentMessage: { mimetype: 'application/pdf', fileName: 'spec.pdf', fileLength: 4 } }, { downloadMediaMessage: downloader(bytes(4, 'p')) });
+		const s = await shapeInbound({ documentMessage: { mimetype: 'application/pdf', fileName: 'spec.pdf', fileLength: 4 } }, { fullMessage: FULL, downloadMediaMessage: downloader(bytes(4, 'p')) });
 		expect(s.files).toEqual([{ name: 'spec.pdf', mediaType: 'application/pdf', data: bytes(4, 'p').toString('base64') }]);
 		expect(s.images).toEqual([]);
 	});
@@ -27,7 +31,7 @@ describe('attachments — the media split (W4 4.1-T, ADR-0098 D7)', () => {
 	it('a missing filename → generated <kind>-<ts>.bin; a missing mimetype → application/octet-stream; audio and video are files', async () => {
 		const now = () => Date.parse('2026-12-05T01:02:03.456Z');
 		expect(fallbackName('audio', now)).toBe('audio-2026-12-05T01-02-03-456Z.bin');
-		const s = await shapeInbound({ audioMessage: {}, videoMessage: { mimetype: 'video/mp4' } }, { downloadMediaMessage: downloader(bytes(2, 'a'), bytes(2, 'v')), now });
+		const s = await shapeInbound({ audioMessage: {}, videoMessage: { mimetype: 'video/mp4' } }, { fullMessage: FULL, downloadMediaMessage: downloader(bytes(2, 'a'), bytes(2, 'v')), now });
 		expect(s.files.map((f) => [f.name, f.mediaType])).toEqual([
 			['audio-2026-12-05T01-02-03-456Z.bin', 'application/octet-stream'],
 			['video-2026-12-05T01-02-03-456Z.bin', 'video/mp4']
@@ -35,20 +39,20 @@ describe('attachments — the media split (W4 4.1-T, ADR-0098 D7)', () => {
 	});
 
 	it('an image DOCUMENT (png) rides as an image, not a file (Telegram parity)', async () => {
-		const s = await shapeInbound({ documentMessage: { mimetype: 'image/webp', fileName: 'pic.webp' } }, { downloadMediaMessage: downloader(bytes(2)) });
+		const s = await shapeInbound({ documentMessage: { mimetype: 'image/webp', fileName: 'pic.webp' } }, { fullMessage: FULL, downloadMediaMessage: downloader(bytes(2)) });
 		expect(s.images[0]).toMatchObject({ mediaType: 'image/webp', name: 'pic.webp' });
 		expect(s.files).toEqual([]);
 	});
 
 	it('over the cap → dropped with a too large line, and NEVER downloaded (declared length or actual bytes)', async () => {
 		const dl = downloader();
-		const declared = await shapeInbound({ documentMessage: { fileName: 'big.zip', fileLength: WHATSAPP_FILE_CAP_BYTES + 1 } }, { downloadMediaMessage: dl });
+		const declared = await shapeInbound({ documentMessage: { fileName: 'big.zip', fileLength: WHATSAPP_FILE_CAP_BYTES + 1 } }, { fullMessage: FULL, downloadMediaMessage: dl });
 		expect(dl).not.toHaveBeenCalled();
 		expect(declared.files).toEqual([]);
 		expect(declared.notes[0]).toMatch(/^"big\.zip" is too large \(20 MB, cap 20 MB\) — not attached$/);
-		const actual = await shapeInbound({ documentMessage: { fileName: 'big.zip' } }, { downloadMediaMessage: downloader(bytes(WHATSAPP_FILE_CAP_BYTES + 1)), capBytes: WHATSAPP_FILE_CAP_BYTES });
+		const actual = await shapeInbound({ documentMessage: { fileName: 'big.zip' } }, { fullMessage: FULL, downloadMediaMessage: downloader(bytes(WHATSAPP_FILE_CAP_BYTES + 1)), capBytes: WHATSAPP_FILE_CAP_BYTES });
 		expect(actual.notes[0]).toMatch(/^"big\.zip" is too large/);
-		const small = await shapeInbound({ documentMessage: { fileName: 'ok.zip', fileLength: WHATSAPP_FILE_CAP_BYTES } }, { downloadMediaMessage: downloader(bytes(10)) });
+		const small = await shapeInbound({ documentMessage: { fileName: 'ok.zip', fileLength: WHATSAPP_FILE_CAP_BYTES } }, { fullMessage: FULL, downloadMediaMessage: downloader(bytes(10)) });
 		expect(small.notes).toEqual([]); // exactly at the cap is fine
 	});
 
@@ -57,14 +61,14 @@ describe('attachments — the media split (W4 4.1-T, ADR-0098 D7)', () => {
 			if (media.fileName === 'x.pdf') throw new Error('media decrypt failed');
 			return bytes(2, 'y');
 		});
-		const s = await shapeInbound({ documentMessage: { mimetype: 'application/pdf', fileName: 'x.pdf' }, imageMessage: { mimetype: 'image/jpeg' } }, { downloadMediaMessage: dl });
+		const s = await shapeInbound({ documentMessage: { mimetype: 'application/pdf', fileName: 'x.pdf' }, imageMessage: { mimetype: 'image/jpeg' } }, { fullMessage: FULL, downloadMediaMessage: dl });
 		expect(s.notes).toEqual(['"x.pdf" could not be downloaded (media decrypt failed)']);
 		expect(s.images).toHaveLength(1);
 	});
 
 	it('the caption is the prompt text; a fileLength Long is read; an unsafe filename is folded for the flat inbox', async () => {
 		const longLike = { toNumber: () => 7 };
-		const s = await shapeInbound({ documentMessage: { mimetype: 'text/plain', fileName: '../../etc/passwd', fileLength: longLike, caption: '  summarize this  ' } }, { downloadMediaMessage: downloader(bytes(7)) });
+		const s = await shapeInbound({ documentMessage: { mimetype: 'text/plain', fileName: '../../etc/passwd', fileLength: longLike, caption: '  summarize this  ' } }, { fullMessage: FULL, downloadMediaMessage: downloader(bytes(7)) });
 		expect(s.caption).toBe('summarize this');
 		expect(s.files[0]?.name).toBe('______etc_passwd'); // '..' → '__' per segment, then each '/' → '_'
 		expect(readInboundMedia({ documentMessage: { fileLength: longLike } })[0]?.fileLength).toBe(7);
@@ -76,8 +80,53 @@ describe('attachments — the media split (W4 4.1-T, ADR-0098 D7)', () => {
 		expect(readInboundMedia(undefined)).toEqual([]);
 		expect(readInboundMedia({ conversation: 'hi' })).toEqual([]);
 		const dl = downloader();
-		expect((await shapeInbound({ conversation: 'hi' }, { downloadMediaMessage: dl })).files).toEqual([]);
+		expect((await shapeInbound({ conversation: 'hi' }, { fullMessage: FULL, downloadMediaMessage: dl })).files).toEqual([]);
 		expect(dl).not.toHaveBeenCalled();
+	});
+});
+
+describe('the download seam carries the whole message (ADR-0110 D1, D8)', () => {
+	const message = {
+		imageMessage: { mimetype: 'image/jpeg' },
+		documentMessage: { mimetype: 'application/pdf', fileName: 'a.pdf' },
+		audioMessage: { mimetype: 'audio/mpeg' },
+		videoMessage: { mimetype: 'video/mp4' }
+	};
+	const full = { key: KEY, message };
+
+	it("for an image, a document, an audio and a video item the downloader's SECOND argument is the whole message object", async () => {
+		const dl = vi.fn(async (_media: InboundMedia, _full: Record<string, unknown>) => bytes(2));
+		await shapeInbound(message, { fullMessage: full, downloadMediaMessage: dl });
+		const kinds = dl.mock.calls.map(([media]) => media.kind);
+		expect(kinds).toEqual(['image', 'document', 'audio', 'video']);
+		for (const call of dl.mock.calls) expect(call[1]).toBe(full);
+	});
+
+	it('a Boom-shaped failure (output.statusCode 400, data.message = { imageMessage }) → the unchanged note AND one failures entry', async () => {
+		const err = Object.assign(new Error('No message present'), { output: { statusCode: 400 }, data: { message: { imageMessage: {} } } });
+		const dl = vi.fn(async () => {
+			throw err;
+		});
+		const s = await shapeInbound({ imageMessage: { mimetype: 'image/jpeg' } }, { fullMessage: full, downloadMediaMessage: dl });
+		expect(s.notes[0]).toMatch(/^"image-\d{4}-.*\.bin" could not be downloaded \(No message present\)$/);
+		expect(s.failures).toEqual([{ name: expect.stringMatching(/^image-\d{4}-.*\.bin$/), status: 400, message: 'No message present', keys: ['imageMessage'] }]);
+		expect(s.images).toEqual([]);
+	});
+
+	it('an error with neither output nor data → an entry with NO status key and keys [] (and the whole message content keys when it has them)', async () => {
+		const plain = await shapeInbound({ documentMessage: { mimetype: 'application/pdf', fileName: 'x.pdf' } }, { fullMessage: { key: KEY, message: {} }, downloadMediaMessage: async () => { throw new Error('boom'); } });
+		expect(plain.failures).toHaveLength(1);
+		const entry = plain.failures[0];
+		expect(entry).toBeDefined();
+		expect('status' in (entry ?? {})).toBe(false);
+		expect(entry).toMatchObject({ name: 'x.pdf', message: 'boom', keys: [] });
+		const keyed = await shapeInbound({ documentMessage: { mimetype: 'application/pdf', fileName: 'x.pdf' } }, { fullMessage: full, downloadMediaMessage: async () => { throw new Error('boom'); } });
+		expect(keyed.failures[0]?.keys).toEqual(['imageMessage', 'documentMessage', 'audioMessage', 'videoMessage']);
+	});
+
+	it('a message with no media → failures: []', async () => {
+		const s = await shapeInbound({ conversation: 'hi' }, { fullMessage: full, downloadMediaMessage: downloader() });
+		expect(s.failures).toEqual([]);
 	});
 });
 
@@ -95,9 +144,9 @@ describe('landing + prompt composition', () => {
 	});
 
 	it('composePrompt: Attached files first, then the caption, then the notes — and nothing when there is nothing', () => {
-		expect(composePrompt({ images: [], files: [], caption: 'what is this?', notes: [] }, ['/ws/.telegram-inbox/t/a.pdf'])).toBe('Attached files:\n- /ws/.telegram-inbox/t/a.pdf\n\nwhat is this?');
-		expect(composePrompt({ images: [], files: [], caption: '', notes: ['"z" is too large (20 MB, cap 20 MB) — not attached'] })).toBe('"z" is too large (20 MB, cap 20 MB) — not attached');
-		expect(composePrompt({ images: [], files: [], caption: '', notes: [] })).toBe('');
-		expect(composePrompt({ images: [], files: [], caption: 'c', notes: ['n1'] }, [], ['n2'])).toBe('c\n\nn1\nn2');
+		expect(composePrompt({ images: [], files: [], caption: 'what is this?', notes: [], failures: [] }, ['/ws/.telegram-inbox/t/a.pdf'])).toBe('Attached files:\n- /ws/.telegram-inbox/t/a.pdf\n\nwhat is this?');
+		expect(composePrompt({ images: [], files: [], caption: '', notes: ['"z" is too large (20 MB, cap 20 MB) — not attached'], failures: [] })).toBe('"z" is too large (20 MB, cap 20 MB) — not attached');
+		expect(composePrompt({ images: [], files: [], caption: '', notes: [], failures: [] })).toBe('');
+		expect(composePrompt({ images: [], files: [], caption: 'c', notes: ['n1'], failures: [] }, [], ['n2'])).toBe('c\n\nn1\nn2');
 	});
 });

@@ -13,6 +13,7 @@ import YAML from 'yaml';
 
 import { get, loadChatMap, saveChatMap, setCwd, setSession, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
 import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow, type PromptImagePart } from '@deepseek-insight/chat-bridge/dsi-client.ts';
+import { classifyPromptError, imagesToLandings, noImagesLine, withLandedPaths } from '@deepseek-insight/chat-bridge/prompt-fallback.ts';
 import { ARM_TIMEOUT_MS, LEDGER_HEAD, NO_REPLY, runTurn } from '@deepseek-insight/chat-bridge/turn-loop.ts';
 import { httpGet, parseStatusBody } from '@deepseek-insight/chat-bridge/floor-plan.ts';
 import { readWhatsAppBots, type WhatsAppBotSpec } from '@deepseek-insight/chat-bridge/bots-config.ts';
@@ -178,6 +179,11 @@ export interface WaMessage {
 	mentions?: string[];
 	/** The message content, for the quotedMessage of a reply. */
 	message?: Record<string, unknown>;
+	/**
+	 * The Baileys message AS RECEIVED (`key` + `message`) — the envelope the media downloader is handed.
+	 * Baileys opens only this shape; handed the bare content it reads one level too deep (ADR-0110 D1).
+	 */
+	full: Record<string, unknown>;
 }
 
 /** The DSI surface the router needs — chat-bridge's client, narrowed to what is used. */
@@ -227,13 +233,8 @@ async function replyLong(deps: BotDeps, msg: WaMessage, text: string): Promise<v
 	for (const part of splitWhatsAppText(text)) await replyText(deps, msg, part);
 }
 
-/** The host's busy code (dsh-rpc SUBAGENT_REJECTION_CODES) → one honest line, no retry. */
-function busyLine(err: unknown): string | null {
-	if (err instanceof DsiClientError && (err.code === 'session/agent-busy' || err.status === 502)) {
-		return 'The agent is busy — try again shortly, or /cancel.';
-	}
-	return null;
-}
+/** The ONE busy line (both doors share the copy) — said only when the host said `session/agent-busy`. */
+const BUSY = 'The agent is busy — try again shortly, or /cancel.';
 
 /** Build the /N payload for the first pending QUESTION: its Nth option's label. */
 export function optionAnswerPayload(
@@ -277,21 +278,42 @@ const quote = (msg: WaMessage) => ({ key: msg.key, ...(msg.message ? { message: 
 
 /**
  * The prompt tail the plain-prompt path and a skill run share (ADR-0090 D6 / ADR-0092 D6 / ADR-0098 D4):
- * prompt → busy line → composing presence → ONE final message (chunks, the first quoted) → presence off.
+ * prompt → busy line → (ADR-0110 D5: on the model-no-images refusal, land the photos, say so, ask once more) →
+ * composing presence → ONE final message (chunks, the first quoted) → presence off.
  */
 async function promptAndTurn(deps: BotDeps, msg: WaMessage, sessionId: string, input: Parameters<DsiClient['prompt']>[1]): Promise<RouteResult> {
 	// ADR-0106 D1: a receipt is not a start. The baseline is the ledger's position BEFORE the
 	// prompt, so the turn loop reads only what this prompt causes — never an earlier answer.
-	const since = (await deps.client.events(sessionId, LEDGER_HEAD)).lastSeq;
+	let since = (await deps.client.events(sessionId, LEDGER_HEAD)).lastSeq;
 	try {
 		await deps.client.prompt(sessionId, input);
 	} catch (err) {
-		const busy = busyLine(err);
-		if (busy) {
-			await replyText(deps, msg, busy);
-			return { action: 'reply', text: busy };
+		// ADR-0110 D4: busy means busy — only the host's `session/agent-busy` says so; anything else is re-thrown.
+		if (classifyPromptError(err)?.kind === 'busy') {
+			await replyText(deps, msg, BUSY);
+			return { action: 'reply', text: BUSY };
 		}
-		throw err;
+		const images = input.images ?? [];
+		if (classifyPromptError(err)?.kind !== 'model-no-images' || images.length === 0) throw err;
+		// ADR-0110 D5–D7: the model cannot look. Say so, keep each photo as a FILE, ask once more with its path.
+		// One shot by construction: the retry carries text only, and this block runs only in the catch of a prompt
+		// that carried images. Documents were landed before the first prompt and are never landed again (D6).
+		const { landed } = await landFiles(imagesToLandings(images), deps.client, sessionId);
+		const line = noImagesLine(landed.length, images.length);
+		await replyText(deps, msg, line);
+		if (landed.length === 0 && input.text.trim().length === 0) return { action: 'reply', text: line }; // an empty retry is not sent
+		const retry = { text: withLandedPaths(input.text, landed) + '\n\n' + line };
+		// ADR-0106 D1: the retry is a new start — the baseline is re-read BEFORE it is watched.
+		since = (await deps.client.events(sessionId, LEDGER_HEAD)).lastSeq;
+		try {
+			await deps.client.prompt(sessionId, retry);
+		} catch (err2) {
+			if (classifyPromptError(err2)?.kind === 'busy') {
+				await replyText(deps, msg, BUSY);
+				return { action: 'reply', text: BUSY };
+			}
+			throw err2;
+		}
 	}
 	const presence = deps.startPresence?.() ?? { stop: () => {} };
 	try {
@@ -483,14 +505,16 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 	let images: PromptImagePart[] = [];
 	let promptText = text;
 	if (deps.downloadMediaMessage) {
-		const shaped = await shapeInbound(msg.message, { downloadMediaMessage: deps.downloadMediaMessage });
+		const shaped = await shapeInbound(msg.message, { downloadMediaMessage: deps.downloadMediaMessage, fullMessage: msg.full });
+		// ADR-0110 D8: a failed download is logged with the shape it was handed — one line per failure, never a prompt line.
+		for (const f of shaped.failures) deps.log?.(`${LOG_PREFIX} media: ${f.name} — ${f.status ?? 'no status'} ${f.message} keys=${f.keys.join(',')}`);
 		const { landed, notes } = await landFiles(shaped.files, deps.client, sessionId);
 		images = shaped.images;
 		// the caption is read twice on the wire (message text and the media's own caption) — join what is there
 		const caption = [text, shaped.caption].filter((s) => s.length > 0).join('\n');
 		promptText = composePrompt({ ...shaped, caption }, landed, notes);
 	} else {
-		promptText = composePrompt({ images: [], files: [], caption: text, notes: ['media is not supported on this bot'] });
+		promptText = composePrompt({ images: [], files: [], caption: text, notes: ['media is not supported on this bot'], failures: [] });
 	}
 	return promptAndTurn(deps, msg, sessionId, { text: promptText, ...(images.length > 0 ? { images } : {}) });
 }
@@ -821,7 +845,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 				const content = m.message as { conversation?: string; extendedTextMessage?: { text?: string; contextInfo?: { mentionedJid?: string[] } } } | undefined;
 				const text = content?.conversation ?? content?.extendedTextMessage?.text ?? '';
 				const mentions = content?.extendedTextMessage?.contextInfo?.mentionedJid;
-				const msg: WaMessage = { key: m.key, text, ...(mentions ? { mentions } : {}), ...(m.message ? { message: m.message as unknown as Record<string, unknown> } : {}) };
+				const msg: WaMessage = { key: m.key, text, ...(mentions ? { mentions } : {}), ...(m.message ? { message: m.message as unknown as Record<string, unknown> } : {}), full: m as unknown as Record<string, unknown> };
 
 				const chatId = m.key.remoteJid ?? '';
 				log(`${LOG_PREFIX} message from ${m.key.participant ?? chatId}${(m.key as { remoteJidAlt?: string }).remoteJidAlt ? ' (' + (m.key as { remoteJidAlt?: string }).remoteJidAlt + ')' : ''}${m.key.fromMe ? ' (fromMe)' : ''}: ${text.length > 0 ? JSON.stringify(text.slice(0, 60)) : '(media)'}`);
@@ -836,7 +860,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 					out,
 					startPresence: () => startComposing((type, jid) => sock.sendPresenceUpdate(type, jid), chatId, { log }),
 					log,
-					downloadMediaMessage: (_media, message) => downloadMediaMessage(message as never, 'buffer', {})
+					downloadMediaMessage: (_media, full) => downloadMediaMessage(full as never, 'buffer', {})
 				};
 				void routeUpdate(msg, deps).catch((err: unknown) => {
 					log(LOG_PREFIX + ' update failed: ' + (err instanceof Error ? err.message : String(err)));

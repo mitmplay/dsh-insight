@@ -1,5 +1,14 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
+## 0.4.0
+
+2026-12-10 — **the envelope, the reason, and the photo kept** (ADR-0110 W1–W3, `d560a699`, `f0608745`, `607cf9d5`; proven live `81592aa2`). Publish is **operator-gated**.
+
+- **The door hands Baileys the whole message** (`src/attachments.ts`, `src/index.ts`, D1, D2) — a failed download is logged with the shape it was handed (D8); the real downloader is pinned offline (D9).
+- **The chatter is told the host's reason** — the details `DsiClientError` carries (chat-bridge 0.4.0); busy means busy on this door too.
+- **On the model-no-images refusal the door says so, lands 1 of 2 images as a file, and asks once more with its path** — one shot by construction; a document is never landed twice (D5–D7).
+- Tests: `tests/attachments.test.ts`, `tests/media-shape.test.ts` (new), `tests/router.test.ts`; `tests/publish/manifest.test.ts` counts nine bridge modules.
+
 ## 0.3.0
 
 2026-12-10 — **the sealed default** (ADR-0108 D2/D3, `164f8f93`). Published by the executing session on the operator's spec instruction (task 3.1); every other publish stays **operator-gated**.

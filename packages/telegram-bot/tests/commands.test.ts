@@ -16,6 +16,7 @@ import {
 	readTelegramSettings
 } from '../src/index.ts';
 import { DEFAULT_CWD } from '@deepseek-insight/chat-bridge/chat-map.ts';
+import { LEDGER_HEAD } from '@deepseek-insight/chat-bridge/turn-loop.ts';
 import type { streamReply } from '../src/reply-stream.ts';
 import { DsiClientError, type DsiClient, type DsiEventsResult, type DsiSkillRow } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 
@@ -26,7 +27,7 @@ function deps(over: Partial<BotDeps> = {}) {
 		events: vi.fn(async (): Promise<DsiEventsResult> => ({ ok: true, entries: [], lastSeq: -1, running: false, pendingAnswers: [] })),
 		respond: vi.fn(async () => ({ ok: true, accepted: true })),
 		cancel: vi.fn(async () => ({ ok: true, accepted: true })),
-		file: vi.fn(async () => ({ ok: true, path: '/ws/.telegram-inbox/t/a.txt' })),
+		file: vi.fn(async (_s: string, _input: { name: string }) => ({ ok: true, path: '/ws/.telegram-inbox/t/a.txt' })),
 		turn: vi.fn(async () => ({ ok: true, running: false })),
 		catalog: vi.fn(async () => ({ ok: true as const, commands: [], skills: [] as DsiSkillRow[] }))
 	};
@@ -179,6 +180,28 @@ describe('routeUpdate — prompts', () => {
 		expect(stream).not.toHaveBeenCalled();
 	});
 
+	it('a TEXT update refused with session/attachment-invalid (MODEL_DOES_NOT_SUPPORT_IMAGES) → rejects; nothing says busy; no stream; ownership released (ADR-0110 D4)', async () => {
+		const { d, client, out, stream } = deps({ map: { '7': { sessionId: 's-old', cwd: '/w' } } });
+		const ownership = { claim: vi.fn(), release: vi.fn(), isOwned: () => false };
+		d.ownership = ownership;
+		const err = new DsiClientError(502, 'session/attachment-invalid', 'Model "m" does not support image input.', { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' });
+		client.prompt.mockRejectedValue(err);
+		await expect(routeUpdate(upd({ text: 'again' }), d)).rejects.toBe(err);
+		expect(replies(out).some((r) => /busy/i.test(r))).toBe(false);
+		expect(stream).not.toHaveBeenCalled();
+		expect(ownership.claim).toHaveBeenCalledTimes(1);
+		expect(ownership.release).toHaveBeenCalledTimes(1);
+	});
+
+	it('session/not-found on prompt → rejects, nothing said', async () => {
+		const { d, client, out, stream } = deps({ map: { '7': { sessionId: 's-old', cwd: '/w' } } });
+		const err = new DsiClientError(502, 'session/not-found', 'gone');
+		client.prompt.mockRejectedValue(err);
+		await expect(routeUpdate(upd({ text: 'again' }), d)).rejects.toBe(err);
+		expect(replies(out)).toEqual([]);
+		expect(stream).not.toHaveBeenCalled();
+	});
+
 	it('a photo with a caption → the largest size is loaded and rides in images[]', async () => {
 		const { d, client, load } = deps({ map: { '7': { sessionId: 's-old', cwd: '/w' } } });
 		await routeUpdate(upd({ caption: 'why?', photo: [{ file_id: 'small' }, { file_id: 'large' }] }), d);
@@ -195,6 +218,112 @@ describe('routeUpdate — prompts', () => {
 		expect(client.file).toHaveBeenCalledWith('s-old', { name: 'notes.txt', mediaType: 'text/plain', data: Buffer.from('jpg').toString('base64') });
 		expect(client.prompt).toHaveBeenCalledWith('s-old', { text: 'Attached files:\n- /ws/.telegram-inbox/t/a.txt\n\nquote this' });
 	});
+});
+
+describe('the model cannot read images on Telegram: keep the photo, ask once more (ADR-0110 D5–D7)', () => {
+		const LINE1 = "The model can't read images, so I've attached the photo as a file for the agent instead.";
+		const LINE_FAIL = "The model can't read images, and saving the photo as a file failed — it could not be passed on.";
+		const BUSY = 'The agent is busy — try again shortly, or /cancel.';
+		const PATH = '/ws/.telegram-inbox/t/';
+		const SESSION = { '7': { sessionId: 's-old', cwd: '/w' } };
+		const JPG = Buffer.from('jpg').toString('base64');
+
+		/** A router with a live session whose first prompt is refused with the model refusal; the retry is accepted, or refused with `retryErr`. */
+		function fallback(retryErr?: DsiClientError) {
+			const h = deps({ map: SESSION });
+		const { client } = h;
+			const refusal = new DsiClientError(502, 'session/attachment-invalid', 'Model "m" does not support image input.', { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' });
+			const prompt = vi.fn(async () => {
+				if (prompt.mock.calls.length === 1) throw refusal;
+				if (prompt.mock.calls.length === 2 && retryErr) throw retryErr;
+				return { accepted: true };
+			});
+			h.client.prompt.mockResolvedValue({ accepted: true });
+			// the landing route answers with the name it was given (the harness default is a fixed a.txt)
+			vi.mocked(client.file).mockImplementation(async (_s: string, input: { name: string }) => ({ ok: true, path: PATH + input.name }));
+			Object.assign(h.client, { prompt });
+			const ownership = { claim: vi.fn(), release: vi.fn(), isOwned: () => false };
+			h.d.ownership = ownership;
+			return { ...h, ownership, prompt };
+		}
+		const promptCalls = (prompt: unknown) => (prompt as { mock: { calls: unknown[][] } }).mock.calls.map((c) => c[1]);
+
+		it('(a) a photo, no caption → load once, file once (photo.jpg), the line, then a text-only retry; stream once; ownership released', async () => {
+			const { d, client, out, stream, load, ownership, prompt } = fallback();
+			await routeUpdate(upd({ photo: [{ file_id: 'f1' }] }), d);
+			expect(load).toHaveBeenCalledTimes(1);
+			expect(client.file).toHaveBeenCalledTimes(1);
+			expect(client.file).toHaveBeenCalledWith('s-old', { name: 'photo.jpg', mediaType: 'image/jpeg', data: JPG });
+			expect(replies(out)[0]).toMatch(/model can't read images/i);
+			expect(promptCalls(prompt)[1]).toEqual({ text: 'Attached files:\n- ' + PATH + 'photo.jpg\n\n' + LINE1 });
+			expect(promptCalls(prompt)[1]).not.toHaveProperty('images');
+			expect(stream).toHaveBeenCalledTimes(1);
+			expect(ownership.release).toHaveBeenCalledTimes(1);
+		});
+
+		it('(b) a photo AND an image document pic.png → file twice, both paths in the retry, the line says `them`', async () => {
+			const { d, client, out, prompt } = fallback();
+			await routeUpdate(upd({ photo: [{ file_id: 'f1' }], document: { file_id: 'd1', mime_type: 'image/png', file_name: 'pic.png' } }), d);
+			expect(client.file).toHaveBeenCalledTimes(2);
+			expect(vi.mocked(client.file).mock.calls.map((c) => c[1]?.name)).toEqual(['photo.jpg', 'pic.png']);
+			expect(promptCalls(prompt)[1]).toEqual({ text: 'Attached files:\n- ' + PATH + 'photo.jpg\n- ' + PATH + 'pic.png\n\n' + "The model can't read images, so I've attached them as files for the agent instead." });
+			expect(replies(out)[0]).toMatch(/model can't read images/i);
+		});
+
+		it('(c) one of two landings fails → `1 of 2`', async () => {
+			const { d, client, out, prompt } = fallback();
+			vi.mocked(client.file).mockImplementation(async (_s: string, input: { name: string }) => {
+				if (input.name === 'pic.png') throw new Error('route down');
+				return { ok: true, path: PATH + input.name };
+			});
+			await routeUpdate(upd({ photo: [{ file_id: 'f1' }], document: { file_id: 'd1', mime_type: 'image/png', file_name: 'pic.png' } }), d);
+			expect(replies(out)).toEqual(["The model can't read images, so I've attached 1 of 2 as files for the agent instead."]);
+			expect(promptCalls(prompt)[1]).toEqual({ text: 'Attached files:\n- ' + PATH + 'photo.jpg\n\n' + "The model can't read images, so I've attached 1 of 2 as files for the agent instead." });
+		});
+
+		it('(d) nothing lands, no caption → prompt once, ONE reply, stream not called', async () => {
+			const { d, client, out, stream, prompt } = fallback();
+			vi.mocked(client.file).mockRejectedValue(new Error('route down'));
+			await routeUpdate(upd({ photo: [{ file_id: 'f1' }] }), d);
+			expect(prompt).toHaveBeenCalledTimes(1);
+			expect(replies(out)).toEqual([LINE_FAIL]);
+			expect(stream).not.toHaveBeenCalled();
+		});
+
+		it('(e) caption only + a failed landing → the retry is the caption + the failed-save line', async () => {
+			const { d, client, prompt } = fallback();
+			vi.mocked(client.file).mockRejectedValue(new Error('route down'));
+			await routeUpdate(upd({ caption: 'what is this?', photo: [{ file_id: 'f1' }] }), d);
+			expect(prompt).toHaveBeenCalledTimes(2);
+			expect(promptCalls(prompt)[1]).toEqual({ text: 'what is this?\n\n' + LINE_FAIL });
+		});
+
+		it('(f) the retry is refused busy → two replies (the line, then the busy line), stream not called, ownership released', async () => {
+			const { d, client, out, stream, prompt, ownership } = fallback(new DsiClientError(502, 'session/agent-busy', 'busy'));
+			await routeUpdate(upd({ photo: [{ file_id: 'f1' }] }), d);
+			expect(replies(out)).toEqual([LINE1, BUSY]);
+			expect(prompt).toHaveBeenCalledTimes(2);
+			expect(stream).not.toHaveBeenCalled();
+			expect(ownership.release).toHaveBeenCalledTimes(1);
+		});
+
+		it('(g) a text-only prompt refused with the model reason still rejects — file never called', async () => {
+			const { d, client, prompt } = fallback();
+			const err = new DsiClientError(502, 'session/attachment-invalid', 'Model "m" does not support image input.', { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' });
+			vi.mocked(prompt).mockRejectedValueOnce(err);
+			await expect(routeUpdate(upd({ text: 'plain' }), d)).rejects.toBe(err);
+			expect(client.file).not.toHaveBeenCalled();
+		});
+
+		it('(h) events is asked for LEDGER_HEAD twice — the baseline is re-read after the first prompt, before the stream', async () => {
+			const { d, client, stream, prompt } = fallback();
+			await routeUpdate(upd({ photo: [{ file_id: 'f1' }] }), d);
+			const events = vi.mocked(client.events);
+			expect((events.mock.calls as unknown as [string, number][]).filter((c) => c[1] === LEDGER_HEAD)).toHaveLength(2);
+			expect(events.mock.invocationCallOrder[0] ?? 0).toBeLessThan((prompt as unknown as { mock: { invocationCallOrder: number[] } }).mock.invocationCallOrder[0] ?? 0);
+			expect(events.mock.invocationCallOrder[1] ?? 0).toBeGreaterThan((prompt as unknown as { mock: { invocationCallOrder: number[] } }).mock.invocationCallOrder[0] ?? 0);
+			expect(events.mock.invocationCallOrder[1] ?? 0).toBeLessThan(vi.mocked(stream).mock.invocationCallOrder[0] ?? 0);
+		});
 });
 
 describe('COMMANDS — the one list (ADR-0092 D2/D3)', () => {

@@ -120,6 +120,40 @@ describe('createDsiClient — the one DSI door (ADR-0090 D1)', () => {
 		expect(Object.keys(withImage).sort()).toEqual(['images', 'text']);
 	});
 
+// ADR-0110 D4: the host's refusal reason must survive the trip back to the door.
+describe('DsiClientError.details — the host details ride along (ADR-0110 D4)', () => {
+	it('(1) a 502 with error.details → the error carries them; status, code and message are unchanged', async () => {
+		const { fetch } = fetchDouble({ ok: false, error: { code: 'session/attachment-invalid', message: 'Model "m" does not support image input.', details: { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' } } }, 502);
+		const c = createDsiClient({ baseUrl: 'http://dsi', token: 't', fetch });
+		const err: unknown = await c.prompt('s1', { text: 'hi' }).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(DsiClientError);
+		const e = err as DsiClientError;
+		expect(e.details).toEqual({ reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' });
+		expect(e.status).toBe(502);
+		expect(e.code).toBe('session/attachment-invalid');
+		expect(e.message).toBe('DSI 502 session/attachment-invalid: Model "m" does not support image input.');
+	});
+
+	it('(2) the same body WITHOUT details → the details key is ABSENT; the keys stay [status, code, name]', async () => {
+		const { fetch } = fetchDouble({ ok: false, error: { code: 'session/attachment-invalid', message: 'no' } }, 502);
+		const c = createDsiClient({ baseUrl: 'http://dsi', token: 't', fetch });
+		const err: unknown = await c.prompt('s1', { text: 'hi' }).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(DsiClientError);
+		expect('details' in (err as object)).toBe(false);
+		expect(Object.keys(err as object)).toEqual(['status', 'code', 'name']);
+		expect(Object.keys(new DsiClientError(502, 'a', 'b'))).toEqual(['status', 'code', 'name']);
+		expect(Object.keys(new DsiClientError(502, 'a', 'b', { reason: 'x' }))).toEqual(['status', 'code', 'name', 'details']);
+	});
+
+	it('(3) a 502 with a non-JSON body → code http-502, and no details', async () => {
+		const fetch: FetchLike = async () => new Response('bad gateway', { status: 502 });
+		const c = createDsiClient({ baseUrl: 'http://dsi', token: 't', fetch });
+		const err: unknown = await c.prompt('s1', { text: 'hi' }).catch((e: unknown) => e);
+		expect(err).toMatchObject({ status: 502, code: 'http-502' });
+		expect('details' in (err as object)).toBe(false);
+	});
+});
+
 	it('a non-JSON error body yields an http-<status> code', async () => {
 		const fetch: FetchLike = async () => new Response('nope', { status: 503 });
 		const c = createDsiClient({ baseUrl: 'http://dsi', token: 't', fetch });

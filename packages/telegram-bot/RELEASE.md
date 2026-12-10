@@ -1,5 +1,13 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.7.0
+
+2026-12-10 — **busy means busy, and the photo is kept** (ADR-0110 W2/W3, `f0608745`, `607cf9d5`). Publish is **operator-gated**.
+
+- **The chatter is told the host's reason** — a failed turn reports the details `DsiClientError` carries (chat-bridge 0.4.0); busy means busy on this door too (`src/index.ts`).
+- **On the model-no-images refusal the door says so, lands each image as a file, and asks once more with its path** — one shot by construction; a document is never landed twice (D5, D6, D7).
+- Tests: `tests/commands.test.ts` (the reason, the refusal, the one shot); `tests/publish/manifest.test.ts` and `install.test.ts` count nine bridge modules.
+
 ## 0.6.0
 
 2026-12-10 — **the sealed default** (ADR-0108 D2/D3, `164f8f93`). Published by the executing session on the operator's spec instruction (task 3.1); every other publish stays **operator-gated**.
