@@ -61,8 +61,13 @@ export const DSH_METHODS = {
 	fork: 'session/fork',
 	presets: 'agentPresets/list',
 	rename: 'session/rename',
-	/** args `{}` → ModelCatalog {default,routableProviders,groups,failures}. */
-	modelCatalog: 'session/modelCatalog',
+	/**
+	 * args `{}` → ModelCatalog {default,routableProviders,groups,failures}.
+	 * 0.2.3-alpha.4 (ec439093b54) moved model discovery out of SessionController
+	 * (`session/modelCatalog` → HTTP 404) into ModelController (`models/catalog`,
+	 * packages/api/settings-controller/src/models.ts); verified intact at 0.3.0-alpha.1.
+	 */
+	modelCatalog: 'models/catalog',
 	selectModel: 'session/selectModel',
 	workspaceCreate: 'workspace/create',
 	/**

@@ -19,9 +19,20 @@
 import { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+type FakeRelay = {
+	cdp: unknown;
+	frame: unknown;
+	pause: ReturnType<typeof vi.fn>;
+	stop: ReturnType<typeof vi.fn>;
+	ensureStreaming: ReturnType<typeof vi.fn>;
+	seed: ReturnType<typeof vi.fn>;
+	reseed: ReturnType<typeof vi.fn>;
+	latestFrame: () => unknown;
+};
+
 const h = vi.hoisted(() => ({
 	cfg: { screencastQuality: 80, screencastMaxFps: 12, contentZoom: 1 },
-	relays: [] as Array<{ cdp: unknown; frame: unknown; pause: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; ensureStreaming: ReturnType<typeof vi.fn>; seed: ReturnType<typeof vi.fn>; latestFrame: () => unknown }>,
+	relays: [] as FakeRelay[],
 	pageInfo: vi.fn(),
 	navigate: vi.fn()
 }));
@@ -41,10 +52,15 @@ vi.mock('$lib/server/browser/relay.js', () => ({
 	}
 }));
 
-import { state, BrowserRegistryRefusal, mintTabId, type RegistryEntry } from '$lib/server/browser/entry-state.js';
+import { state, BrowserRegistryRefusal, mintTabId, type RegistryEntry, type TabHandle } from '$lib/server/browser/entry-state.js';
 import { activate, closeTab, healHandles, listTabs, openTab } from '$lib/server/browser/tabs.js';
 
 type FakeCdp = EventEmitter & { send: (method: string, params?: unknown) => Promise<unknown>; detach: ReturnType<typeof vi.fn> };
+type FakeTabHandle = Omit<TabHandle, 'cdp' | 'relay' | 'page'> & {
+	cdp: FakeCdp;
+	relay: FakeRelay;
+	page: ReturnType<typeof makePage>;
+};
 type Entry = RegistryEntry;
 
 /** A fake CDP session whose answers come from a method table. */
@@ -71,18 +87,18 @@ function makePage(probe: { targetId?: string; url?: string; title?: string } | '
 	};
 }
 
-function mkHandle(targetId: string, cdp: FakeCdp, page: ReturnType<typeof makePage>): Entry['tabs'] extends Map<string, infer V> ? V : never {
+function mkHandle(targetId: string, cdp: FakeCdp, page: ReturnType<typeof makePage>): FakeTabHandle {
 	// Built through the MOCKED relay module, so the handle carries the fake
 	// relay (pause/stop/ensureStreaming spies + a settable latestFrame).
 	const relay = new (relayCtor())(cdp);
 	relay.frame = { seq: 3, jpeg: 'jpg-' + targetId, metadata: {} };
-	return { targetId, tabId: 0, cdp, relay, page } as unknown as Entry['tabs'] extends Map<string, infer V> ? V : never;
+	return { targetId, tabId: 0, cdp, relay, page };
 }
 
 // Resolved lazily from the mocked module (vi.mock is hoisted above imports,
 // so the namespace is complete by the time a handle is built).
 import * as relayMod from '$lib/server/browser/relay.js';
-function relayCtor() { return (relayMod as unknown as { BrowserRelay: new (cdp: unknown) => unknown }).BrowserRelay; }
+function relayCtor() { return (relayMod as unknown as { BrowserRelay: new (cdp: unknown) => FakeRelay }).BrowserRelay; }
 
 let seq = 0;
 function seed(overrides: Partial<Entry> = {}): Entry {
@@ -91,7 +107,7 @@ function seed(overrides: Partial<Entry> = {}): Entry {
 		id,
 		createdAt: new Date().toISOString(),
 		context: { close: vi.fn(async () => undefined), pages: () => [], newCDPSession: vi.fn(async () => makeCdp()) },
-		tabs: new Map<string, ReturnType<typeof mkHandle>>(),
+		tabs: new Map<string, TabHandle>(),
 		tabOrder: [] as string[],
 		tabIds: new Map<number, string>(),
 		nextTabId: 1,
@@ -118,11 +134,11 @@ function seed(overrides: Partial<Entry> = {}): Entry {
 }
 
 /** Attach a KNOWN tab to the entry: ordinal minted, tabOrder appended. */
-function attach(e: Entry, targetId: string, cdp: FakeCdp, page: ReturnType<typeof makePage>) {
-	const handle = mkHandle(targetId, cdp, page) as NonNullable<Entry['tabs'] extends Map<string, infer V> ? V : never>;
+function attach(e: Entry, targetId: string, cdp: FakeCdp, page: ReturnType<typeof makePage>): FakeTabHandle {
+	const handle = mkHandle(targetId, cdp, page);
 	const ord = mintTabId(e, targetId);
-	(handle as unknown as { tabId: number }).tabId = ord;
-	e.tabs.set(targetId, handle);
+	handle.tabId = ord;
+	e.tabs.set(targetId, handle as unknown as TabHandle);
 	if (!e.tabOrder.includes(targetId)) e.tabOrder.push(targetId);
 	return handle;
 }
@@ -336,10 +352,11 @@ describe('listTabs (ADR-0040 D1/D2/D5)', () => {
 		const pageThrow = makePage('throw');
 		const pageNoId = makePage({});
 		(e.context.pages as unknown as ReturnType<typeof vi.fn>) = vi.fn(() => [pageA, pageThrow, pageNoId]);
+		const cdpNoId = makeCdp({ 'Target.getTargetInfo': () => ({ targetInfo: {} }) });
 		const byPage = new Map<unknown, FakeCdp | 'throw'>([
 			[pageA, makeCdp({ 'Target.getTargetInfo': () => ({ targetInfo: { targetId: 'A', url: 'a', title: 'a' } }) })],
 			[pageThrow, 'throw'],
-			[pageNoId, makeCdp({ 'Target.getTargetInfo': () => ({ targetInfo: {} }) })]
+			[pageNoId, cdpNoId]
 		]);
 		(e.context.newCDPSession as unknown as ReturnType<typeof vi.fn>) = vi.fn(async (p: unknown) => {
 			const c = byPage.get(p);
@@ -348,7 +365,7 @@ describe('listTabs (ADR-0040 D1/D2/D5)', () => {
 		});
 		const out = await listTabs(e.id);
 		expect(out.map((r) => r.targetId)).toEqual(['A']);
-		expect(byPage.get(pageNoId)!.detach).toHaveBeenCalled();
+		expect(cdpNoId.detach).toHaveBeenCalled();
 	});
 
 	it('adoption loop: a page whose probe rejects is skipped, a KNOWN page is detached, only the unknown one is minted', async () => {
@@ -474,7 +491,7 @@ describe('activate (ADR-0040 D1/D2/D4)', () => {
 		a.relay.pause.mockRejectedValue(new Error('relay is closed'));
 		e.activeTargetId = 'A';
 		const seen: string[] = [];
-		e.activeListeners = new Set([(t) => seen.push(t), () => { throw new Error('dead listener'); }]);
+		e.activeListeners = new Set([(t: string) => { seen.push(t); }, () => { throw new Error('dead listener'); }]);
 		const res = await activate(e.id, 'B');
 		expect(res).toEqual({ targetId: 'B', seq: 3, jpeg: 'jpg-B', url: 'https://page.test/', title: 'the page' });
 		expect(a.relay.pause).toHaveBeenCalledTimes(1);

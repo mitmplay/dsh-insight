@@ -82,15 +82,17 @@ import {
 } from '$lib/server/browser/birth-chassis.js';
 
 import { state, onBirth, type RegistryEntry } from '$lib/server/browser/entry-state.js';
+import { DEFAULT_BROWSER_CONFIG, type BrowserConfig } from '$lib/server/insight-config.js';
 
 const CHASSIS = 'http://192.168.1.9:9560';
-const CFG = {
+const CFG: BrowserConfig = {
+	...DEFAULT_BROWSER_CONFIG,
 	headless: true,
 	contentZoom: 1,
 	screencastQuality: 80,
 	screencastMaxFps: 12,
 	brainPort: 19515
-} as never;
+};
 
 const companion = {
 	id: 'remote-glass-1',
@@ -480,7 +482,7 @@ describe('openViaChassis (ADR-0054 D2 - the chassis branch of open())', () => {
 		h.behaviour['Browser.getWindowForTarget'] = 'window';
 		mockRemoteBrowser();
 		h.readCfg.mockImplementation(() => { throw new Error('config unreadable'); });
-		const info = await openViaChassis(CHASSIS, {}, { ...CFG, contentZoom: undefined });
+		const info = await openViaChassis(CHASSIS, {}, { ...CFG, contentZoom: undefined as unknown as number });
 		expect(h.readCfg).toHaveBeenCalled();
 		expect(info.id).toBe('remote-glass-1');
 		expect(state().entries.has('remote-glass-1')).toBe(true);

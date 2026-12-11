@@ -81,7 +81,7 @@ export function normalizeModelSelection(v: unknown): DsiModelSelection | null {
 }
 
 /**
- * SC2 (2026-11-28, ADR-0086 Amendment 1): the host's session/modelCatalog is
+ * SC2 (2026-11-28, ADR-0086 Amendment 1): the host's models/catalog (was session/modelCatalog until 0.2.3-alpha.4) is
  * floor-wide (its descriptor refuses any sessionId argument), but session/list
  * rows carry each session's OWN selection in
  * projections.values.modelSelection {lastUsed, next}. `next` is the routing

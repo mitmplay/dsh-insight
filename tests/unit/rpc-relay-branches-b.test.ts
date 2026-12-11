@@ -588,7 +588,7 @@ describe('dispose - transient registries never leak', () => {
 				{ sessionId: 's-b', projections: { values: { modelSelection: { lastUsed: { provider: 'zai', model: 'glm-5.3-flash' }, next: { provider: 'zai', model: 'glm-5.1' } } } } }
 			];
 			c.conn.rpc.mockImplementation(async (method: string) => {
-				if (method === 'session/modelCatalog') return catalog;
+				if (method === 'models/catalog') return catalog;
 				if (method === 'session/list') return { items: rows };
 				return {};
 			});
@@ -598,7 +598,7 @@ describe('dispose - transient registries never leak', () => {
 		it('T1 relay spy — the catalog call stays argless {} (host descriptor refuses sessionId)', async () => {
 			const { relay, conn } = sc2Conn();
 			await relay.listModels('s-a');
-			const cat = conn.rpc.mock.calls.find((c) => c[0] === 'session/modelCatalog');
+			const cat = conn.rpc.mock.calls.find((c) => c[0] === 'models/catalog');
 			expect(cat).toBeDefined();
 			expect(cat![1]).toEqual({});
 		});
@@ -626,7 +626,7 @@ describe('dispose - transient registries never leak', () => {
 		it('T5 a failing session/list never hides the directory', async () => {
 			const { relay, conn } = sc2Conn();
 			conn.rpc.mockImplementation(async (method: string) => {
-				if (method === 'session/modelCatalog') return { default: { provider: 'zai', model: 'glm-5.3-flash' }, groups: [], failures: [] };
+				if (method === 'models/catalog') return { default: { provider: 'zai', model: 'glm-5.3-flash' }, groups: [], failures: [] };
 				return Promise.reject(new Error('list down'));
 			});
 			const dir = await relay.listModels('s-a');

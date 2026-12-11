@@ -1606,7 +1606,7 @@ describe('dsh-connection — W3 forwards (create / presets / historyPage)', () =
 
 	it('listModels normalizes the SessionModels directory (current/routable/groups/failures)', async () => {
 		const conn = makeConn({
-			'session/modelCatalog': {
+			'models/catalog': {
 				current: { provider: 'deepseek', model: 'glm-5.3', reasoningEffort: 'high' },
 				routable: true,
 				groups: [
@@ -1644,7 +1644,7 @@ describe('dsh-connection — W3 forwards (create / presets / historyPage)', () =
 
 	it('listModels GARBAGE catalog normalizes to empty, never throws (3.2-T)', async () => {
 		const conn = makeConn({
-			'session/modelCatalog': {
+			'models/catalog': {
 				current: 'not-an-object',
 				routable: 'yes',
 				groups: 'garbage',
@@ -1656,7 +1656,7 @@ describe('dsh-connection — W3 forwards (create / presets / historyPage)', () =
 	});
 
 	it('listModels with a non-object value → empty directory (never throws)', async () => {
-		const conn = makeConn({ 'session/modelCatalog': null });
+		const conn = makeConn({ 'models/catalog': null });
 		const dir = await conn.listModels('s-1');
 		expect(dir).toEqual({ current: null, routable: false, groups: [], failures: [] });
 	});

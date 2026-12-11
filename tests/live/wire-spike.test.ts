@@ -15,7 +15,7 @@
  *   5. session.create → real sessionId (scratch, /tmp)
  *   6. session.prompt receipt {accepted:true} then session.cancel receipt
  *   7. session.rename round trip {title, seq}, visible in the list row
- *   8. session/modelCatalog + session/selectModel round trip
+ *   8. models/catalog + session/selectModel round trip
  *   9. the follow assistantStream opt-in (0.1.3-alpha.1) is accepted; the
  *      live tail read stays null while no attempt is in flight
  *

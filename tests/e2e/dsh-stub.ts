@@ -1929,10 +1929,10 @@ export class DshStubHost {
 				this.state.title = normalized; // host adopts the NORMALIZED title
 				return { title: normalized, seq: ++this.state.lastSeq };
 			}
-			// session.models → session/modelCatalog (0.1.2 rename): a
+			// session.models → session/modelCatalog (0.1.2) → models/catalog (0.2.3-alpha.4): a
 			// host-generation catalog — `default` stands in for the per-session
 			// current, routableProviders lists the routable ids.
-			case 'session/modelCatalog':
+			case 'models/catalog':
 				return {
 					default: { ...this.state.modelSelection },
 					routableProviders: STUB_MODEL_GROUPS.map((g) => g.id),

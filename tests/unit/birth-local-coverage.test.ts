@@ -22,6 +22,7 @@
 // @vitest-environment node
 import { EventEmitter } from 'node:events';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BrowserConfig } from '$lib/server/insight-config.js';
 
 const h = vi.hoisted(() => ({
 	launchPersistentContext: vi.fn(),
@@ -36,11 +37,14 @@ const h = vi.hoisted(() => ({
 		brainPort: 19515,
 		mcpPin: '0.0.83',
 		profileRoot: '/tmp/dsi-birth-local-cov-profiles',
+		maxSessions: 4,
 		idleMs: 60_000,
 		screencastQuality: 90,
 		screencastMaxFps: 15,
-		contentZoom: 1
-	},
+		contentZoom: 1,
+		defaultWidth: 860,
+		maxWidth: 1024
+	} satisfies BrowserConfig,
 	seams: {
 		applyPanelViewport: vi.fn(),
 		resolveOwnerConversation: vi.fn(),
@@ -104,7 +108,7 @@ vi.mock('$lib/server/browser/brain-lifecycle.js', async (orig) => {
 
 import { browserRegistry, __seedRegistryEntryForTests } from '$lib/server/browser/registry.js';
 import { openGlass, findLiveOwnedGlass, rehomedInfo, REHOME_ANNOUNCE_DELAY_MS } from '$lib/server/browser/birth-local.js';
-import { state, PLAIN_IDENTITY, type GlassBirth } from '$lib/server/browser/entry-state.js';
+import { state, PLAIN_IDENTITY, type GlassBirth, type RegistryEntry } from '$lib/server/browser/entry-state.js';
 import { BrowserRelay } from '$lib/server/browser/relay.js';
 
 type Entry = Record<string, any> & { id: string };
@@ -551,10 +555,10 @@ describe('openGlass — the brain rung', () => {
 // ---- re-home: findLiveOwnedGlass + rehomedInfo --------------------------------------------
 describe('findLiveOwnedGlass / rehomedInfo (ADR-0088 D3)', () => {
 	const OWNER = 'session-owner-rehome';
-	function localEntry(over: Record<string, unknown> = {}): Entry {
-		const e: Entry = {
+	function localEntry(over: Record<string, unknown> = {}): RegistryEntry {
+		const base: RegistryEntry = {
 			id: 'glass-rehome-1',
-			context: null,
+			context: null as unknown as RegistryEntry['context'],
 			tabs: new Map(),
 			activeTargetId: null,
 			tabOrder: [],
@@ -577,9 +581,9 @@ describe('findLiveOwnedGlass / rehomedInfo (ADR-0088 D3)', () => {
 			closed: false,
 			ownerSessionId: OWNER,
 			ownBirths: new Set(),
-			createdAt: '2026-12-09T00:00:00.000Z',
-			...over
+			createdAt: '2026-12-09T00:00:00.000Z'
 		};
+		const e = { ...base, ...over } as RegistryEntry;
 		__seedRegistryEntryForTests(e);
 		return e;
 	}
