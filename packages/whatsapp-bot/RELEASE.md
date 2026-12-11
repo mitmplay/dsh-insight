@@ -1,5 +1,17 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
+## 0.6.0
+
+2026-12-11 — **the shared inbox: a private message wakes the bot only when it starts with the wake word** (ADR-0113 The Shared Inbox, `ccdff901`, `01c81f45`). Publish is **operator-gated**; a bot picks the feature up at its next `on`. Proven by its tests and on the phone (ADR-0113 Accepted, `ca37cf81`: bare messages left alone with a log line, `@`-prefixed ones answered, `allow` unchanged).
+
+- **Each bot has a `privateMessage` mode** — `allow` (today's behaviour and the default: absent or not one of the three → `allow`), `mention` (a private message wakes the bot only when its first word starts with the wake character; the word is stripped and the rest handled as a normal message) or `disabled` (no private reply at all, `/id` excepted) (D1, D3–D5).
+- **One wake character on the section: `whatsapp.wakeupBot`**, `@` when absent, written **quoted** (D2).
+- **A message left for the human is silent in the chat and one line in the log** — `private message ignored — disabled`, `private message ignored — no wake word (chat …, sender …)` (D6).
+- **One boot line** — `private messages: <mode>` (+ ` (wake "@")` for `mention`, + the default it took) (D8).
+- **The rule is one pure module** — `src/private-gate.ts`, asked at one place in `routeUpdate` (D9); `settings-edit.ts` is unchanged and keeps both hand-edited keys (D10).
+- Needs `@deepseek-insight/chat-bridge` from the same change (`WhatsAppBotSpec.privateMessage`).
+- Tests: 245 → 284 passed (19 files); no existing test line changed.
+
 ## 0.5.0
 
 2026-12-11 — **a bot answers to either of its names, and a silence says why in the log** (ADR-0112 W1–W2, `808d69cc`, `ceb75dae`; proven on the phone, ADR Accepted `a2b9fcf2`). Publish is **operator-gated**; restart each declared bot onto the build.

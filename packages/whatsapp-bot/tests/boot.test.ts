@@ -393,3 +393,53 @@ describe('boot source gates — ADR-0112 The Second Name (W1 1.2-T)', () => {
 		expect(src).toContain('export async function routeUpdate'); // the router is still where it was — no Baileys import inside it (BC-9)
 	});
 });
+
+// ADR-0113 D4, D6, D8, D9 — source pins for the shared inbox (The Shared Inbox, 1.3-T).
+describe('boot — the shared inbox (ADR-0113): the boot line, and the one place the rule is asked', () => {
+	const src = readFileSync(join(pkgRoot, 'src/index.ts'), 'utf8');
+	const main = src.slice(src.indexOf('export async function main'));
+	const router = src.slice(src.indexOf('export async function routeUpdate'), src.indexOf('export function disconnectCode'));
+
+	it('AC20 — the boot path logs ONE line containing "private messages:": the mode, the wake character for mention, and every default it took (D8)', () => {
+		expect(main).toContain(' private messages: ');				// the mode
+		expect(main).toContain('(wake "');								// … and the wake character, for mention only
+		expect(main).toContain('not understood, using allow');			// a privateMessage that is not one of the three
+		expect(main).toContain('unusable, using "');						// a wakeupBot that is not a non-blank string
+		expect(main.match(/ private messages: /g)).toHaveLength(1);		// ONE line, never two
+		// it sits after the slot check, so every exit-1 line above it is still the single line its test pins
+		expect(main.indexOf(' private messages: ')).toBeGreaterThan(main.indexOf('log(MISSING_SLOT_LINE)'));
+		expect(main).toContain('botSettingsOf(spec, settings.wakeupBot)'); // the section's wake character reaches the router
+	});
+
+	it('AC21 — routeUpdate calls privateGate, exactly once, and imports it from its own module (D9)', () => {
+		expect(router.match(/privateGate\(/g)).toHaveLength(1);
+		expect(src).toContain("from './private-gate.ts'");
+	});
+
+	it('AC21 — the two refusal lines are the router\'s (D6): disabled, and no wake word with the chat and the sender', () => {
+		expect(router).toContain('private message ignored — disabled`);');
+		expect(router).toContain('private message ignored — no wake word (chat ${deps.chatId}, sender ${sender})`);');
+		expect(router.match(/private message ignored —/g)).toHaveLength(2);
+		// the order of the matrix (amendment 2026-12-11a b): disabled is asked BEFORE the allow-list, the wake test AFTER it
+		const disabledAt = router.indexOf('private message ignored — disabled');
+		const allowedAt = router.indexOf('const allowed = isAllowedSender(');
+		const noWakeAt = router.indexOf('private message ignored — no wake word');
+		expect(disabledAt).toBeLessThan(allowedAt);
+		expect(allowedAt).toBeLessThan(noWakeAt);
+		expect(router.indexOf("first.name === '/id'")).toBeLessThan(disabledAt); // /id answers before every gate (D5)
+		// the group branch is not edited: it still ends on its own line, and `group` never reaches the gate
+		expect(router).toContain('group message ignored — ${reason} (chat ${deps.chatId}, sender ${sender})');
+		expect(router).toContain('const gate = group ? undefined : privateGate(deps.settings, gateInput);');
+	});
+
+	it('the module map after the wave: privateGate lives in private-gate.ts and index.ts only; whatsapp-out.ts is still the ONLY sender; the gate is asked nowhere else', () => {
+		const srcDir = join(pkgRoot, 'src');
+		const files = readdirSync(srcDir).filter((f) => f.endsWith('.ts'));
+		expect(files).toContain('private-gate.ts');
+		expect(files.filter((f) => /\bprivateGate\b|splitWake\(/.test(readFileSync(join(srcDir, f), 'utf8'))).sort()).toEqual(['index.ts', 'private-gate.ts']);
+		expect(files.filter((f) => f !== 'whatsapp-out.ts' && /\.sendMessage\(/.test(readFileSync(join(srcDir, f), 'utf8')))).toEqual([]);
+		const gate = readFileSync(join(srcDir, 'private-gate.ts'), 'utf8');
+		expect(gate).not.toMatch(/^\s*import\b/m); // the rule imports nothing — not from index.ts either (no cycle)
+	});
+});
+

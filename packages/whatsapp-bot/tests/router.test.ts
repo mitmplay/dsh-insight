@@ -782,3 +782,166 @@ describe('router — ADR-0112 The Second Name (W1 1.1-T)', () => {
 		expect(isMentioned(['999@lid'], PHONE, undefined)).toBe(false); // D5: with no LID known, the phone identity alone decides
 	});
 });
+
+// ─── ADR-0113 The Shared Inbox — a private message wakes the bot only when it starts with the wake word (1.3-T) ──
+describe('router — the private gate (ADR-0113 D1–D7): the §6 control matrix, row by row', () => {
+	const STRANGER = '999@s.whatsapp.net';
+	const PREFIX = '[whatsapp-bot] private message ignored — ';
+	type Over = Partial<Parameters<typeof routeUpdate>[1]>;
+	/** A router whose bot declares a mode and a wake character (the fixture at the top of this file stays as it is). */
+	const withMode = (privateMessage: 'allow' | 'mention' | 'disabled', over: Over = {}) => deps({ settings: { ...settings, privateMessage, wakeupBot: '@' }, ...over });
+	const mention = (over: Over = {}) => withMode('mention', over);
+	const stranger = (text: string) => msg({ text, key: { remoteJid: STRANGER, fromMe: false, id: 'm-wa' } });
+	/** No DSI call at all: every spy on the client is still untouched. */
+	const noDsi = (x: ReturnType<typeof deps>) => expect(Object.values(x.client).some((fn) => vi.mocked(fn).mock.calls.length > 0)).toBe(false);
+	/** The prompt text of every prompt call, in order. */
+	const promptTexts = (x: ReturnType<typeof deps>) => (x.d.client.prompt as unknown as { mock: { calls: Array<[string, { text: string }]> } }).mock.calls.map((c) => c[1].text);
+	const silent = (x: { send: unknown; sendPlain: unknown }) => {
+		expect(x.send).not.toHaveBeenCalled();
+		expect(x.sendPlain).not.toHaveBeenCalled();
+	};
+
+	it('AC11 — mention, allow-listed sender, a bare woi → ignored; exactly ONE log line naming no wake word, the chat and the sender; nothing sent, no DSI call', async () => {
+		const x = mention();
+		expect(await routeUpdate(msg({ text: 'woi' }), x.d)).toEqual({ action: 'ignored' });
+		expect(x.log.mock.calls).toEqual([[PREFIX + 'no wake word (chat ' + OP + ', sender ' + OP + ')']]);
+		silent(x);
+		noDsi(x);
+	});
+
+	it('AC11b — the log line is written even when the log seam is absent (nothing throws)', async () => {
+		const x = mention();
+		delete (x.d as { log?: unknown }).log;
+		expect(await routeUpdate(msg({ text: 'woi' }), x.d)).toEqual({ action: 'ignored' });
+	});
+
+	it('AC12 — mention, allow-listed sender, @Widi woi → a turn whose prompt text is woi (the wake word is stripped, D4)', async () => {
+		const x = mention();
+		const r = await routeUpdate(msg({ text: '@Widi woi' }), x.d);
+		expect(r).toEqual({ action: 'turn', sessionId: expect.stringMatching(/^s-/), chunks: [] });
+		expect(x.client.prompt).toHaveBeenCalledTimes(1);
+		expect(x.client.prompt).toHaveBeenCalledWith(expect.stringMatching(/^s-/), { text: 'woi' });
+		expect(x.log).not.toHaveBeenCalledWith(expect.stringContaining('private message ignored'));
+	});
+
+	it('AC13 — mention, allow-listed sender, @Widi /status → the command\'s reply, as the bare command would give it', async () => {
+		const x = mention();
+		const expected = { action: 'reply', text: 'no session yet — send a message or /new' };
+		expect(await routeUpdate(msg({ text: '@Widi /status' }), x.d)).toEqual(expected);
+		expect(x.sendPlain).toHaveBeenCalledTimes(1);
+		expect(x.client.prompt).not.toHaveBeenCalled();
+		// … while the BARE command is a message for the human (ADR D4, rejected alternative 3)
+		const bare = mention();
+		expect(await routeUpdate(msg({ text: '/status' }), bare.d)).toEqual({ action: 'ignored' });
+		expect(bare.sendPlain).not.toHaveBeenCalled();
+	});
+
+	it('AC14 — mention, a STRANGER writing @Widi woi → Not authorized., exactly as today, and no gate log line', async () => {
+		const x = mention({ chatId: STRANGER });
+		expect(await routeUpdate(stranger('@Widi woi'), x.d)).toEqual({ action: 'reply', text: NOT_AUTHORIZED });
+		expect(x.sendPlain).toHaveBeenCalledWith(NOT_AUTHORIZED, expect.anything());
+		expect(x.log).not.toHaveBeenCalled();
+		noDsi(x);
+	});
+
+	it('AC15 — disabled: a stranger AND an allow-listed sender are both ignored — one disabled line each, nothing sent, no DSI call (D5)', async () => {
+		for (const [who, remoteJid] of [['stranger', STRANGER], ['allowed', OP]] as const) {
+			const x = withMode('disabled', { chatId: remoteJid });
+			expect(await routeUpdate(msg({ text: '@Widi woi', key: { remoteJid, fromMe: false, id: 'm-wa' } }), x.d), who).toEqual({ action: 'ignored' });
+			expect(x.log.mock.calls, who).toEqual([[PREFIX + 'disabled']]);
+			silent(x);
+			noDsi(x);
+		}
+	});
+
+	it('AC16 — disabled: /id still answers, before the gate (D5)', async () => {
+		const x = withMode('disabled');
+		const ids = 'chat id: ' + OP + '\nyour id: ' + OP;
+		expect(await routeUpdate(msg({ text: '/id' }), x.d)).toEqual({ action: 'reply', text: ids });
+		expect(x.sendPlain).toHaveBeenCalledWith(ids, expect.anything());
+		expect(x.log).not.toHaveBeenCalled();
+	});
+
+	it('AC17 — allow: a bare woi, @Widi woi and a no-caption photo are all answered as today — the text as written, no log line', async () => {
+		for (const text of ['woi', '@Widi woi', '@Widi /status']) {
+			const x = withMode('allow');
+			const r = await routeUpdate(msg({ text }), x.d);
+			expect(r.action, text).toBe('turn'); // as written: `@Widi /status` is not a command here — the whole text is the prompt (the matrix's allow column)
+			expect(x.log).not.toHaveBeenCalledWith(expect.stringContaining('private message ignored')); // a finished turn still logs its own `turn done` line
+		}
+		const bare = withMode('allow');
+		await routeUpdate(msg({ text: 'woi' }), bare.d);
+		const addressed = withMode('allow');
+		await routeUpdate(msg({ text: '@Widi woi' }), addressed.d);
+		expect([...promptTexts(bare), ...promptTexts(addressed)]).toEqual(['woi', '@Widi woi']); // a wake word is NOT stripped in allow (BC-4: byte for byte today)
+		const photo = withMode('allow', { downloadMediaMessage: async () => Buffer.from('abcd') });
+		const r = await routeUpdate(msg({ text: '', message: { imageMessage: { mimetype: 'image/jpeg' } } }), photo.d);
+		expect(r.action).toBe('turn');
+		expect(photo.client.prompt).toHaveBeenCalledTimes(1);
+	});
+
+	it('AC17b — a bot whose file declares NO privateMessage key, read through the REAL reader → answered as today, mode allow, wake @', async () => {
+		const yaml = 'whatsapp:\n  wakeupBot: "@"\n  allowJids: ["1@s.whatsapp.net"]\n  allowGroups: false\n';
+		const x = readDeps(yaml);
+		expect(x.d.settings.privateMessage).toBe('allow');
+		expect(x.d.settings.wakeupBot).toBe('@');
+		expect(await routeUpdate(msg({ text: 'woi' }), x.d)).toEqual({ action: 'turn', sessionId: expect.stringMatching(/^s-/), chunks: [] });
+		expect(x.client.prompt).toHaveBeenCalledWith(expect.stringMatching(/^s-/), { text: 'woi' });
+		expect(x.d.log).not.toHaveBeenCalledWith(expect.stringContaining('private message ignored'));
+	});
+
+	it('AC17c — a bot whose file declares a value that is not one of the three (read through the REAL reader) → allow', async () => {
+		const x = readDeps('whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n  privateMessage: "alow"\n', {});
+		expect(x.d.settings.privateMessage).toBe('allow');
+		expect(await routeUpdate(msg({ text: 'woi' }), x.d)).toEqual({ action: 'turn', sessionId: expect.stringMatching(/^s-/), chunks: [] });
+	});
+
+	it('AC18 — mention: a photo with NO caption is left for the human (no wake word); the same photo captioned @Widi look is admitted with look', async () => {
+		const bare = mention({ downloadMediaMessage: async () => Buffer.from('abcd') });
+		expect(await routeUpdate(msg({ text: '', message: { imageMessage: { mimetype: 'image/jpeg' } } }), bare.d)).toEqual({ action: 'ignored' });
+		expect(bare.log.mock.calls).toEqual([[PREFIX + 'no wake word (chat ' + OP + ', sender ' + OP + ')']]);
+		silent(bare);
+		noDsi(bare);
+		// on the wire a captioned photo carries its caption on the media only (the message text is empty) — the gate reads it (D7)
+		const captioned = mention({ downloadMediaMessage: async () => Buffer.from('abcd') });
+		const r = await routeUpdate(msg({ text: '', message: { imageMessage: { mimetype: 'image/jpeg', caption: '@Widi look' } } }), captioned.d);
+		expect(r).toEqual({ action: 'turn', sessionId: expect.stringMatching(/^s-/), chunks: [] });
+		expect(captioned.client.prompt).toHaveBeenCalledWith(expect.stringMatching(/^s-/), { text: 'look', images: [expect.objectContaining({ mediaType: 'image/jpeg' })] });
+		expect(captioned.log).not.toHaveBeenCalledWith(expect.stringContaining('private message ignored')); // the turn's own `turn done` line is not a refusal
+		// and when the caption rides as the message text too, the prompt still never carries the wake word (D4)
+		const twice = mention({ downloadMediaMessage: async () => Buffer.from('abcd') });
+		await routeUpdate(msg({ text: '@Widi look', message: { imageMessage: { mimetype: 'image/jpeg', caption: '@Widi look' } } }), twice.d);
+		expect(promptTexts(twice).join()).not.toContain('@Widi'); // the join rule of a caption read twice is today's; the wake word is gone either way
+	});
+
+	it('the matrix\'s small rows: @Widi alone is answered as written; woi @Widi and @ alone are left for the human; leading spaces before the wake word still wake', async () => {
+		const lone = mention();
+		expect(await routeUpdate(msg({ text: '@Widi' }), lone.d)).toEqual({ action: 'turn', sessionId: expect.stringMatching(/^s-/), chunks: [] });
+		expect(lone.client.prompt).toHaveBeenCalledWith(expect.stringMatching(/^s-/), { text: '@Widi' });
+		for (const text of ['woi @Widi', '@']) {
+			const x = mention();
+			expect(await routeUpdate(msg({ text }), x.d), text).toEqual({ action: 'ignored' });
+			expect(x.log.mock.calls, text).toEqual([[PREFIX + 'no wake word (chat ' + OP + ', sender ' + OP + ')']]);
+		}
+		const spaced = mention();
+		expect((await routeUpdate(msg({ text: '   @Widi woi' }), spaced.d)).action).toBe('turn');
+		expect(spaced.client.prompt).toHaveBeenCalledWith(expect.stringMatching(/^s-/), { text: 'woi' });
+	});
+
+	it('the router reads the wake character from the settings: a bot woken by ! does not wake on @', async () => {
+		const bang = deps({ settings: { ...settings, privateMessage: 'mention', wakeupBot: '!' } });
+		expect(await routeUpdate(msg({ text: '@Widi woi' }), bang.d)).toEqual({ action: 'ignored' });
+		const r = await routeUpdate(msg({ text: '!Widi woi' }), bang.d);
+		expect(r).toEqual({ action: 'turn', sessionId: expect.stringMatching(/^s-/), chunks: [] });
+		expect(bang.client.prompt).toHaveBeenLastCalledWith(expect.stringMatching(/^s-/), { text: 'woi' });
+	});
+
+	it('the group gate is untouched by the mode: a group message in a mention-mode bot follows the group branch only (BC-9)', async () => {
+		const g = (mentions?: string[]) => msg({ key: { remoteJid: 'g@g.us', participant: OP, fromMe: false, id: 'm-g' }, ...(mentions ? { mentions } : {}) });
+		const x = mention({ chatId: 'g@g.us', settings: { ...settings, allowGroups: true, privateMessage: 'mention', wakeupBot: '@' } });
+		expect(await routeUpdate(g(), x.d)).toEqual({ action: 'ignored' }); // not mentioned → the group line, never the private one
+		expect(x.log.mock.calls).toEqual([['[whatsapp-bot] group message ignored — not mentioned (chat g@g.us, sender ' + OP + ')']]);
+		expect((await routeUpdate(g([ME]), x.d)).action).toBe('turn'); // mentioned → admitted, the text as written (no wake word in a group)
+		expect(x.client.prompt).toHaveBeenCalledWith(expect.stringMatching(/^s-/), { text: 'hi' });
+	});
+});

@@ -38,3 +38,48 @@ describe('readWhatsAppSettings — agentPreset (ADR-0104 D3)', () => {
 		expect(s.token).toBe('t');
 	});
 });
+
+// ADR-0113 D1, D2: the private-chat mode on the bot and the wake character on the section (The Shared Inbox, 1.3-T).
+describe('readWhatsAppSettings / botSettingsOf — wakeupBot and the private-chat mode (ADR-0113 D1, D2)', () => {
+	const specOf = (whatsapp: string) => readWhatsAppSettings(settingsYaml(whatsapp)).bots[0]!;
+	/** Taken here, not on the import line: the lines above this block stay as they were written. */
+	const settingsOf = async () => (await import('../src/index.ts')).botSettingsOf;
+
+	it('AC9 — a spec with no privateMessage key and no wake argument → allow and @; a declared mode and a wake argument are carried', async () => {
+		const botSettingsOf = await settingsOf();
+		const bare = botSettingsOf(specOf('  allowJids: ["1@s.whatsapp.net"]\n'));
+		expect(bare.privateMessage).toBe('allow');
+		expect(bare.wakeupBot).toBe('@');
+		for (const mode of ['allow', 'mention', 'disabled'] as const) {
+			expect(botSettingsOf(specOf(`  allowJids: ["1@s.whatsapp.net"]\n  privateMessage: ${mode}\n`), '!')).toMatchObject({ privateMessage: mode, wakeupBot: '!' });
+		}
+	});
+
+	it('a key that is present but not understood (null on the spec) → allow; the router never sees the raw value', async () => {
+		const botSettingsOf = await settingsOf();
+		const s = botSettingsOf(specOf('  allowJids: []\n  privateMessage: "alow"\n'));
+		expect(s.privateMessage).toBe('allow');
+		expect('privateMessageRaw' in s).toBe(false);
+		expect(s.allowJids).toEqual([]);
+	});
+
+	it('AC10 — wakeupBot: "!" → !; no key → @; an empty, blank or non-string value → @; wakeupBotRaw is the file\'s value as written, undefined when absent', () => {
+		const wake = (line: string) => readWhatsAppSettings(settingsYaml('  allowJids: ["1@s.whatsapp.net"]\n' + line));
+		expect(wake('  wakeupBot: "!"\n')).toMatchObject({ wakeupBot: '!', wakeupBotRaw: '!' });
+		expect(wake('')).toMatchObject({ wakeupBot: '@' });
+		expect('wakeupBotRaw' in wake('')).toBe(false);
+		for (const [line, raw] of [['  wakeupBot: ""\n', ''], ['  wakeupBot: "   "\n', '   '], ['  wakeupBot: 42\n', 42], ['  wakeupBot: ["!"]\n', ['!']]] as const) {
+			const s = wake(line);
+			expect(s.wakeupBot, line).toBe('@');
+			expect(s.wakeupBotRaw, line).toEqual(raw);
+		}
+	});
+
+	it('a wake character written with spaces around it is trimmed; the section\'s other keys and the bots are untouched', () => {
+		const s = readWhatsAppSettings(settingsYaml('  wakeupBot: " ! "\n  allowJids: ["1@s.whatsapp.net"]\n  agentPreset: " bot-ops "\n'));
+		expect(s.wakeupBot).toBe('!');
+		expect(s.wakeupBotRaw).toBe(' ! ');
+		expect(s.bots[0]).toMatchObject({ name: 'whatsapp', agentPreset: 'bot-ops' });
+		expect(s.token).toBe('t');
+	});
+});

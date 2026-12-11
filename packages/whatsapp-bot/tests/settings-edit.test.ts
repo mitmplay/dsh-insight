@@ -116,3 +116,45 @@ describe('settings-edit — text in, text out (ADR-0105 D4/D5)', () => {
 		}
 	});
 });
+
+// ADR-0113 D10: the editor neither writes nor drops the two hand-edited keys (The Shared Inbox, 1.3-T).
+describe('settings-edit — pair, add and off keep wakeupBot and the privateMessage of a bot exactly as written (ADR-0113 D10)', () => {
+	const WAKE_LINE = '  wakeupBot: ' + Q + '@' + Q + '   # write it quoted — a bare @ does not parse';
+	const MODE_LINE = '      privateMessage: mention   # only a message that starts with the wake word wakes this bot';
+	const ME_JID = '1@s.whatsapp.net';
+	/** A declared list: the section carries the wake character, the first bot a mode — both hand-written, both with a comment. */
+	const DECLARED = ['telegram:', '  token: ' + Q + '11:tg' + Q, 'whatsapp:', WAKE_LINE, '  bots:', '    - name: one', '      allowJids:', '        - ' + Q + ME_JID + Q, MODE_LINE, ''].join('\n');
+	const section = (t: string) => t.slice(t.indexOf('whatsapp:'));
+	type Declared = { telegram: { bots: unknown[] }; whatsapp: { wakeupBot: unknown; bots: Array<Record<string, unknown>> } };
+	/** Both keys survive: the section still parses with its value, and the text still carries key, value and comment. */
+	function expectKept(t: string, bots: string[]) {
+		const doc = parse(t) as Declared;
+		expect(doc.whatsapp.wakeupBot).toBe('@');
+		expect(doc.whatsapp.bots.map((b) => b.name)).toEqual(bots);
+		expect(doc.whatsapp.bots[0]!.privateMessage).toBe('mention');
+		// the editor re-renders an untouched line (the spaces before its comment are normalised), so the pin is key, value and comment:
+		expect(section(t)).toContain('wakeupBot: ' + Q + '@' + Q);
+		expect(section(t)).toContain('# write it quoted — a bare @ does not parse');
+		expect(section(t)).toContain('privateMessage: mention');
+		expect(section(t)).toContain('# only a message that starts with the wake word wakes this bot');
+		expect(beforeWhatsApp(t)).toBe(beforeWhatsApp(DECLARED)); // nothing in front of the section moved
+	}
+
+	it('AC19 — upsert (re-pair): the declared bot keeps its mode, the section its wake character; a second bot is added without one', () => {
+		const repaired = upsertWhatsAppBot(DECLARED, { name: 'one', allowJids: ['me@s.whatsapp.net'] });
+		expectKept(repaired, ['one']);
+		expect(parse(repaired).whatsapp.bots[0]!.allowJids).toEqual(['me@s.whatsapp.net']); // the pair did its own job …
+		const added = upsertWhatsAppBot(repaired, { name: 'two', allowJids: ['me@s.whatsapp.net'] });
+		expectKept(added, ['one', 'two']);
+		expect(parse(added).whatsapp.bots[1]!.privateMessage).toBeUndefined(); // … and touched nothing else; a new bot gets no mode (absent = allow)
+	});
+
+	it('AC19 — add (the pair path for a new name) keeps both keys', () => {
+		expectKept(addWhatsAppBot(DECLARED, { name: 'two', allowJids: ['me@s.whatsapp.net'] }), ['one', 'two']);
+	});
+
+	it('AC19 — off: removing the OTHER bot keeps the mode on its bot and the wake character on the section', () => {
+		const two = upsertWhatsAppBot(DECLARED, { name: 'two', allowJids: ['me@s.whatsapp.net'] });
+		expectKept(removeWhatsAppBot(two, 'two'), ['one']);
+	});
+});

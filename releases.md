@@ -1,3 +1,25 @@
+## 0.19.9
+
+Bumped from 0.19.8 — one WhatsApp number is both a person and a bot: a private message wakes the bot only when it starts with the wake word.
+
+### Features
+- **A WhatsApp bot has a `privateMessage` mode per bot** (ADR-0113 D1, D3–D5, `ccdff9013`) — `allow` (today's behaviour and the default), `mention` (a private message wakes the bot only when its first word starts with the wake character; the word is stripped and the rest handled as a normal message) or `disabled` (no private reply at all, `/id` excepted). Ships in whatsapp-bot 0.6.0.
+- **One wake character on the `whatsapp:` section: `wakeupBot`**, `@` when absent and written quoted (ADR-0113 D2, `ccdff9013`). Ships in whatsapp-bot 0.6.0.
+- **A private message left for the human is silent in the chat and one line in the log** (ADR-0113 D6, D8, `ccdff9013`) — `private message ignored — disabled | no wake word`; the boot line prints the mode, `private messages: <mode>`. Ships in whatsapp-bot 0.6.0.
+
+### Bug fixes
+- None in this range.
+
+### Notes
+- ADR-0113 The Shared Inbox is Accepted by the operator after a phone proof (`ca37cf81`): on `whatsapp-1` (`mention`) seven bare messages were left alone with a log line and two `@`-prefixed ones answered; `whatsapp-2` (`allow`) answers bare messages as before.
+- The spec folder `dev/specs/2026-12/2026-12-11 - The Shared Inbox` carries the PRD, the tasks, the Karpathy context and the completion notes (W1, W2, W3).
+- The `dsi-whatsapp` skill, the README and KB `whatsapp-bridge.md` state the rule (`c3a9f633`, `01c81f456`).
+- Execution ran in its own session (the split-session rule); its one finding that the ADR's matrix disagreed with the code was withdrawn on read-back (amendment 2026-12-11c).
+
+### Sub-packages
+- chat-bridge 0.4.0 → 0.5.0 — `WhatsAppBotSpec.privateMessage?`, the optional private-chat mode of a WhatsApp bot (published separately; the installed dsi requires it through its range)
+- whatsapp-bot 0.5.0 → 0.6.0 — the shared inbox: a private message wakes the bot only with the wake word (installed by `--wa`, unpinned)
+
 ## 0.19.8
 
 Bumped from 0.19.7 — a WhatsApp bot answers to its second name and says why it stayed silent; a Telegram bot speaks and replies in forum topics.

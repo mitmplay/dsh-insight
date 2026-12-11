@@ -311,3 +311,46 @@ describe('parseBots with a face policy — three arguments behave as today; the 
 		expect(() => parseBots({ telegram: { bots: [entry({ allowUserIds: [] })] } }, 'telegram', 'telegram', WHATSAPP_FACE_POLICY)).toThrow(/is missing allowUserIds/);
 	});
 });
+
+// ─── ADR-0113 D1 — the optional private-chat mode on a WhatsApp bot (The Shared Inbox, 1.1-T) ──
+describe('readWhatsAppBots — privateMessage (ADR-0113 D1): the mode, null when not understood, absent when absent', () => {
+	/** One declared bot whose entry carries the given `privateMessage` value (undefined = the key is absent). */
+	function one(privateMessage: unknown, extra: Record<string, unknown> = {}) {
+		const entry = privateMessage === undefined ? { name: 'wa', allowJids: [], ...extra } : { name: 'wa', allowJids: [], ...extra, privateMessage };
+		return readWhatsAppBots({ whatsapp: { bots: [entry] } })[0]!;
+	}
+
+	it('AC1 — allow, mention and disabled are each carried as the mode', () => {
+		expect(one('allow').privateMessage).toBe('allow');
+		expect(one('mention').privateMessage).toBe('mention');
+		expect(one('disabled').privateMessage).toBe('disabled');
+	});
+
+	it('AC2 — an entry with no privateMessage key → the spec has NO privateMessage property (the toEqual rows above stay whole)', () => {
+		const spec = one(undefined);
+		expect('privateMessage' in spec).toBe(false);
+		expect('privateMessageRaw' in spec).toBe(false);
+	});
+
+	it('AC3 — a typo, a number, a boolean, null, an empty or blank string → null, with the raw value beside it', () => {
+		for (const bad of ['alow', 3, true, null, '', '   ']) {
+			expect(one(bad).privateMessage, String(bad)).toBeNull();
+			expect(one(bad).privateMessageRaw, String(bad)).toBe(bad);
+		}
+	});
+
+	it('a value is never repaired: another case or surrounding spaces is not one of the three', () => {
+		expect(one('Mention').privateMessage).toBeNull();
+		expect(one(' mention ').privateMessage).toBeNull();
+	});
+
+	it('the other keys ride along unchanged; a flat block carrying privateMessage: disabled lifts into the one bot whatsapp with the mode', () => {
+		const jid = '1@s.whatsapp.net';
+		expect(readWhatsAppBots({ whatsapp: { bots: [{ name: 'wa', allowJids: [jid], allowGroups: true, agentPreset: 'bot-ops', cwd: '/tmp/x', privateMessage: 'mention' }] } })).toEqual([
+			{ name: 'wa', allowJids: [jid], allowGroups: true, agentPreset: 'bot-ops', cwd: '/tmp/x', privateMessage: 'mention' }
+		]);
+		expect(readWhatsAppBots({ whatsapp: { allowJids: [jid], privateMessage: 'disabled' } })).toEqual([
+			{ name: 'whatsapp', allowJids: [jid], allowGroups: false, agentPreset: 'bot-std', privateMessage: 'disabled' }
+		]);
+	});
+});

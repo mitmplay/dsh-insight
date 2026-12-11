@@ -54,6 +54,15 @@ export interface WhatsAppBotSpec {
 	/** Always set: absent in settings = `bot-std` (ADR-0108 D2), never the host default. */
 	agentPreset: string;
 	cwd?: string;
+	/**
+	 * What the bot does with a private (1:1) chat (ADR-0113 D1): `allow` (today's behaviour), `mention` (only a
+	 * message that starts with the wake word wakes the bot) or `disabled` (silence). The mode when the value is one of
+	 * the three; `null` when the key is present with any other value; ABSENT when the key is absent — the bot reads
+	 * absent and `null` as `allow`.
+	 */
+	privateMessage?: 'allow' | 'mention' | 'disabled' | null;
+	/** The file's `privateMessage` as written, set only when it is not one of the three — the bot's boot line names it (ADR-0113 D8). */
+	privateMessageRaw?: unknown;
 }
 
 export class BotsConfigError extends Error {
@@ -214,15 +223,24 @@ function trimmedText(v: unknown): string | undefined {
 	return typeof v === 'string' && v.trim().length > 0 ? v.trim() : undefined;
 }
 
+/** ADR-0113 D1: the three private-chat modes, compared exactly — a typo, a blank or a non-string is never guessed. */
+function isPrivateMessageMode(v: unknown): v is 'allow' | 'mention' | 'disabled' {
+	return v === 'allow' || v === 'mention' || v === 'disabled';
+}
+
 function whatsappEntry(e: Record<string, unknown>): Omit<WhatsAppBotSpec, 'name'> {
 	const allowJids = jidsOf(e['allowJids']); // may be empty: pairing mode
 	const allowGroups = e['allowGroups'] === true;
 	const agentPreset = trimmedText(e['agentPreset']);
 	const cwd = trimmedText(e['cwd']);
+	// ADR-0113 D1: one of the three modes is carried as written; any other present value is `null` (with the raw
+	// value beside it); an absent key adds NO property, so a spec that never declared it keeps its exact shape.
+	const privateMessage = isPrivateMessageMode(e['privateMessage']) ? e['privateMessage'] : null;
 	return {
 		allowJids,
 		allowGroups,
 		agentPreset: agentPreset ?? DEFAULT_BOT_PRESET,
+		...('privateMessage' in e ? { privateMessage, ...(privateMessage === null ? { privateMessageRaw: e['privateMessage'] } : {}) } : {}),
 		...(cwd === undefined ? {} : { cwd })
 	};
 }

@@ -1,5 +1,12 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
+## 0.5.0
+
+2026-12-11 — **the private-chat mode of a WhatsApp bot** (ADR-0113 The Shared Inbox, `ccdff901`). Publish is **operator-gated**.
+
+- **`WhatsAppBotSpec.privateMessage?`** (`src/bots-config.ts`) — `'allow' | 'mention' | 'disabled'` when the entry's value is one of the three; `null` when the key is present with any other value (and `privateMessageRaw?` carries what was written, for the bot's boot line); **absent when the key is absent**, so every spec that never declared it keeps its exact shape (ADR-0113 D1, amendment 2026-12-11a).
+- No other export changes. Tests: 184 → 189 passed (11 files); the seven `toEqual` rows pass unedited.
+
 ## 0.4.0
 
 2026-12-10 — **the reason reaches the chatter** (ADR-0110 D4, `f0608745`). Publish is **operator-gated**.

@@ -29,6 +29,7 @@ import { renderWhatsAppChunks } from './markdown-whatsapp.ts';
 import type { PresenceHandle } from './presence.ts';
 import { createWhatsAppOut, type WhatsAppOut } from './whatsapp-out.ts';
 import { classify, parseNewArg, unknownCommandHint } from './commands.ts';
+import { DEFAULT_WAKEUP, privateGate, type PrivateMessageMode } from './private-gate.ts';
 import { onQr } from './qr.ts';
 import { startComposing } from './presence.ts';
 
@@ -49,6 +50,10 @@ export interface WhatsAppSettings {
 	token: string;
 	/** Every declared WhatsApp bot, in order (ADR-0105 D1): `whatsapp.bots[]`, or the flat block lifted into one bot `whatsapp`. */
 	bots: WhatsAppBotSpec[];
+	/** The wake character (ADR-0113 D2): `whatsapp.wakeupBot` when it is a non-blank string, else `@`. */
+	wakeupBot: string;
+	/** The file's `wakeupBot` as written, for the boot line (ADR-0113 D8); undefined when absent. */
+	wakeupBotRaw?: unknown;
 }
 
 /** What the router needs of the bot it serves: the chosen bot's allow-list, groups flag, blueprint and cwd. */
@@ -61,6 +66,10 @@ export interface BotSettings {
 	agentPreset?: string;
 	/** Optional cwd every create of this bot uses instead of the chat map's (ADR-0105 A6); absent = the chat map's, as before. */
 	cwd?: string;
+	/** The private-chat mode (ADR-0113 D1): `allow`, `mention` or `disabled`; set by botSettingsOf, defaulted again by the gate. */
+	privateMessage?: PrivateMessageMode;
+	/** The wake character of `mention` mode (ADR-0113 D2); set by botSettingsOf, defaulted again by the gate. */
+	wakeupBot?: string;
 }
 
 /** The die-loud DETAIL when this bot is started without `--bot <name>`; main() prefixes `[whatsapp-bot] not starting:`. */
@@ -177,16 +186,28 @@ export function readWhatsAppSettings(path = DEFAULT_SETTINGS_PATH): WhatsAppSett
 		doc = {};
 	}
 	const telegram = (doc['telegram'] ?? {}) as Record<string, unknown>;
+	// ADR-0113 D2: the section's one wake character. Usable only as a non-blank string; anything else is the
+	// default `@`, and the file's value rides along so the boot line can name it (D8).
+	const section = (doc['whatsapp'] ?? {}) as Record<string, unknown>;
+	const wakeupBotRaw = section['wakeupBot'];
+	const wakeupBot = typeof wakeupBotRaw === 'string' && wakeupBotRaw.trim().length > 0 ? wakeupBotRaw.trim() : DEFAULT_WAKEUP;
 	return {
 		token: typeof telegram['token'] === 'string' ? telegram['token'] : '',
-		bots: readWhatsAppBots(doc) // ADR-0105 D1: bots[] is authoritative; the flat block is the one bot `whatsapp`
+		// ADR-0105 D1: bots[] is authoritative; the flat block is the one bot `whatsapp`
+		bots: readWhatsAppBots(doc),
+		wakeupBot,
+		...(wakeupBotRaw === undefined ? {} : { wakeupBotRaw })
 	};
 }
 
-/** The chosen bot as the router sees it: its own allow-list with bare phone numbers normalised (operator decision 2026-12-05). */
-export function botSettingsOf(spec: WhatsAppBotSpec): BotSettings {
-	const { name: _name, ...rest } = spec;
-	return { ...rest, allowJids: normaliseAllowJids(spec.allowJids) };
+/**
+ * The chosen bot as the router sees it: its own allow-list with bare phone numbers normalised (operator decision
+ * 2026-12-05), its private-chat mode (ADR-0113 D1: absent or not understood → `allow`) and the section's wake
+ * character (ADR-0113 D2). `wakeupBot` is a second optional argument, so every existing call keeps working.
+ */
+export function botSettingsOf(spec: WhatsAppBotSpec, wakeupBot: string = DEFAULT_WAKEUP): BotSettings {
+	const { name: _name, privateMessageRaw: _notUnderstood, ...rest } = spec;
+	return { ...rest, allowJids: normaliseAllowJids(spec.allowJids), privateMessage: spec.privateMessage ?? 'allow', wakeupBot };
 }
 
 /** The Baileys-agnostic update shape 'routeUpdate' consumes (a subset of Baileys' WAMessage). */
@@ -432,7 +453,7 @@ async function ensureSession(deps: BotDeps): Promise<string> {
  */
 export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteResult> {
 	if (msg.key.fromMe) return { action: 'ignored' };
-	const text = msg.text?.trim() ?? '';
+	let text = msg.text?.trim() ?? ''; // replaced by the gate's body when a wake word is stripped (ADR-0113 D4)
 	const media = readInboundMedia(msg.message);
 	if (text.length === 0 && media.length === 0) return { action: 'ignored' };
 	const group = isGroupJid(msg.key.remoteJid ?? '');
@@ -452,6 +473,16 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 		await replyText(deps, msg, t);
 		return { action: 'reply', text: t };
 	}
+	// ADR-0113 D7: the wake test reads text — the message's own, or a media item's caption when the message has none.
+	const hadText = text.length > 0; // a caption-only message contributes its caption once, as before
+	const gateInput = hadText ? text : media.map((m) => m.caption ?? '').filter((c) => c.length > 0).join('\n');
+	const gate = group ? undefined : privateGate(deps.settings, gateInput); // the one place the rule is asked (ADR-0113 D9)
+	if (gate?.verdict === 'disabled') {
+		// ADR-0113 D5 (amendment 2026-12-11a b): `disabled` silences EVERY private chat, strangers included — so it
+		// is asked before the allow-list. D6: one log line, and the chat stays silent.
+		deps.log?.(`${LOG_PREFIX} private message ignored — disabled`);
+		return { action: 'ignored' };
+	}
 	const allowed = isAllowedSender(sender, deps.settings.allowJids) || isAllowedSender(senderAlt, deps.settings.allowJids);
 	if (group) {
 		// ADR-0112 D4: the gate asks its three questions in a fixed order; the FIRST failed one is named in ONE log line, and the chat stays silent.
@@ -464,6 +495,15 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 		await replyText(deps, msg, NOT_AUTHORIZED);
 		return { action: 'reply', text: NOT_AUTHORIZED };
 	}
+	if (gate?.verdict === 'no-wake') {
+		// ADR-0113 D3: the allow-list has said yes (a stranger got today's `Not authorized.` above); now the first word decides. D6: one log line.
+		deps.log?.(`${LOG_PREFIX} private message ignored — no wake word (chat ${deps.chatId}, sender ${sender})`);
+		return { action: 'ignored' };
+	}
+	// ADR-0113 D4: the wake word is addressing, not content — the stripped body is the text from here on.
+	const body = gate?.verdict === 'admit' ? gate.text : gateInput;
+	const wakeStripped = gate?.verdict === 'admit' && body !== gateInput;
+	if (wakeStripped) text = body;
 
 	const { client, map } = deps;
 	const rec = get(map, deps.chatId);
@@ -536,7 +576,9 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 		const { landed, notes } = await landFiles(shaped.files, deps.client, sessionId);
 		images = shaped.images;
 		// the caption is read twice on the wire (message text and the media's own caption) — join what is there
-		const caption = [text, shaped.caption].filter((s) => s.length > 0).join('\n');
+		// ADR-0113 D4: a caption the gate stripped is carried stripped — the wake word never reaches the prompt.
+		const ownCaption = wakeStripped && shaped.caption === gateInput ? body : shaped.caption;
+		const caption = [hadText ? text : '', ownCaption].filter((s) => s.length > 0).join('\n');
 		promptText = composePrompt({ ...shaped, caption }, landed, notes);
 	} else {
 		promptText = composePrompt({ images: [], files: [], caption: text, notes: ['media is not supported on this bot'], failures: [] });
@@ -757,7 +799,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 		log(LOG_PREFIX + ' not starting: --bot ' + botName + ': ' + (err instanceof Error ? err.message : String(err)) + ' — start it with a declared name, or add it with /dsi-whatsapp --pair --bot ' + botName);
 		process.exit(1);
 	}
-	const botSettings = botSettingsOf(spec);
+	const botSettings = botSettingsOf(spec, settings.wakeupBot); // ADR-0113 D2: the section's wake character reaches the router through here
 	// Pairing mode (ADR-0098 D3, Live-Verify finding 2026-12-05): the operator cannot know their JID
 	// before the first QR scan, so an empty allow-list must not block boot. In pairing mode /id
 	// answers anyone (the control matrix row); every other command and prompt is refused until the
@@ -780,6 +822,15 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 		log(MISSING_SLOT_LINE);
 		process.exit(1);
 	}
+	// ADR-0113 D8: one line per boot — the private-chat mode, the wake character, and every default that was taken.
+	const privateMode = botSettings.privateMessage ?? 'allow';
+	const wakeupUnusable = settings.wakeupBotRaw !== undefined && (typeof settings.wakeupBotRaw !== 'string' || settings.wakeupBotRaw.trim().length === 0);
+	log(
+		`${LOG_PREFIX} private messages: ${privateMode}` +
+			(privateMode === 'mention' ? ` (wake "${botSettings.wakeupBot}")` : '') +
+			(spec.privateMessage === null ? ` — privateMessage ${JSON.stringify(spec.privateMessageRaw ?? null)} not understood, using allow` : '') +
+			(wakeupUnusable ? ` — wakeupBot ${JSON.stringify(settings.wakeupBotRaw)} unusable, using "${DEFAULT_WAKEUP}"` : '')
+	);
 
 	const client = createDsiClient({ baseUrl, token: settings.token });
 	const chatMapPath = chatMapPathFor(botName); // ADR-0105 D3: keyed by the bot's NAME

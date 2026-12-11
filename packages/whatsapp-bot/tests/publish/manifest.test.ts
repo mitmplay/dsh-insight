@@ -11,9 +11,9 @@ const PKG_DIR = join(import.meta.dirname, '../..');
 describe('publish manifest (W2 2.1-T)', () => {
 	const pkg = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8'));
 
-	it('is public, versioned 0.5.0, with exactly baileys + qrcode-terminal (the 2.3 renderer) + marked + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (ADR-0098 D1/D2/E1)', () => {
+	it('is public, versioned 0.6.0, with exactly baileys + qrcode-terminal (the 2.3 renderer) + marked + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (ADR-0098 D1/D2/E1)', () => {
 		expect(pkg).not.toHaveProperty('private');
-		expect(pkg.version).toBe('0.5.0');
+		expect(pkg.version).toBe('0.6.0');
 		expect(pkg.name).toBe('@deepseek-insight/whatsapp-bot');
 		expect(pkg.type).toBe('module');
 		expect(Object.keys(pkg.dependencies).sort()).toEqual(['baileys', 'marked', 'qrcode-terminal', 'yaml']);
