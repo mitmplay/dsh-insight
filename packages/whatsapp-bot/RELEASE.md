@@ -1,5 +1,12 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
+## 0.7.1
+
+2026-12-12 — **bot coverage test suites** (`5b0851ba`). Publish is **operator-gated**.
+
+- **Coverage tests** — added three coverage test suites (+1,879 lines): `tests/floor-cli-coverage.test.ts`, `tests/index-coverage.test.ts`, and `tests/whatsapp-out-coverage.test.ts`.
+- No runtime source changes in `src/`.
+
 ## 0.7.0
 
 2026-12-11 — **the chip is an address: a contact-list mention is read from every envelope and stripped in every private mode** (ADR-0114 The Chip Is an Address, `8a904c4e`, `1655b6e2`, `287a9c7f`; ADR-0115 The CRID Tag, `d9eeeeed`). Publish is **operator-gated**. Both ADRs are Accepted by the operator after a phone proof (`32d135b9`, `bacfe645`).

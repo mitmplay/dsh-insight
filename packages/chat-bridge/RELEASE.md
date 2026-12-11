@@ -1,5 +1,12 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
+## 0.5.1
+
+2026-12-12 — **turn-loop coverage test suite** (`5b0851ba`). Publish is **operator-gated**. Stale on npm: `0.5.0` was published before `5b0851ba`.
+
+- **Coverage tests** — added `tests/turn-loop-coverage.test.ts` (+149 lines) covering edge paths in `src/turn-loop.ts`.
+- No runtime export or source changes in `src/`.
+
 ## 0.5.0
 
 2026-12-11 — **the private-chat mode of a WhatsApp bot** (ADR-0113 The Shared Inbox, `ccdff901`). Publish is **operator-gated**.

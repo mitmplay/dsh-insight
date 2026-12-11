@@ -1,5 +1,12 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.8.1
+
+2026-12-12 — **bot coverage test suites** (`5b0851ba`). Publish is **operator-gated**. Stale on npm: `0.8.0` was published before `5b0851ba` (and `3cd93aa0` landed after the `telegram-bot-v0.8.0` tag).
+
+- **Coverage tests** — added five coverage test suites (+2,034 lines): `tests/attachments-coverage.test.ts`, `tests/floor-cli-coverage.test.ts`, `tests/index-coverage.test.ts`, `tests/markdown-telegram-coverage.test.ts`, and `tests/mermaid-image-coverage.test.ts`.
+- No runtime source changes in `src/`.
+
 ## 0.8.0
 
 2026-12-11 — **the topic line, and the topic as the reply's return address** (ADR-0100 D5 and D5-R; `ba8b313c`, `2b4d99bd`). Publish is **operator-gated**, as every publish is.

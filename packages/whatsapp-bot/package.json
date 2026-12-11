@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-insight/whatsapp-bot",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "WhatsApp bridge for DeepSeek Insight — Baileys on the operator's own number through the same /api/dsh/* routes as the Telegram door, plus the two guarded bridge routes (ADR-0090, ADR-0098). Node-only; never bundled by DSI's Vite build.",
   "type": "module",
   "engines": {

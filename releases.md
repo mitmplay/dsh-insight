@@ -1,3 +1,21 @@
+## 0.19.11
+
+Bumped from 0.19.10 — DSH 0.3.0-alpha.1 compatibility: model catalog switched to `models/catalog`, `dsh.webVersion` bumped to `0.3.0-alpha.1`, browser coverage tests type-clean, and bot coverage suites added.
+
+### Bug fixes
+- **Model selector returned HTTP 404 / 503 against DSH 0.2.3-alpha.4 and 0.3.0-alpha.1** (`e6aed1f5`) — root cause: DSH 0.2.3-alpha.4 (`ec439093b54`) moved model discovery out of `SessionController` (`session/modelCatalog`) into `ModelController` (`models/catalog`). Switched `DSH_METHODS.modelCatalog` in `src/lib/server/dsh-rpc.ts` to `'models/catalog'`, updated `src/lib/server/connection/normalize.ts` and `tests/e2e/dsh-stub.ts`. Pinned by `tests/unit/dsh-connection.test.ts`, `tests/unit/rpc-relay-branches-b.test.ts`, and `tests/live/wire-spike.test.ts`.
+- **31 `svelte-check` type errors in browser coverage suites** (`265dcd49`) — resolved type mismatches across `tests/unit/birth-chassis-coverage.test.ts`, `tests/unit/birth-local-coverage.test.ts`, and `tests/unit/browser-tabs-coverage.test.ts`, and updated `package.json` `dsh.webVersion` from `0.2.3-alpha.4` to `0.3.0-alpha.1`.
+
+### Notes
+- Added DSH release audit KB `dev/kb/releases/2026-12-12 - The Moved Catalog — DSH 0.2.3-alpha.2 to 0.3.0-alpha.1, One Wire Endpoint Moved and Patched.md` (`e6aed1f5`) and unused RPC surface KB `dev/kb/dsh/2026-12-12 - KB — DSH RPC Surface DSI Does Not Use — 304 Unused Endpoints and Why.md` (`2f19b900`).
+- Moved 9 superpowers specs from `docs/superpowers/specs/` to `dev/superpowers/specs/` and removed two stray root verification screenshots (`df0d745d`).
+- Added 9 coverage test files (+4,062 lines) across `chat-bridge`, `telegram-bot`, and `whatsapp-bot` (`5b0851ba`).
+
+### Sub-packages
+- chat-bridge 0.5.0 → 0.5.1 — added `tests/turn-loop-coverage.test.ts` coverage suite (`5b0851ba`); stale on npm (`0.5.0` published before `5b0851ba`) (published separately; the installed dsi requires it through its range)
+- telegram-bot 0.8.0 → 0.8.1 — added five coverage test suites (`attachments`, `floor-cli`, `index`, `markdown-telegram`, `mermaid-image`, `5b0851ba`); stale on npm (`0.8.0` published before `5b0851ba`) (installed by `--tg`, unpinned)
+- whatsapp-bot 0.7.0 → 0.7.1 — added three coverage test suites (`floor-cli`, `index`, `whatsapp-out`, `5b0851ba`) (installed by `--wa`, unpinned)
+
 ## 0.19.10
 
 Bumped from 0.19.9 — a WhatsApp contact-list mention is an address: it is read from a photo as from a text, and `@Bot /new --coder` runs on every bot; every bot prompt says which message caused it.
