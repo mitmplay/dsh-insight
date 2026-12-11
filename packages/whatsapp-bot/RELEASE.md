@@ -1,5 +1,15 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
+## 0.5.0
+
+2026-12-11 — **a bot answers to either of its names, and a silence says why in the log** (ADR-0112 W1–W2, `808d69cc`, `ceb75dae`; proven on the phone, ADR Accepted `a2b9fcf2`). Publish is **operator-gated**; restart each declared bot onto the build.
+
+- **The group gate honours a mention of either name** — the bot's phone identity or its LID, compared by identity number so the pairing file's `<digits>:<device>@lid` and a mention's `<digits>@lid` are one name (D1, D3). `isMentioned` replaces the exact-string `includes`.
+- **The bot keeps its second name** — `meLid`, seeded from the pairing file before every socket and re-read on every `creds.update` (D2). Until it is known the gate behaves exactly as before (D5).
+- **An ignored group message writes one log line, never a chat reply** — `group message ignored — groups off | not mentioned | sender not allowed (chat …, sender …)`, naming the first failed question (D4).
+- **The boot line prints both names** — `group names: me <phone identity>, lid <lid or unknown>` (D6); the inbound line gains the sender's `participantAlt`.
+- Tests: `tests/router.test.ts` gains AC1–AC9, `tests/boot.test.ts` gains AC10–AC12 and the BC-4 source gate — 231 → 245 passed.
+
 ## 0.4.0
 
 2026-12-10 — **the envelope, the reason, and the photo kept** (ADR-0110 W1–W3, `d560a699`, `f0608745`, `607cf9d5`; proven live `81592aa2`). Publish is **operator-gated**.

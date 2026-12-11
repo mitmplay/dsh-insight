@@ -38,6 +38,7 @@ import { routeGroupMessage, type Peer } from './mention.ts';
 import { mermaidSources } from './markdown-telegram.ts';
 import { renderMermaidImage } from './mermaid-image.ts';
 import { splitMessage, streamReply, type StreamReplyOptions, type TelegramOut } from './reply-stream.ts';
+import { createTopicMemory, createTopicNamer, topicClause, topicOf, type TopicRef } from './topic.ts';
 import { createTelegramOut, describeError } from './telegram-out.ts';
 
 /**
@@ -161,6 +162,12 @@ export interface BotUpdate {
 	caption?: string;
 	photo?: Array<{ file_id: string }>;
 	document?: { file_id: string; mime_type?: string; file_name?: string; file_size?: number };
+	/**
+	 * The forum topic the message was written in (ADR-0100 D5-T1) — present only when Telegram
+	 * says so. `name` is filled in by the router from `deps.topicName` (D5-T3); absent → the
+	 * line shows the thread number only.
+	 */
+	topic?: TopicRef & { name?: string };
 }
 
 export interface BotDeps {
@@ -180,6 +187,18 @@ export interface BotDeps {
 	log?: (line: string) => void;
 	/** Group routing (ADR-0100 D5): my Telegram username and every other declared bot's. Absent → groups behave as before. */
 	group?: { me: string; peers: string[] };
+	/**
+	 * ADR-0100 D5-T3 — the name of a forum topic, best-effort. Built in main() from one
+	 * `getForumTopicInfo` call and remembered per process; absent → the thread number only.
+	 * The router asks it at most once per message and never touches Telegram itself.
+	 */
+	topicName?: (chatId: number, threadId: number) => Promise<string | undefined>;
+	/**
+	 * ADR-0100 D5-R4 — the reply's return address. Called once with the message's topic when a
+	 * GROUP message gets the topic clause, and never otherwise (a private chat, a command, a
+	 * message outside a topic). Absent → nothing remembered (a router test without the memory).
+	 */
+	rememberTopic?: (topic: TopicRef) => void;
 	/**
 	 * Turn ownership (ADR-0101 D7): promptAndStream claims its session for the duration of its
 	 * own turn so the turn watcher never streams that turn a second time (R3). One per process,
@@ -514,9 +533,28 @@ export function senderLabel(u: Pick<BotUpdate, 'from'>): string {
 	return name.length > 0 || at.length > 0 ? `${name}${at}` : `Telegram user ${u.from.id}`;
 }
 
-/** What a GROUP message becomes in the agent's session: one line of who and where, then the text. */
-export function groupPromptText(u: Pick<BotUpdate, 'from' | 'chat'>, text: string): string {
-	return `From ${senderLabel(u)} in the Telegram group "${u.chat.title ?? `chat ${u.chat.id}`}" (sender id ${u.from.id}):\n${text}`;
+/**
+ * What a GROUP message becomes in the agent's session: one line of who and where, then the text.
+ * ADR-0100 D5-T1/T2 — a message in a forum topic adds its clause right after the group clause;
+ * every other message keeps the line byte for byte.
+ */
+export function groupPromptText(u: Pick<BotUpdate, 'from' | 'chat' | 'topic'>, text: string): string {
+	const topic = u.topic === undefined ? '' : topicClause(u.topic, u.topic.name);
+	return `From ${senderLabel(u)} in the Telegram group "${u.chat.title ?? `chat ${u.chat.id}`}"${topic} (sender id ${u.from.id}):\n${text}`;
+}
+
+/**
+ * ADR-0100 D5-T3 — the update with its topic named. Nothing is asked when the message carries
+ * no topic or the seam is absent; a seam that throws leaves the topic as it was (number only).
+ */
+async function withTopicName(update: BotUpdate, deps: BotDeps): Promise<BotUpdate['topic']> {
+	if (update.topic === undefined || deps.topicName === undefined) return update.topic;
+	try {
+		const name = await deps.topicName(deps.chatId, update.topic.threadId);
+		return { ...update.topic, ...(name === undefined ? {} : { name }) };
+	} catch {
+		return update.topic;
+	}
 }
 
 /** Pure router: one update → zero or more DSI calls → zero or more replies. */
@@ -638,7 +676,10 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 	}
 
 	let images: Parameters<DsiClient['prompt']>[1]['images'] = [];
-	let text = groupText === undefined ? raw : groupPromptText(update, groupText);
+	// ADR-0100 D5-T3 — only a message that gets the line looks its topic up, once.
+	const topic = groupText === undefined ? update.topic : await withTopicName(update, deps);
+	if (groupText !== undefined && update.topic !== undefined) deps.rememberTopic?.(update.topic); // ADR-0100 D5-R4 — the same rule that shows the clause remembers the return address
+	let text = groupText === undefined ? raw : groupPromptText({ ...update, ...(topic === undefined ? {} : { topic }) }, groupText);
 	if (hasMedia) {
 		const photoSizes = update.photo ?? [];
 		const shaped = await shapeAttachments({
@@ -693,16 +734,20 @@ export function toBotUpdate(ctx: Context & { msg?: Record<string, unknown> }): B
 				caption?: string;
 				photo?: Array<{ file_id: string }>;
 				document?: { file_id: string; mime_type?: string; file_name?: string; file_size?: number };
+				is_topic_message?: boolean;
+				message_thread_id?: number;
 		  }
 		| undefined;
 	if (!msg || !msg.from) return null;
+	const topic = topicOf(msg); // ADR-0100 D5-T1 — kept iff Telegram says the message is in a topic
 	return {
 		from: { id: msg.from.id, ...(msg.from.username === undefined ? {} : { username: msg.from.username }), ...(msg.from.first_name === undefined ? {} : { first_name: msg.from.first_name }) },
 		chat: { id: msg.chat.id, ...(msg.chat.title === undefined ? {} : { title: msg.chat.title }) },
 		...(msg.text === undefined ? {} : { text: msg.text }),
 		...(msg.caption === undefined ? {} : { caption: msg.caption }),
 		...(msg.photo === undefined ? {} : { photo: msg.photo }),
-		...(msg.document === undefined ? {} : { document: msg.document })
+		...(msg.document === undefined ? {} : { document: msg.document }),
+		...(topic === undefined ? {} : { topic })
 	};
 }
 
@@ -797,11 +842,18 @@ export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly 
 	// ADR-0101 D7: every turn on my mapped sessions is streamed to its chat, whoever started it
 	// (a dispatch steer, a report-back). promptAndStream owns its own turns; the watcher streams the rest.
 	const ownership = createTurnOwnership();
+	// ADR-0100 D5-R3: ONE topic memory per process — the last topic each chat wrote in, read by
+	// the sender at every send, both in the handler below and in the watcher's senders here.
+	const topicMemory = createTopicMemory();
 	const watcher = startTurnWatcher({
 		client,
 		map,
 		ownership,
-		strategy: foreignTurnStrategy({ client, map, makeOut: (chatId) => createTelegramOut(bot.api, chatId) })
+		strategy: foreignTurnStrategy({
+			client,
+			map,
+			makeOut: (chatId) => createTelegramOut(bot.api, chatId, console.error, topicMemory.reader(chatId), () => topicMemory.forget(chatId))
+		})
 	});
 	// ADR-0100 D5: who is who on Telegram. Every declared bot's username is asked from Telegram itself
 	// with that bot's own token (best effort, once) — no file, nothing remembered, nothing to go stale.
@@ -812,6 +864,18 @@ export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly 
 		me === undefined
 			? undefined
 			: { me, peers: Object.values(identities).filter((p) => p.name !== ident.name).map((p) => p.username) };
+	// ADR-0100 D5-T3: the name of a forum topic, asked from Telegram through grammY's raw api —
+	// untyped, because @grammyjs/types 5.2.0 lists no getForumTopicInfo. Once per topic per
+	// process, best-effort: any failure leaves the line with the thread number only.
+	const topicName = createTopicNamer(async (chatId, threadId) => {
+		const info = await (bot.api.raw as unknown as { getForumTopicInfo(args: { chat_id: number; message_thread_id: number }): Promise<{ name?: unknown }> }).getForumTopicInfo({
+			chat_id: chatId,
+			message_thread_id: threadId
+		});
+		return info?.name;
+	});
+	console.log('[telegram-bot] topic names on (getForumTopicInfo, best-effort)');
+	console.log('[telegram-bot] topic replies on (last topic per chat)');
 	console.log(
 		me === undefined
 			? '[telegram-bot] group mentions off (Telegram did not name this bot)'
@@ -823,8 +887,9 @@ export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly 
 		const update = toBotUpdate(ctx as unknown as Parameters<typeof toBotUpdate>[0]);
 		if (!update) return;
 		const chatId = update.chat.id;
-		const out: TelegramOut = createTelegramOut(ctx.api, chatId);
-		const deps: BotDeps = { settings, client, map, save, chatId, out, load, ownership, ...(group === undefined ? {} : { group }) };
+		const out: TelegramOut = createTelegramOut(ctx.api, chatId, console.error, topicMemory.reader(chatId), () => topicMemory.forget(chatId));
+		const deps: BotDeps = { settings, client, map, save, chatId, out, load, ownership, ...(group === undefined ? {} : { group }), topicName };
+		deps.rememberTopic = (topic) => topicMemory.set(chatId, topic); // ADR-0100 D5-R4 — this chat's return address
 		try {
 			await routeUpdate(update, deps);
 		} catch (err) {

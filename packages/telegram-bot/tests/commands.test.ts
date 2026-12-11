@@ -16,6 +16,7 @@ import {
 	readTelegramSettings
 } from '../src/index.ts';
 import { DEFAULT_CWD } from '@deepseek-insight/chat-bridge/chat-map.ts';
+import { toBotUpdate } from '../src/index.ts';
 import { LEDGER_HEAD } from '@deepseek-insight/chat-bridge/turn-loop.ts';
 import type { streamReply } from '../src/reply-stream.ts';
 import { DsiClientError, type DsiClient, type DsiEventsResult, type DsiSkillRow } from '@deepseek-insight/chat-bridge/dsi-client.ts';
@@ -861,5 +862,212 @@ describe('diagram pictures — detect → render on the final text → send afte
 		expect(renderImage).toHaveBeenCalledTimes(2);
 		expect(stream.mock.calls[0]![0].beforeFinal).toBeTypeOf('function');
 		expect(out.sendPhoto).toHaveBeenCalledTimes(2);
+	});
+});
+
+// ADR-0100 D5, amendment 2026-12-11 — the who-and-where line also names the forum TOPIC.
+describe('the topic line — a group message in a forum topic says which topic (ADR-0100 D5-T1/T2/T3)', () => {
+	const GROUP = { id: -1001234567890, title: 'Dsi' };
+	const HUMAN = { id: 42, username: 'wharsojo', first_name: 'Wharsojo' };
+	const DEF = { me: 'whezagl_bot', peers: ['Relaywizard_bot'] };
+	const TOPIC = { threadId: 77 };
+	const LINE = 'From Wharsojo (@wharsojo) in the Telegram group "Dsi"';
+	const IN_TOPIC = `${LINE}, topic "Bugs" (thread 77) (sender id 42):\n`;
+	const THREAD_ONLY = `${LINE}, topic thread 77 (sender id 42):\n`;
+	const TODAY = `${LINE} (sender id 42):\n`;
+	/** A group router whose topic seam is a spy with the given answers (one per call). */
+	const tg = (answers: Array<string | undefined | Error>, over: Partial<BotDeps> = {}) => {
+		const topicName = vi.fn(async (_chatId: number, _threadId: number): Promise<string | undefined> => {
+			const a = answers[Math.min(topicName.mock.calls.length - 1, answers.length - 1)];
+			if (a instanceof Error) throw a;
+			return a;
+		});
+		return deps({ group: DEF, chatId: GROUP.id, topicName, ...over });
+	};
+	const gmsg = (o: Partial<BotUpdate> = {}) => upd({ from: HUMAN, chat: GROUP, ...o });
+	const prompted = (client: { prompt: { mock: { calls: unknown[][] } } }) => (client.prompt.mock.calls[0] as unknown[])[1];
+	/** A grammY-shaped ctx around one Telegram message. */
+	const ctx = (msg: Record<string, unknown>) => ({ msg: { from: HUMAN, chat: GROUP, ...msg } });
+	const idx = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
+
+	it('AC1 — a topic message whose seam names it: the line carries `topic "<name>" (thread N)`; the seam is asked once for chat and thread', async () => {
+		const { d, client } = tg(['Bugs']);
+		await routeUpdate(gmsg({ text: 'which topic am I in?', topic: TOPIC }), d);
+		expect(client.prompt).toHaveBeenCalledTimes(1);
+		expect(prompted(client)).toEqual({ text: IN_TOPIC + 'which topic am I in?' });
+		expect(d.topicName).toHaveBeenCalledTimes(1);
+		expect(d.topicName).toHaveBeenCalledWith(GROUP.id, 77);
+	});
+
+	it('AC2 — no seam, or a seam with no name: the line keeps the thread number and names no topic', async () => {
+		const noSeam = deps({ group: DEF, chatId: GROUP.id });
+		await routeUpdate(gmsg({ text: 'hi', topic: TOPIC }), noSeam.d);
+		expect(prompted(noSeam.client)).toEqual({ text: THREAD_ONLY + 'hi' });
+		const unnamed = tg([undefined]);
+		await routeUpdate(gmsg({ text: 'hi', topic: TOPIC }), unnamed.d);
+		expect(prompted(unnamed.client)).toEqual({ text: THREAD_ONLY + 'hi' });
+		expect(unnamed.d.topicName).toHaveBeenCalledTimes(1);
+	});
+
+	it('AC3 — a message that is not in a topic keeps today\'s line byte for byte, and the seam is never asked', async () => {
+		// flag false / absent × thread id present / absent — incl. General's `1` and a reply thread in a non-forum group
+		const msgs = [
+			{ text: 'hello team' },
+			{ text: 'hello team', message_thread_id: 1 },
+			{ text: 'hello team', message_thread_id: 913 },
+			{ text: 'hello team', is_topic_message: false },
+			{ text: 'hello team', is_topic_message: false, message_thread_id: 1 },
+			{ text: 'hello team', is_topic_message: false, message_thread_id: 913 }
+		];
+		for (const m of msgs) {
+			const { d, client } = tg(['Bugs']);
+			const update = toBotUpdate(ctx(m) as unknown as Parameters<typeof toBotUpdate>[0])!;
+			expect(update.topic).toBeUndefined();
+			await routeUpdate(update, d);
+			expect(client.prompt).toHaveBeenCalledTimes(1);
+			expect(prompted(client)).toEqual({ text: TODAY + 'hello team' });
+			expect(d.topicName).not.toHaveBeenCalled();
+		}
+	});
+
+	it('AC4 — a private chat message flagged as a topic message gets the bare text: no line, no lookup', async () => {
+		const { d, client } = deps({ group: DEF, chatId: 7, topicName: vi.fn(async () => 'Bugs') });
+		const update = toBotUpdate(ctx({ text: 'hello', chat: { id: 7 }, is_topic_message: true, message_thread_id: 5 }) as unknown as Parameters<typeof toBotUpdate>[0])!;
+		expect(update.topic).toEqual({ threadId: 5 }); // kept on the update…
+		await routeUpdate(update, d);
+		expect(client.prompt).toHaveBeenCalledWith('s-new', { text: 'hello' }); // …and never shown: a private chat has no line
+		expect(d.topicName).not.toHaveBeenCalled();
+	});
+
+	it('AC5 — a seam that throws leaves the number-only line, and the prompt is still sent exactly once', async () => {
+		const { d, client, out } = tg([new Error('Telegram is down')]);
+		await expect(routeUpdate(gmsg({ text: 'hi', topic: TOPIC }), d)).resolves.toBeUndefined();
+		expect(client.prompt).toHaveBeenCalledTimes(1);
+		expect(prompted(client)).toEqual({ text: THREAD_ONLY + 'hi' });
+		expect(replies(out)).toEqual([]); // no "Something went wrong" — the router never saw a failure
+	});
+
+	it('no group info (Telegram did not name this bot) → still the raw text, and no lookup', async () => {
+		const { d, client } = deps({ chatId: GROUP.id, topicName: vi.fn(async () => 'Bugs') });
+		await routeUpdate(gmsg({ text: 'hi', topic: TOPIC }), d);
+		expect(client.prompt).toHaveBeenCalledWith('s-new', { text: 'hi' });
+		expect(d.topicName).not.toHaveBeenCalled();
+	});
+
+	it('a photo caption in a topic keeps the image and carries the clause', async () => {
+		const { d, client } = tg(['Bugs']);
+		await routeUpdate(gmsg({ caption: 'what is this', photo: [{ file_id: 'f1' }], topic: TOPIC }), d);
+		const body = prompted(client) as { text: string; images?: unknown[] };
+		expect(body.text).toBe(IN_TOPIC + 'what is this');
+		expect(body.images).toHaveLength(1);
+	});
+
+	it('AC9 — toBotUpdate keeps `topic` iff Telegram flagged the message, and copies nothing else about it', () => {
+		const inTopic = toBotUpdate(ctx({ text: 'hi', is_topic_message: true, message_thread_id: 77 }) as unknown as Parameters<typeof toBotUpdate>[0])!;
+		expect(inTopic.topic).toEqual({ threadId: 77 });
+		expect('name' in inTopic.topic!).toBe(false);
+		const flagWithoutId = toBotUpdate(ctx({ text: 'hi', is_topic_message: true }) as unknown as Parameters<typeof toBotUpdate>[0])!;
+		expect(flagWithoutId.topic).toBeUndefined();
+		const notInTopic = toBotUpdate(ctx({ text: 'hi', is_topic_message: true, message_thread_id: '77' }) as unknown as Parameters<typeof toBotUpdate>[0])!;
+		expect(notInTopic.topic).toBeUndefined();
+	});
+
+	it('groupPromptText — the clause sits right after the group clause; no topic = today\'s string', () => {
+		const u = { from: HUMAN, chat: GROUP };
+		expect(groupPromptText({ ...u, topic: { threadId: 77, name: 'Bugs' } }, 'hi')).toBe(IN_TOPIC + 'hi');
+		expect(groupPromptText({ ...u, topic: TOPIC }, 'hi')).toBe(THREAD_ONLY + 'hi');
+		expect(groupPromptText(u, 'hi')).toBe(TODAY + 'hi'); // "no topic" is the key's absence
+	});
+
+	// ADR-0100 D5-R4, amendment 2026-12-11 — the reply's return address is remembered where the clause is built.
+	describe('the return address — only a message that gets the topic clause is remembered (ADR-0100 D5-R4)', () => {
+		it('AC9 — a group message in topic 77 goes through routeUpdate → rememberTopic called ONCE with { threadId: 77 }', async () => {
+			const rememberTopic = vi.fn();
+			const { d, client } = tg(['Bugs'], { rememberTopic });
+			await routeUpdate(gmsg({ text: 'which topic am I in?', topic: TOPIC }), d);
+			expect(client.prompt).toHaveBeenCalledTimes(1);
+			expect(rememberTopic).toHaveBeenCalledTimes(1);
+			expect(rememberTopic).toHaveBeenCalledWith({ threadId: 77 });
+		});
+
+		it('AC9 — a photo caption in a topic is remembered like text', async () => {
+			const rememberTopic = vi.fn();
+			const { d } = tg(['Bugs'], { rememberTopic });
+			await routeUpdate(gmsg({ caption: 'what is this', photo: [{ file_id: 'f1' }], topic: TOPIC }), d);
+			expect(rememberTopic).toHaveBeenCalledWith({ threadId: 77 });
+		});
+
+		it('AC9 — the thread id is remembered even when the name seam has no name', async () => {
+			const rememberTopic = vi.fn();
+			const { d } = tg([undefined], { rememberTopic });
+			await routeUpdate(gmsg({ text: 'hi', topic: TOPIC }), d);
+			expect(rememberTopic).toHaveBeenCalledWith({ threadId: 77 });
+		});
+
+		it('AC10 — a private chat flagged as a topic message never calls rememberTopic', async () => {
+			const rememberTopic = vi.fn();
+			const { d, client } = deps({ chatId: 7, topicName: vi.fn(async () => 'Bugs'), rememberTopic });
+			const update = toBotUpdate(ctx({ text: 'hello', chat: { id: 7 }, is_topic_message: true, message_thread_id: 5 }) as unknown as Parameters<typeof toBotUpdate>[0])!;
+			await routeUpdate(update, d);
+			expect(client.prompt).toHaveBeenCalledTimes(1); // the message was answered…
+			expect(rememberTopic).not.toHaveBeenCalled(); // …but its reply thread is no forum topic
+		});
+
+		it('AC10 — a plain group message outside any topic never calls rememberTopic', async () => {
+			const rememberTopic = vi.fn();
+			for (const m of [{ text: 'hello team' }, { text: 'hello team', message_thread_id: 1 }, { text: 'hello team', is_topic_message: false, message_thread_id: 913 }]) {
+				const { d, client } = tg(['Bugs'], { rememberTopic });
+				await routeUpdate(toBotUpdate(ctx(m) as unknown as Parameters<typeof toBotUpdate>[0])!, d);
+				expect(client.prompt).toHaveBeenCalledTimes(1);
+			}
+			expect(rememberTopic).not.toHaveBeenCalled();
+		});
+
+		it('AC10 — a command sent inside a topic is answered but never calls rememberTopic', async () => {
+			const rememberTopic = vi.fn();
+			for (const command of ['/id', '/status']) {
+				const remember = vi.fn();
+				const { d, out } = tg(['Bugs'], { rememberTopic: remember, map: { [String(GROUP.id)]: { sessionId: 's-old', cwd: '/w' } } });
+				await routeUpdate(gmsg({ text: command, topic: TOPIC }), d);
+				expect(replies(out)).toHaveLength(1);
+				expect(remember).not.toHaveBeenCalled();
+			}
+			expect(rememberTopic).not.toHaveBeenCalled();
+		});
+
+		it('no group info (Telegram did not name this bot) → no clause → nothing remembered', async () => {
+			const rememberTopic = vi.fn();
+			const { d } = deps({ chatId: GROUP.id, topicName: vi.fn(async () => 'Bugs'), rememberTopic });
+			await routeUpdate(gmsg({ text: 'hi', topic: TOPIC }), d);
+			expect(rememberTopic).not.toHaveBeenCalled();
+		});
+
+		it('deps.rememberTopic absent → the router still runs (a router test without the memory)', async () => {
+			const { d, client } = tg(['Bugs']);
+			expect(d.rememberTopic).toBeUndefined();
+			await expect(routeUpdate(gmsg({ text: 'hi', topic: TOPIC }), d)).resolves.toBeUndefined();
+			expect(client.prompt).toHaveBeenCalledTimes(1);
+		});
+
+		it('BC-7 source gate — the seam is called in the router only, right after the line is built; the router names no Telegram option', () => {
+			expect(idx.match(/rememberTopic\?\.\(/g)).toHaveLength(1);
+			const at = idx.indexOf('deps.rememberTopic?.(update.topic)');
+			expect(at).toBeGreaterThan(idx.indexOf('const topic = groupText === undefined ? update.topic : await withTopicName(update, deps);'));
+			expect(at).toBeLessThan(idx.indexOf('groupPromptText({ ...update'));
+		});
+	});
+
+	it('BC-6 source gate — the router, the update shaper and the line builder name no Telegram call and no network', () => {
+		const body = (head: string): string => {
+			const at = idx.indexOf(head);
+			expect(at, head).toBeGreaterThan(-1);
+			return idx.slice(at, idx.indexOf('\n}\n', at) + 3);
+		};
+		for (const src of [body('export function groupPromptText('), body('async function withTopicName('), body('export async function routeUpdate('), body('export function toBotUpdate(')]) {
+			expect(src).not.toMatch(/fetch\(|api\.telegram\.org|\bapi\b|grammy|getForumTopicInfo|bot\.api/);
+		}
+		// topic.ts is the pure module: no Telegram word at all outside its header comment
+		const topic = readFileSync(new URL('../src/topic.ts', import.meta.url), 'utf8').replace(/^\/\*\*[\s\S]*?\*\//, '');
+		expect(topic).not.toMatch(/fetch\(|api\.telegram\.org|\bapi\b|grammy|import /);
 	});
 });

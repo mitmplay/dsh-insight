@@ -1,5 +1,26 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.8.0
+
+2026-12-11 — **the topic line, and the topic as the reply's return address** (ADR-0100 D5 and D5-R; `ba8b313c`, `2b4d99bd`). Publish is **operator-gated**, as every publish is.
+
+**The who-and-where line names the forum topic (D5, amendment 2026-12-11).**
+
+- **A group message written in a forum topic now tells the agent which topic thread it came from** — the From line gains `, topic thread N` right after the group clause. Information only: one session per bot is unchanged, so topics do not become sessions.
+- **The topic's name is asked for, and shown when Telegram gives one** — then the clause reads `, topic "<name>" (thread N)`. **As of 2026-12-11 it does not:** the Bot API answers `404 Not Found` to `getForumTopicInfo` (probed with a real token; an invented method name gets the same answer), so the live line is the number-only form. The seam stays armed and needs no code change the day Telegram serves such a method.
+- **Nothing else moves.** The clause appears only when Telegram marks the message as a topic message (`is_topic_message`); General, a plain group, a reply thread in a non-forum group and private chats keep today's line byte for byte. The three group rules, commands, attachments and `TelegramOut` are untouched.
+- **One best-effort Telegram call, at most once per topic per 60 s** (`getForumTopicInfo`, through grammY's raw api — untyped, built in `main()`); a failure is remembered and never fails, drops or duplicates a prompt. The boot log says `topic names on (getForumTopicInfo, best-effort)`.
+- Tests: `tests/topic.test.ts` (new — `topicOf`, `topicClause`, `createTopicNamer` with a fake clock); `tests/commands.test.ts` (AC1–AC5, AC9 and a source gate keeping the router free of Telegram); `tests/boot.test.ts` (the seam is built in `main()`). 248 passed, 1 skipped.
+
+**The topic is the reply's return address (D5-R, amendment 2026-12-11).** Verified live on the phone 2026-12-11; ADR-0100 D5-R is Accepted (`58da3d90`).
+
+- **A reply to a message written in a forum topic is sent into that topic.** The bot remembers, per chat, the last topic a message came from (`createTopicMemory`, in the process, never saved) and the sender asks for it at every send: `message_thread_id` on `sendMessage` (plain, HTML and the plain fallback) and on `sendPhoto`, never on `editMessageText` (ADR-0100 D5-R1/R2). Before this change every reply landed under the forum's General topic.
+- **A turn the bot was never asked for goes there too** — work started elsewhere and forwarded by the turn watcher is posted in the topic the chat last wrote in, else General (D5-R3). After a restart the note is empty, so the first unprompted turn goes to General.
+- **Only a message that gets the topic clause is remembered** (D5-R4): a private chat's reply thread, a command, a message outside a topic and General itself never set the note and never send a thread. The prompt line in all three forms is byte-identical.
+- **A deleted topic never swallows a reply** (D5-R5): when a send that named a topic is rejected (`error_code` 400), the bot forgets the note, logs one line — `[telegram-bot] topic rejected, sent without one (…)` — and sends once more with no topic. A 429 or a network error propagates as before; a second rejection propagates too.
+- **What does not change:** one session per bot (topics share it), the `TelegramOut` interface, the plain-text fallback for rejected HTML, private chats, non-forum groups, WhatsApp. One optional fourth and fifth argument on `createTelegramOut` (`current`, `onDeadTopic`); existing calls compile and behave exactly as before. The boot log gains `topic replies on (last topic per chat)`.
+- Tests: `tests/telegram-out.test.ts` (AC1–AC8: the thread on send, HTML and photo, never on edit, the one retry); `tests/topic.test.ts` (`createTopicMemory`); `tests/commands.test.ts` (the router seam: remembered only where the clause is built); `tests/turn-watcher-wiring.test.ts` (a foreign turn goes to the remembered topic); `tests/boot.test.ts` (one memory, two readers, and where the option may be named). 279 passed, 1 skipped. **Live-verified on a phone: pending** — the gate is in the spec's `W2 - Completion Notes.md`.
+
 ## 0.7.0
 
 2026-12-10 — **busy means busy, and the photo is kept** (ADR-0110 W2/W3, `f0608745`, `607cf9d5`). Publish is **operator-gated**.

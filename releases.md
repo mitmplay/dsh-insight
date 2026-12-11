@@ -1,3 +1,27 @@
+## 0.19.8
+
+Bumped from 0.19.7 — a WhatsApp bot answers to its second name and says why it stayed silent; a Telegram bot speaks and replies in forum topics.
+
+### Features
+- **A WhatsApp bot recognises an @mention by either of its names** (ADR-0112 D1–D3, `808d69cc`) — its phone identity or its LID, compared by identity number; before, every hand-written mention in a group was dropped. Ships in whatsapp-bot 0.5.0.
+- **An ignored WhatsApp group message says why, in the log and never in the chat** (ADR-0112 D4, `808d69cc`) — one line, `group message ignored — groups off | not mentioned | sender not allowed`; the boot line prints both names. Ships in whatsapp-bot 0.5.0.
+- **A Telegram group message names the forum topic it came from** (ADR-0100 D5, `ba8b313c`) — the From line gains `, topic thread N`; the topic's name is asked for best-effort, and today Telegram's Bot API gives none. Ships in telegram-bot 0.8.0.
+- **A Telegram reply goes back into the topic it was asked in** (ADR-0100 D5-R, `2b4d99bd`) — the reply and an unprompted turn are sent with `message_thread_id`; a deleted topic never swallows a reply (one retry without a topic). Ships in telegram-bot 0.8.0.
+
+### Bug fixes
+- **A mention of the WhatsApp bot by its LID was ignored** — root cause: the gate compared the mention with the one name the bot knew, as an exact string (`729ef7e90`); fix `808d69cc`. Regression tests: `tests/router.test.ts` AC1–AC9, `tests/boot.test.ts` AC10–AC12 (231 → 245 passed).
+- **Every Telegram reply in a forum landed under General** — root cause: the sender never named a thread; fix `2b4d99bd`. Regression tests: `tests/telegram-out.test.ts` AC1–AC8, `tests/topic.test.ts`, `tests/turn-watcher-wiring.test.ts` (279 passed, 1 skipped).
+
+### Notes
+- ADR-0112 The Second Name is Accepted by a phone proof (`a2b9fcf2`): a mention by the LID is answered, a plain group message is ignored with its reason logged, a private message is answered.
+- ADR-0100 D5 is amended to the number-only topic line — the Bot API serves no `getForumTopicInfo` (`85f3211d`) — and D5-R is Accepted by a live phone proof (`58da3d90`).
+- Two RCAs: the WhatsApp mention that named a stranger (`8ffebb36`) and the Telegram reply that went to General (`69b8f131`).
+- Three specs with their completion notes: The Topic Line, The Topic Return Address, The Second Name.
+
+### Sub-packages
+- telegram-bot 0.7.0 → 0.8.0 — the topic line, and the topic as the reply's return address (installed by `--tg`, unpinned)
+- whatsapp-bot 0.4.0 → 0.5.0 — a bot answers to either of its names, and a silence says why in the log (installed by `--wa`, unpinned); stale on npm — 0.4.0 was published before ADR-0112
+
 ## 0.19.7
 
 Bumped from 0.19.6 — the WhatsApp door sees a photo: a message reaches Baileys whole, the reason for a failure reaches the chatter, and a photo the model cannot look at is kept and asked for again by path (ADR-0110, W1–W4).

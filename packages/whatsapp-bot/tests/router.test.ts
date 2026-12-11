@@ -666,3 +666,119 @@ describe('one bot per number: each bot answers only its OWN allow-list (ADR-0105
 		expect((await routeUpdate(msg({ text: '/id' }), b.d)).action).toBe('reply');
 	});
 });
+
+// ─── ADR-0112 The Second Name — W1 1.1-T: the gate answers to either of the bot's names ────
+// Synthetic names only (BC-12): this bot's LID is '999:2@lid' as the pairing file writes it, bare '999@lid' as a mention arrives; another bot is '888@lid'.
+import { isMentioned } from '../src/index.ts';
+
+const PHONE = '777:5@s.whatsapp.net'; // this bot's phone identity, device suffix as the socket reports it
+const MY_LID = '999:2@lid';
+const OTHER_BOT_LID = '888@lid';
+
+describe('router — ADR-0112 The Second Name (W1 1.1-T)', () => {
+	const g = (mentions: string[] | undefined, participant = OP) => msg({ text: 'woi', key: { remoteJid: 'g@g.us', participant, fromMe: false, id: 'm-s' }, ...(mentions ? { mentions } : {}) });
+	/** A group-enabled bot that knows both of its names; `over` replaces one fact per case. */
+	const named = (over: Partial<Parameters<typeof routeUpdate>[1]> = {}) => deps({ settings: { ...settings, allowGroups: true }, chatId: 'g@g.us', me: PHONE, meLid: MY_LID, ...over }); // chatId is remoteJid, as main() passes it
+
+	it('AC1 — a mention of the bare LID (999@lid) against meLid 999:2@lid admits: the session is created', async () => {
+		const { d, client } = named();
+		expect(await routeUpdate(g(['999@lid']), d)).toEqual({ action: 'turn', sessionId: expect.stringMatching(/^s-/), chunks: [] });
+		expect(client.createSession).toHaveBeenCalledTimes(1);
+		expect(client.prompt).toHaveBeenCalledTimes(1);
+	});
+
+	it('AC2 — the same, with the file\'s own spelling of the LID (999:2@lid) in the mention: admitted', async () => {
+		const { d, client } = named();
+		expect((await routeUpdate(g([MY_LID]), d)).action).toBe('turn');
+		expect(client.createSession).toHaveBeenCalledTimes(1);
+	});
+
+	it('AC3 — the same, with the phone identity in the mention (with or without its device suffix): admitted, as today', async () => {
+		for (const spelling of ['777@s.whatsapp.net', PHONE]) {
+			const { d, client } = named();
+			expect((await routeUpdate(g([spelling]), d)).action).toBe('turn');
+			expect(client.createSession).toHaveBeenCalledTimes(1);
+		}
+	});
+
+	it('several names mentioned, one of them this bot by its LID: admitted', async () => {
+		const { d, client } = named();
+		expect((await routeUpdate(g([OTHER_BOT_LID, '999@lid', '555@lid']), d)).action).toBe('turn');
+		expect(client.createSession).toHaveBeenCalledTimes(1);
+	});
+
+	it('AC4 — a mention of ANOTHER bot\'s LID (888@lid): ignored, exactly one log line saying not mentioned, nothing sent, no DSI call', async () => {
+		const { d, send, sendPlain, log, client } = named();
+		expect(await routeUpdate(g([OTHER_BOT_LID]), d)).toEqual({ action: 'ignored' });
+		expect(log.mock.calls).toEqual([['[whatsapp-bot] group message ignored — not mentioned (chat g@g.us, sender ' + OP + ')']]);
+		expect(send).not.toHaveBeenCalled();
+		expect(sendPlain).not.toHaveBeenCalled();
+		expect(Object.values(client).some((fn) => vi.mocked(fn).mock.calls.length > 0)).toBe(false);
+	});
+
+	it('AC5 — meLid undefined: a LID mention is ignored with not mentioned; a phone-identity mention is still admitted (D5)', async () => {
+		const a = named({ meLid: undefined });
+		expect(await routeUpdate(g(['999@lid']), a.d)).toEqual({ action: 'ignored' });
+		expect(a.log.mock.calls).toEqual([['[whatsapp-bot] group message ignored — not mentioned (chat g@g.us, sender ' + OP + ')']]);
+		expect(a.send).not.toHaveBeenCalled();
+		expect(a.sendPlain).not.toHaveBeenCalled();
+		const b = named({ meLid: undefined });
+		expect((await routeUpdate(g(['777@s.whatsapp.net']), b.d)).action).toBe('turn');
+		expect(b.client.createSession).toHaveBeenCalledTimes(1);
+	});
+
+	it('AC6 — allowGroups off with a valid mention: ignored with groups off (the first failed question wins)', async () => {
+		const { d, send, sendPlain, log, client } = named({ settings: { ...settings, allowGroups: false } });
+		expect(await routeUpdate(g(['999@lid'], '999@s.whatsapp.net'), d)).toEqual({ action: 'ignored' });
+		expect(log.mock.calls).toEqual([['[whatsapp-bot] group message ignored — groups off (chat g@g.us, sender 999@s.whatsapp.net)']]);
+		expect(send).not.toHaveBeenCalled();
+		expect(sendPlain).not.toHaveBeenCalled();
+		expect(Object.values(client).some((fn) => vi.mocked(fn).mock.calls.length > 0)).toBe(false);
+	});
+
+	it('AC7 — a valid mention from a sender NOT on the allow-list: ignored with sender not allowed; the chat stays silent', async () => {
+		const { d, send, sendPlain, log, client } = named();
+		expect(await routeUpdate(g(['999@lid'], '999@s.whatsapp.net'), d)).toEqual({ action: 'ignored' });
+		expect(log.mock.calls).toEqual([['[whatsapp-bot] group message ignored — sender not allowed (chat g@g.us, sender 999@s.whatsapp.net)']]);
+		expect(send).not.toHaveBeenCalled();
+		expect(sendPlain).not.toHaveBeenCalled();
+		expect(Object.values(client).some((fn) => vi.mocked(fn).mock.calls.length > 0)).toBe(false);
+	});
+
+	it('AC8 — every refusal of AC4, AC5, AC6 and AC7: exactly ONE deps.log call, carrying the chat id and the sender; send and sendPlain never called', async () => {
+		const cases: Array<[string, ReturnType<typeof named>, Parameters<typeof g>[0], string]> = [
+			['AC4', named(), [OTHER_BOT_LID], 'not mentioned'],
+			['AC5', named({ meLid: undefined }), ['999@lid'], 'not mentioned'],
+			['AC6', named({ settings: { ...settings, allowGroups: false } }), ['999@lid'], 'groups off'],
+			['AC7', named(), ['999@lid'], 'sender not allowed']
+		];
+		for (const [ac, x, mentions, reason] of cases) {
+			const sender = ac === 'AC7' ? '999@s.whatsapp.net' : OP;
+			expect(await routeUpdate(g(mentions, sender), x.d), ac).toEqual({ action: 'ignored' });
+			expect(x.log, ac).toHaveBeenCalledTimes(1);
+			expect(x.log, ac).toHaveBeenCalledWith(`[whatsapp-bot] group message ignored — ${reason} (chat g@g.us, sender ${sender})`);
+			expect(x.send, ac).not.toHaveBeenCalled();
+			expect(x.sendPlain, ac).not.toHaveBeenCalled();
+		}
+		// a plain group message with no mention at all is a refusal of the same shape
+		const plain = named();
+		expect(await routeUpdate(g(undefined), plain.d)).toEqual({ action: 'ignored' });
+		expect(plain.log.mock.calls).toEqual([['[whatsapp-bot] group message ignored — not mentioned (chat g@g.us, sender ' + OP + ')']]);
+		expect(plain.send).not.toHaveBeenCalled();
+		expect(plain.sendPlain).not.toHaveBeenCalled();
+	});
+
+	it('AC9 — isMentioned never throws and says false: an undefined list, an empty list, a string with no digits, no names at all', () => {
+		expect(isMentioned(undefined, PHONE, MY_LID)).toBe(false);
+		expect(isMentioned([], PHONE, MY_LID)).toBe(false);
+		expect(isMentioned(['not a jid', '@lid', 'abc:2@lid'], PHONE, MY_LID)).toBe(false);
+		expect(isMentioned(undefined, undefined, undefined)).toBe(false);
+		expect(isMentioned(['999@lid'], undefined, undefined)).toBe(false);
+		// and the truth table behind AC1–AC3
+		expect(isMentioned(['999@lid'], PHONE, MY_LID)).toBe(true);
+		expect(isMentioned(['999:2@lid'], PHONE, MY_LID)).toBe(true);
+		expect(isMentioned(['777@s.whatsapp.net'], PHONE, MY_LID)).toBe(true);
+		expect(isMentioned([OTHER_BOT_LID], PHONE, MY_LID)).toBe(false);
+		expect(isMentioned(['999@lid'], PHONE, undefined)).toBe(false); // D5: with no LID known, the phone identity alone decides
+	});
+});

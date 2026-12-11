@@ -149,6 +149,25 @@ export function isAllowedSender(jid: string | undefined, allowJids: readonly str
 	return n !== undefined && allowJids.some((a) => identityNumber(a) === n);
 }
 
+/**
+ * ADR-0112 D1/D3: does any mention name THIS bot, by its phone identity (`me`) or by its LID (`meLid`)?
+ * Names are compared by identity number, never as exact strings: the pairing file holds `<n>:<device>@lid`
+ * and a mention arrives as `<n>@lid`. Never throws on an undefined list or a malformed string (D5).
+ */
+export function isMentioned(mentions: readonly string[] | undefined, me: string | undefined, meLid: string | undefined): boolean {
+	const numbersOf = (jid: string | undefined): string[] => {
+		const n = identityNumber(jid);
+		return n === undefined ? [] : [n];
+	};
+	const mine = [...numbersOf(me), ...numbersOf(meLid)];
+	return (mentions ?? []).some((mention) => {
+		const n = identityNumber(mention);
+		// A mention with no identity number is not a LID and not a phone JID; it counts only as today's exact phone-identity match.
+		if (n === undefined) return me !== undefined && mention === me;
+		return mine.includes(n);
+	});
+}
+
 /** Missing file/section → empty defaults; the boot step owns the clear error. */
 export function readWhatsAppSettings(path = DEFAULT_SETTINGS_PATH): WhatsAppSettings {
 	let doc: Record<string, unknown> = {};
@@ -199,6 +218,8 @@ export interface BotDeps {
 	out: WhatsAppOut;
 	/** This account's JID — the mention a group message must carry (D3); undefined until the socket opens. */
 	me: string | undefined;
+	/** This account's LID as the pairing file's `creds.me.lid` writes it (device suffix allowed) — the second name a group mention may carry (ADR-0112 D2); undefined until it is known (D5). */
+	meLid?: string | undefined;
 	/** Starts the composing presence for a turn; the router stops it when the turn ends (ADR-0098 D4). */
 	startPresence?: () => PresenceHandle;
 	/** Seam for tests; defaults to chat-bridge's runTurn. */
@@ -433,8 +454,12 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 	}
 	const allowed = isAllowedSender(sender, deps.settings.allowJids) || isAllowedSender(senderAlt, deps.settings.allowJids);
 	if (group) {
-		const mentioned = deps.me !== undefined && (msg.mentions ?? []).includes(deps.me);
-		if (!deps.settings.allowGroups || !mentioned || !allowed) return { action: 'ignored' };
+		// ADR-0112 D4: the gate asks its three questions in a fixed order; the FIRST failed one is named in ONE log line, and the chat stays silent.
+		const reason = !deps.settings.allowGroups ? 'groups off' : !isMentioned(msg.mentions, deps.me, deps.meLid) ? 'not mentioned' : !allowed ? 'sender not allowed' : null;
+		if (reason !== null) {
+			deps.log?.(`${LOG_PREFIX} group message ignored — ${reason} (chat ${deps.chatId}, sender ${sender})`);
+			return { action: 'ignored' };
+		}
 	} else if (!allowed) {
 		await replyText(deps, msg, NOT_AUTHORIZED);
 		return { action: 'reply', text: NOT_AUTHORIZED };
@@ -777,6 +802,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 	const writeQr = onQr({ log, stdout: process.stdout });
 
 	let me: string | undefined;
+	let meLid: string | undefined; // ADR-0112 D2: the bot's second name; `me` keeps its type, its value and the number guard's job
 	// ADR-0105 D4: the pair window is set ONLY by the floor command's pair start.
 	const pairWindowMs = logoutRun ? undefined : pairWindowMsFromEnv(env['DSI_WHATSAPP_PAIR_WINDOW_MS']);
 	const logoutGuard = logoutRun ? createLogoutGuard({ startedAt: Date.now(), exit: (code) => process.exit(code), log }) : null;
@@ -821,6 +847,8 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 		// the phone accepted the first scan but never finished the second (Live-Verify 2026-12-05: no pair-success,
 		// empty creds dir). Browsers.macOS('Desktop') is worse still: a 428 at registration (W2 finding 1).
 		const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
+		// ADR-0112 D2: seed the second name from the pairing file before every socket, so a reconnect opens with it known.
+		meLid = state.creds.me?.lid ?? meLid;
 		const sock = makeWASocket({
 			auth: { creds: state.creds, keys: state.keys },
 			logger: baileysLogger(parseBaileysLogLevel(env['WA_BAILEYS_LOG'])),
@@ -831,12 +859,18 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 			markOnlineOnConnect: false
 		});
 		currentSock = sock; // ADR-0105 D5: the --logout run's onOpen logs THIS socket out
-		sock.ev.on('creds.update', () => void saveCreds().catch((err: unknown) => log(LOG_PREFIX + ' saveCreds failed: ' + (err instanceof Error ? err.message : String(err)))));
+		sock.ev.on('creds.update', (update) => {
+			// ADR-0112 D2: WhatsApp hands the second name over here; keep it before the file is saved.
+			const lid = update?.me?.lid;
+			if (typeof lid === 'string' && lid.length > 0) meLid = lid;
+			void saveCreds().catch((err: unknown) => log(LOG_PREFIX + ' saveCreds failed: ' + (err instanceof Error ? err.message : String(err))));
+		});
 		sock.ev.on('connection.update', (u) => {
 			lifecycle.onConnectionUpdate(u);
 			if (u.connection === 'open' && sock.user?.id) {
 				me = sock.user.id; // the mention a group message must carry (D3) — and the number the guard compares (ADR-0105 D7)
 				log(LOG_PREFIX + ' paired as ' + me);
+				log(LOG_PREFIX + ' group names: me ' + me + ', lid ' + (meLid ?? 'unknown')); // ADR-0112 D6: both names, or why the gate is phone-identity only
 			}
 		});
 		sock.ev.on('messages.upsert', (batch) => {
@@ -848,7 +882,8 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 				const msg: WaMessage = { key: m.key, text, ...(mentions ? { mentions } : {}), ...(m.message ? { message: m.message as unknown as Record<string, unknown> } : {}), full: m as unknown as Record<string, unknown> };
 
 				const chatId = m.key.remoteJid ?? '';
-				log(`${LOG_PREFIX} message from ${m.key.participant ?? chatId}${(m.key as { remoteJidAlt?: string }).remoteJidAlt ? ' (' + (m.key as { remoteJidAlt?: string }).remoteJidAlt + ')' : ''}${m.key.fromMe ? ' (fromMe)' : ''}: ${text.length > 0 ? JSON.stringify(text.slice(0, 60)) : '(media)'}`);
+				const keyAlts = m.key as { remoteJidAlt?: string; participantAlt?: string };
+				log(`${LOG_PREFIX} message from ${m.key.participant ?? chatId}${keyAlts.remoteJidAlt ? ' (' + keyAlts.remoteJidAlt + ')' : ''}${keyAlts.participantAlt ? ' (' + keyAlts.participantAlt + ')' : ''}${m.key.fromMe ? ' (fromMe)' : ''}: ${text.length > 0 ? JSON.stringify(text.slice(0, 60)) : '(media)'}`); // ADR-0112: the sender's second handle, so the log says which name the allow-list met
 				const out = createWhatsAppOut(sock, chatId, log);
 				const deps: BotDeps = {
 					settings: botSettings,
@@ -857,6 +892,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 					save,
 					chatId,
 					me,
+					meLid,
 					out,
 					startPresence: () => startComposing((type, jid) => sock.sendPresenceUpdate(type, jid), chatId, { log }),
 					log,

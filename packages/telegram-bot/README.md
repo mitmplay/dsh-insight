@@ -151,6 +151,10 @@ dsi-telegram off --bot relaywizard-bot # stop exactly that bot — no other bot'
 
 `agentPreset` names an agent preset the host lists (`GET /api/dsh/presets`). For a bot that must see **only its own skills**, the preset seals the skill scan: a `skill-filesystem` row with `includeDefaultRoots: false` and `customSkillDirs: [~/.dsi/skills/<bot-name>]`. With the flag false the scanner pushes neither the project roots nor `~/.dsh/skills` nor `~/.agents/skills` — the session's `/skills` shows exactly that folder, and `/ws` cannot get around it (the flag ignores the cwd). Every session the bot creates (`/new`, a first message, a lazy `/skills`) is built from it. With no `agentPreset` at all, the bot builds every session from the sealed `bot-std`, never the host default (ADR-0108 D2). The full recipe — the preset row, the marker skill, how to register the bundle, and how to prove the seal by catalog — is in the KB: `dev/kb/telegram/telegram-bridge.md`, *Many bots*.
 
+## Forum topics: the reply stays in the topic
+
+In a group switched to *Topics*, a message written inside a topic is answered **inside that topic** (ADR-0100 D5-R, amendment 2026-12-11). The bot keeps one note per chat — *the last topic this chat wrote in* — and the sender reads it at every send: the first message of a reply and a diagram picture carry `message_thread_id`, an edit of an already-sent message carries nothing (that call has no such field). A turn nobody asked for from Telegram (started on the web, forwarded by the turn watcher) goes to that same last topic. The note lives in the process only: after a restart the first such turn goes to **General**, until a topic message arrives. Private chats, groups without topics and General itself send exactly as before. If a topic was deleted, Telegram refuses the send, one line is logged (`topic rejected, sent without one (…)`) and the reply is sent once more with no topic — under General, never lost. One session per bot is unchanged: topics share the group's session. The boot log says `topic replies on (last topic per chat)`.
+
 ## Tests
 
 ```bash

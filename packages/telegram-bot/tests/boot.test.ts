@@ -10,6 +10,7 @@ import { menuCommands } from '../src/commands.ts';
 import { MISSING_DSI_URL_LINE } from '../src/index.ts';
 import { BotsConfigError } from '@deepseek-insight/chat-bridge/bots-config.ts';
 import { bootIdentity, botNameFromArgv, pushCommandMenu, readTelegramSettings, resolveBotUsernames } from '../src/index.ts';
+import { createTopicNamer } from '../src/topic.ts';
 
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -55,9 +56,11 @@ describe('boot — no default DSI_URL, the stamp names the floor (ADR-0091 D3)',
 });
 
 describe('seam wiring (ADR-0097 D3/D5)', () => {
-	it('source gate — index.ts builds the out seam with createTelegramOut(ctx.api, chatId) and never names parse_mode', () => {
+	// Amended 2026-12-11 (ADR-0100 D5-R, the spec's ONE named exception): the pinned literal follows
+	// the new construction — the sender is also given the chat's topic reader and the dead-topic hook.
+	it('source gate — index.ts builds the out seam with createTelegramOut(ctx.api, chatId, console.error, topicMemory.reader(chatId), …) and never names parse_mode', () => {
 		const idx = readFileSync(join(pkgRoot, 'src/index.ts'), 'utf8');
-		expect(idx).toContain('createTelegramOut(ctx.api, chatId)');
+		expect(idx).toContain('createTelegramOut(ctx.api, chatId, console.error, topicMemory.reader(chatId), () => topicMemory.forget(chatId))');
 		expect(idx).not.toMatch(/parse_mode/);
 		expect(idx).not.toMatch(/\bBotOut\b/); // the hand-built seam is gone
 	});
@@ -76,6 +79,55 @@ describe('seam wiring (ADR-0097 D3/D5)', () => {
 			if (/\bapi\.sendPhoto\(|new InputFile\(/.test(text) && file !== 'telegram-out.ts') offenders.push(`${file} (media call)`);
 		}
 		expect(offenders).toEqual([]);
+	});
+
+	it('grep gate — message_thread_id is named in src/ only in telegram-out.ts (the send and photo options) and in index.ts\'s pre-existing toBotUpdate field and topic-name fetcher', () => {
+		const src = join(pkgRoot, 'src');
+		const offenders: string[] = [];
+		for (const file of readdirSync(src)) {
+			if (!/\.ts$/.test(file) || file === 'telegram-out.ts' || file === 'topic.ts') continue; // topic.ts: TopicFields/topicOf read the INCOMING flag (D5-T1)
+			const text = readFileSync(join(src, file), 'utf8');
+			let rest = text;
+			if (file === 'index.ts') {
+				const shaperAt = rest.indexOf('export function toBotUpdate(');
+				const fetcherAt = rest.indexOf('const topicName = createTopicNamer(');
+				expect(shaperAt).toBeGreaterThan(-1);
+				expect(fetcherAt).toBeGreaterThan(-1);
+				// the two allowed places, as line-filtered slices: everything OUTSIDE them must be clean
+				const allowed = (from: number, to: string): string[] => rest.slice(from, rest.indexOf(to, from)).split('\n').filter((l) => l.includes('message_thread_id'));
+				const allowedLines = [...allowed(shaperAt, 'export function telegramMediaLoader('), ...allowed(fetcherAt, "console.log('[telegram-bot] topic names on")];
+				expect(allowedLines).toHaveLength(3); // the shaper's type field + the fetcher's argument type + its value: nothing else
+				rest = rest.split('\n').filter((l) => !l.includes('message_thread_id')).join('\n');
+			}
+			if (/message_thread_id/.test(rest)) offenders.push(file);
+		}
+		expect(offenders).toEqual([]);
+		const sender = readFileSync(join(src, 'telegram-out.ts'), 'utf8');
+		expect(sender.match(/message_thread_id/g)).toHaveLength(1); // ONE namer of the option: the shared `option` helper, used by send and photo
+		expect(sender).not.toMatch(/editMessageText\([^)]*option/);
+	});
+
+	it('AC13 source gate — main() builds ONE topic memory and hands a reader to both the handler\'s sender and the watcher\'s makeOut (ADR-0100 D5-R3)', () => {
+		const idx = readFileSync(join(pkgRoot, 'src/index.ts'), 'utf8');
+		const mainAt = idx.indexOf('export async function main(');
+		const handlerAt = idx.indexOf("bot.on('message'");
+		expect(mainAt).toBeGreaterThan(-1);
+		expect(idx.match(/createTopicMemory\(/g)).toHaveLength(1); // one per process, never per chat or per update
+		const memoryAt = idx.indexOf('const topicMemory = createTopicMemory();');
+		expect(memoryAt).toBeGreaterThan(idx.indexOf('const bot = new Bot(settings.botToken);'));
+		expect(memoryAt).toBeLessThan(idx.indexOf('foreignTurnStrategy({')); // before the watcher builds its senders
+		expect(memoryAt).toBeLessThan(handlerAt);
+		const builds = idx.match(/createTelegramOut\([^\n]*/g) ?? [];
+		expect(builds).toHaveLength(2); // the handler and the watcher — nobody else builds a sender
+		for (const b of builds) expect(b).toContain('topicMemory.reader(chatId)');
+		expect(builds.some((b) => b.includes('ctx.api, chatId,'))).toBe(true); // the handler's
+		expect(builds.some((b) => b.includes('bot.api, chatId,'))).toBe(true); // the watcher's makeOut
+		expect(builds.every((b) => b.includes('topicMemory.forget(chatId)'))).toBe(true); // D5-R5: both can drop a dead topic
+		// the memory is written in exactly one place: the router seam, bound to THIS update's chat
+		expect(idx.match(/topicMemory\.set\(/g)).toHaveLength(1);
+		expect(idx).toContain('deps.rememberTopic = (topic) => topicMemory.set(chatId, topic);');
+		expect(idx.indexOf('deps.rememberTopic = ')).toBeGreaterThan(handlerAt);
+		expect(idx).toContain("console.log('[telegram-bot] topic replies on (last topic per chat)');");
 	});
 
 	it('ADR-0103 sentinel — index.ts (the orchestrator) never names playwright; reply-stream never imports the renderer or the seam', () => {
@@ -253,5 +305,54 @@ describe('resolveBotUsernames — who is who on Telegram (ADR-0100 D5)', () => {
 		const body = idx.slice(idx.indexOf('export async function resolveBotUsernames'), idx.indexOf('/** Boot: clear error line'));
 		expect(body.match(/try \{/g)).toHaveLength(1);
 		expect(body).toContain('} catch {');
+	});
+});
+
+// ADR-0100 D5, amendment 2026-12-11 — the topic-name seam is built in main() and handed to the router from there.
+describe('the topic-name seam (ADR-0100 D5-T3, amendment 2026-12-11)', () => {
+	const src = join(pkgRoot, 'src');
+	const idx = readFileSync(join(src, 'index.ts'), 'utf8');
+	const mainAt = idx.indexOf('export async function main(');
+	const handlerAt = idx.indexOf("bot.on('message'");
+	const topicsAt = idx.indexOf('createTopicNamer(');
+
+	it('source gate — index.ts builds the seam through createTopicNamer, once, inside main() after new Bot( and before the handler', () => {
+		expect(mainAt).toBeGreaterThan(-1);
+		expect(idx.match(/createTopicNamer\(/g)).toHaveLength(1);
+		expect(topicsAt).toBeGreaterThan(idx.indexOf('const bot = new Bot(settings.botToken);'));
+		expect(topicsAt).toBeGreaterThan(mainAt);
+		expect(topicsAt).toBeLessThan(handlerAt);
+	});
+
+	it('grep gate — getForumTopicInfo / api.telegram.org / fetch( live in src/ only in index.ts: the fetcher in main() and the file download; topic.ts names none of them', () => {
+		const offenders: string[] = [];
+		for (const file of readdirSync(src)) {
+			const text = readFileSync(join(src, file), 'utf8');
+			if (/getForumTopicInfo|api\.telegram\.org|\bfetch\(/.test(text) && file !== 'index.ts') offenders.push(file);
+		}
+		expect(offenders).toEqual([]);
+		expect(idx.match(/\.getForumTopicInfo\(/g)).toHaveLength(1); // exactly one call (prose may name the method)
+		expect(idx.indexOf('.getForumTopicInfo(')).toBeGreaterThan(mainAt); // the fetcher is inside main()
+		expect(idx.indexOf('.getForumTopicInfo(')).toBeLessThan(handlerAt);
+		expect(idx).toMatch(/\(bot\.api\.raw as unknown as \{ getForumTopicInfo\(/); // through grammY's raw api, untyped
+		expect(idx.match(/bot\.api\.raw/g)).toHaveLength(1); // the only raw call in the package
+	});
+
+	it('source gate — the fetcher passes chat and thread and returns the raw name; the namer, not the fetcher, decides what a name is', () => {
+		const fetcher = idx.slice(topicsAt, idx.indexOf("console.log('[telegram-bot] topic names on"));
+		expect(fetcher).toContain('async (chatId, threadId) =>');
+		expect(fetcher).toContain('chat_id: chatId');
+		expect(fetcher).toContain('message_thread_id: threadId');
+		expect(fetcher).toContain('return info?.name;');
+		expect(fetcher).not.toMatch(/typeof|catch/); // no second best-effort layer: createTopicNamer owns the failure
+		// …so a non-string or missing name is "no name", a string is kept — pinned on the namer with the same shape
+		const namer = createTopicNamer(async () => ({ name: 42 }));
+		return expect(namer(-100, 77)).resolves.toBeUndefined();
+	});
+
+	it('the handler passes topicName into deps, and boot logs one line saying so', () => {
+		const depsLine = idx.slice(idx.indexOf('const deps: BotDeps = {', handlerAt), idx.indexOf('\n', idx.indexOf('const deps: BotDeps = {', handlerAt)));
+		expect(depsLine).toBe('const deps: BotDeps = { settings, client, map, save, chatId, out, load, ownership, ...(group === undefined ? {} : { group }), topicName };');
+		expect(idx).toContain("console.log('[telegram-bot] topic names on (getForumTopicInfo, best-effort)');");
 	});
 });

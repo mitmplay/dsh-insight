@@ -6,6 +6,8 @@ import { describe, expect, it, vi, type Mock } from 'vitest';
 import type { ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
 import { DsiClientError, type DsiClient } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { createTurnOwnership, foreignTurnStrategy, mappedSessions, routeUpdate, type BotDeps } from '../src/index.ts';
+import { createTopicMemory } from '../src/topic.ts';
+import { createTelegramOut, type TelegramOutApi } from '../src/telegram-out.ts';
 import type { TelegramOut } from '../src/reply-stream.ts';
 
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -209,6 +211,81 @@ describe('foreignTurnStrategy — a foreign turn goes to every chat mapped to it
 		expect(edited).toEqual(['the peer answer']);
 		expect(h.sent).toEqual(['…']); // one placeholder → one post
 		for (const t of [...edited, ...h.sent]) expect(t).not.toContain('secret');
+	});
+});
+
+describe('the return address for a foreign turn (ADR-0100 D5-R, amendment 2026-12-11)', () => {
+	/** The Telegram api as a recorder: every call's full argument list. */
+	function recordingApi() {
+		return {
+			sendMessage: vi.fn(async (..._args: unknown[]) => ({ message_id: 1 })),
+			editMessageText: vi.fn(async (..._args: unknown[]) => true),
+			sendPhoto: vi.fn(async (..._args: unknown[]) => ({ message_id: 2 }))
+		};
+	}
+	/** `makeOut` built the way main() builds it: the sender with THIS chat's reader from the one memory. */
+	function makeOutLikeMain(api: TelegramOutApi, memory: ReturnType<typeof createTopicMemory>) {
+		return (chatId: number): TelegramOut => createTelegramOut(api, chatId, vi.fn(), memory.reader(chatId), () => memory.forget(chatId));
+	}
+
+	it('AC12 — a foreign turn on a session mapped to a chat that last wrote in topic 46: the outgoing send and photo carry message_thread_id: 46', async () => {
+		const h = harness({ chats: [[GROUP, SESSION]] });
+		const memory = createTopicMemory();
+		memory.set(GROUP, { threadId: 46 });
+		const api = recordingApi();
+		const stream = vi.fn(async (o: { out: TelegramOut }) => {
+			const sent = await o.out.sendMessage('the peer answer');
+			await o.out.editMessage(sent.messageId, 'the peer answer, final');
+			await o.out.sendPhoto(new Uint8Array([1]));
+			return { messageId: sent.messageId, chunks: [], diagrams: [] };
+		});
+		await foreignTurnStrategy({ client: h.client, map: h.map, stream, makeOut: makeOutLikeMain(api, memory) })(SESSION);
+		expect(api.sendMessage.mock.calls).toEqual([[GROUP, 'the peer answer', { message_thread_id: 46 }]]);
+		expect(api.sendPhoto.mock.calls[0]!.slice(0, 1).concat(api.sendPhoto.mock.calls[0]!.slice(2))).toEqual([GROUP, { message_thread_id: 46 }]);
+		expect(api.editMessageText.mock.calls).toEqual([[GROUP, 1, 'the peer answer, final']]); // the edit finds the topic already there
+	});
+
+	it('a chat that never wrote in a topic gets the foreign turn with a chat id only (today\'s call)', async () => {
+		const h = harness({ chats: [[GROUP, SESSION]] });
+		const api = recordingApi();
+		const stream = vi.fn(async (o: { out: TelegramOut }) => {
+			await o.out.sendMessage('the peer answer');
+			return { messageId: 1, chunks: [], diagrams: [] };
+		});
+		await foreignTurnStrategy({ client: h.client, map: h.map, stream, makeOut: makeOutLikeMain(api, createTopicMemory()) })(SESSION);
+		expect(api.sendMessage.mock.calls).toEqual([[GROUP, 'the peer answer']]);
+	});
+
+	it('two chats on one session, each with its own remembered topic: each send goes to its own', async () => {
+		const h = harness({ chats: [[GROUP, SESSION], [OTHER, SESSION]] });
+		const memory = createTopicMemory();
+		memory.set(GROUP, { threadId: 46 });
+		const api = recordingApi();
+		const stream = vi.fn(async (o: { out: TelegramOut }) => {
+			await o.out.sendMessage('the peer answer');
+			return { messageId: 1, chunks: [], diagrams: [] };
+		});
+		await foreignTurnStrategy({ client: h.client, map: h.map, stream, makeOut: makeOutLikeMain(api, memory) })(SESSION);
+		expect(api.sendMessage.mock.calls.map((c) => [c[0], c[2]])).toEqual([[GROUP, { message_thread_id: 46 }], [OTHER, undefined]]);
+	});
+
+	it('a dead topic on a foreign turn: one log line, the turn is resent with no thread, and the chat is forgotten', async () => {
+		const h = harness({ chats: [[GROUP, SESSION]] });
+		const memory = createTopicMemory();
+		memory.set(GROUP, { threadId: 46 });
+		const api = recordingApi();
+		api.sendMessage.mockRejectedValueOnce(Object.assign(new Error('Bad Request'), { error_code: 400, description: 'Bad Request: message thread not found' }));
+		const log = vi.fn();
+		const stream = vi.fn(async (o: { out: TelegramOut }) => {
+			await o.out.sendMessage('the peer answer');
+			return { messageId: 1, chunks: [], diagrams: [] };
+		});
+		const strategy = foreignTurnStrategy({ client: h.client, map: h.map, stream, log, makeOut: (chatId) => createTelegramOut(api, chatId, log, memory.reader(chatId), () => memory.forget(chatId)) });
+		await strategy(SESSION);
+		expect(api.sendMessage.mock.calls).toEqual([[GROUP, 'the peer answer', { message_thread_id: 46 }], [GROUP, 'the peer answer']]);
+		expect(log).toHaveBeenCalledTimes(1);
+		expect(String(log.mock.calls[0]![0])).toMatch(/^\[telegram-bot\] topic rejected, sent without one \(Bad Request: message thread not found\)$/);
+		expect(memory.reader(GROUP)()).toBeUndefined();
 	});
 });
 

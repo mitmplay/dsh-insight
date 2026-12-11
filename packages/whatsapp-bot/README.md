@@ -21,7 +21,7 @@ A floor runs **up to seven WhatsApp bots, one per number** (ADR-0105 *The Second
 ```yaml
 whatsapp:
   allowJids: ["628123456789"]       # your WhatsApp number — country code first, no "+" needed
-  allowGroups: false                  # true = also answer inside a group when someone @mentions you
+  allowGroups: false                  # true = also answer inside a group when someone @mentions you — by either of its names (ADR-0112)
   agentPreset: bot-ops                # optional: the blueprint its sessions are built from (ADR-0104 D3); absent: bot-std (ADR-0108 D2)
 telegram:
   token: "<random 48-hex secret>"    # the password the bot uses to talk to DSI — SHARED with the Telegram door
@@ -91,7 +91,7 @@ The npm tarball ships **compiled JavaScript in `dist/`**, with the shared bridge
 
 The table is **pinned by test** to `src/commands.ts` (`COMMANDS`), the one list the router and the `unknown command` hint read; `/N` is one row (`/1`). There is no menu to declare — WhatsApp has none. Bare `/skill-name` is not a skill invocation here; the door is `/skills <name>` (ADR-0092 D4). A slash word that is not a command is never a prompt.
 
-Photos ride inline as `prompt.images[]` (the agent sees them). Documents, audio and video are landed by DSI under `<workspace>/.telegram-inbox/<ts>/<name>` — the file route has one inbox for both doors (ADR-0098 D7 / R3) — and the path is prepended to the prompt as `Attached files:`. The 20 MB cap applies; a larger file is noted in the prompt, not downloaded. In a group the bot answers only when `allowGroups: true`, it is @mentioned, and the sender is allow-listed.
+Photos ride inline as `prompt.images[]` (the agent sees them). Documents, audio and video are landed by DSI under `<workspace>/.telegram-inbox/<ts>/<name>` — the file route has one inbox for both doors (ADR-0098 D7 / R3) — and the path is prepended to the prompt as `Attached files:`. The 20 MB cap applies; a larger file is noted in the prompt, not downloaded. In a group the bot answers only when `allowGroups: true`, it is @mentioned, and the sender is allow-listed. A mention counts by **either of the bot's names** — its phone-number identity, or its LID (the handle a group lists it under; ADR-0112) — compared by identity number. A group message the bot refuses is **written to the log, never to the chat**: one line, `[whatsapp-bot] group message ignored — <groups off | not mentioned | sender not allowed> (chat <chatId>, sender <sender>)`. At boot the bot prints both names: `group names: me <phone identity>, lid <lid or unknown>`.
 
 ## Tests
 

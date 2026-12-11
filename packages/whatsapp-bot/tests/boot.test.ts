@@ -343,3 +343,53 @@ describe('--logout — log the device out, let the logged-out branch move the fo
 		expect(h.check(60_000)).toBe(false);
 	});
 });
+
+// ─── ADR-0112 The Second Name — W1 1.2-T: the adapter keeps the second name, and prints both ────
+import { readdirSync } from 'node:fs'; // the BC-4 gate reads every source file (appended import; the cases above are unedited)
+describe('boot source gates — ADR-0112 The Second Name (W1 1.2-T)', () => {
+	const src = readFileSync(join(pkgRoot, 'src/index.ts'), 'utf8');
+
+	it('AC10 — source: the creds.update handler keeps me.lid as meLid BEFORE saveCreds, and connect() seeds meLid from state.creds before the socket (ADR-0112 D2)', () => {
+		const handler = /sock\.ev\.on\('creds\.update', \(update\) => \{([\s\S]*?)\n\t\t\}\);/.exec(src);
+		expect(handler, 'the creds.update handler is a block that receives the update').not.toBeNull();
+		const body = handler![1]!;
+		expect(body).toContain("const lid = update?.me?.lid;");
+		expect(body).toMatch(/if \(typeof lid === 'string' && lid\.length > 0\) meLid = lid;/); // a non-string never overwrites a known name
+		expect(body.indexOf('meLid = lid;')).toBeLessThan(body.indexOf('saveCreds()'));
+		expect(src).toContain('meLid = state.creds.me?.lid ?? meLid;');
+		const connect = src.slice(src.indexOf('const connect = async (): Promise<void> => {'));
+		expect(connect.indexOf('meLid = state.creds.me?.lid ?? meLid;')).toBeGreaterThan(-1);
+		expect(connect.indexOf('meLid = state.creds.me?.lid ?? meLid;')).toBeLessThan(connect.indexOf('const sock = makeWASocket({')); // seeded before every socket, reconnects included
+	});
+
+	it('AC11 — source: at connection open, after the paired-as line, ONE line names both: group names: me <phone identity>, lid <lid or unknown> (ADR-0112 D6)', () => {
+		const open = src.indexOf("if (u.connection === 'open' && sock.user?.id) {");
+		expect(open).toBeGreaterThan(-1);
+		const block = src.slice(open, src.indexOf("sock.ev.on('messages.upsert'", open)); // the open branch, up to the next handler
+		const lines = block.split('\n').filter((l) => l.includes('log('));
+		expect(lines).toHaveLength(2);
+		expect(lines[0]).toContain("log(LOG_PREFIX + ' paired as ' + me);");
+		expect(lines[1]).toContain("log(LOG_PREFIX + ' group names: me ' + me + ', lid ' + (meLid ?? 'unknown'));"); // D5: lid unknown, and the gate is phone-identity only
+	});
+
+	it('AC12 — source: the inbound log line prints participantAlt, in the same parenthesised style as remoteJidAlt', () => {
+		const line = src.split('\n').find((l) => l.includes('message from '));
+		expect(line, 'one inbound log line').toBeDefined();
+		expect(line).toContain("${keyAlts.remoteJidAlt ? ' (' + keyAlts.remoteJidAlt + ')' : ''}");
+		expect(line).toContain("${keyAlts.participantAlt ? ' (' + keyAlts.participantAlt + ')' : ''}");
+		expect(src).toContain('const keyAlts = m.key as { remoteJidAlt?: string; participantAlt?: string };');
+	});
+
+	it('BC-4 (D3) — no mention is compared as an exact string any more: `.includes(deps.me` is gone from src/, and the gate calls isMentioned; meLid reaches the router beside me', () => {
+		const srcDir = join(pkgRoot, 'src');
+		for (const f of readdirSync(srcDir)) {
+			if (!f.endsWith('.ts')) continue;
+			expect(readFileSync(join(srcDir, f), 'utf8'), f).not.toContain('.includes(deps.me');
+		}
+		expect(src).toContain('!isMentioned(msg.mentions, deps.me, deps.meLid)');
+		expect(src).toMatch(/export function isMentioned\(mentions: readonly string\[\] \| undefined, me: string \| undefined, meLid: string \| undefined\): boolean/);
+		expect(src).toMatch(/\n\tmeLid\?: string \| undefined;/); // the seam on BotDeps
+		expect(src).toMatch(/\n\tlet meLid: string \| undefined;/); // and the adapter's own home for it, beside me
+		expect(src).toContain('export async function routeUpdate'); // the router is still where it was — no Baileys import inside it (BC-9)
+	});
+});
