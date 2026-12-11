@@ -91,6 +91,7 @@ describe('boot — one clear line, exit 1, no crash loop (W2 2.5-T)', () => {
 	});
 });
 
+
 describe('baileys logger — Baileys\' own lines through OUR log, never pino JSON on stdout', () => {
 	it('default warn: trace/debug/info are swallowed; warn and error reach the log with the baileys prefix', () => {
 		const log = vi.fn();
@@ -429,7 +430,7 @@ describe('boot — the shared inbox (ADR-0113): the boot line, and the one place
 		expect(router.indexOf("first.name === '/id'")).toBeLessThan(disabledAt); // /id answers before every gate (D5)
 		// the group branch is not edited: it still ends on its own line, and `group` never reaches the gate
 		expect(router).toContain('group message ignored — ${reason} (chat ${deps.chatId}, sender ${sender})');
-		expect(router).toContain('const gate = group ? undefined : privateGate(deps.settings, gateInput);');
+		expect(router).toContain('const gate = group ? undefined : privateGate(deps.settings, gateInput, isMentioned(msg.mentions, deps.me, deps.meLid));');
 	});
 
 	it('the module map after the wave: privateGate lives in private-gate.ts and index.ts only; whatsapp-out.ts is still the ONLY sender; the gate is asked nowhere else', () => {
@@ -443,3 +444,35 @@ describe('boot — the shared inbox (ADR-0113): the boot line, and the one place
 	});
 });
 
+// ─── ADR-0114 The Chip Is an Address — the adapter calls the reader (1.3-T) ──
+describe('the messages.upsert handler — one reader opens every box (ADR-0114 D1, AC36)', () => {
+	it('the handler calls readEnvelope and no longer reads extendedTextMessage?.contextInfo itself — source pin', () => {
+		const src = readFileSync(join(pkgRoot, 'src/index.ts'), 'utf8');
+		const handler = src.slice(src.indexOf("sock.ev.on('messages.upsert'"));
+		expect(handler.length).toBeGreaterThan(0);
+		expect(handler).toContain('readEnvelope(m.message)');
+		expect(handler).not.toContain('extendedTextMessage?.contextInfo');
+		expect(src).toContain("import { readEnvelope } from './envelope.ts';");
+		expect(src.match(/readEnvelope\(/g)).toHaveLength(1); // ONE call site (the import line has no parenthesis)
+	});
+});
+
+// ─── ADR-0115 The CRID Tag — the adapter names the bot and tags its log line (1.2-T) ──
+describe('the messages.upsert handler — the bot signs its prompts (ADR-0115 D3, D4)', () => {
+	const src = readFileSync(join(pkgRoot, 'src/index.ts'), 'utf8');
+
+	it('AC18 — the adapter passes its own name into the deps, and the funnel is the ONE place the line is added', () => {
+		const handler = src.slice(src.indexOf("sock.ev.on('messages.upsert'"));
+		expect(handler).toContain('botName,');
+		expect(src).toContain("import { cridLine, cridTag, withCridLine } from './crid.ts';");
+		expect(src.match(/cridLine\(/g)).toHaveLength(1); // ONE call site: promptAndTurn
+		expect(src).toContain("cridLine({ id: msg.key.id, botName: deps.botName, group: isGroupJid(msg.key.remoteJid ?? '') })");
+	});
+
+	it('AC19 — the message-from log line carries the same id, built by cridTag — never written by hand', () => {
+		expect(src).toContain('const cridSuffix = cridTag(m.key.id);');
+		const line = src.split('\n').find((l) => l.includes('LOG_PREFIX} message from'));
+		expect(line).toContain("${cridSuffix.length > 0 ? ' ' + cridSuffix : ''}");
+		expect(src).not.toMatch(/\[crid:/); // the bracket tag is spelled in crid.ts only
+	});
+});

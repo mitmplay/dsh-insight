@@ -28,8 +28,10 @@ import { composePrompt, landFiles, readInboundMedia, shapeInbound, type MediaDow
 import { renderWhatsAppChunks } from './markdown-whatsapp.ts';
 import type { PresenceHandle } from './presence.ts';
 import { createWhatsAppOut, type WhatsAppOut } from './whatsapp-out.ts';
+import { readEnvelope } from './envelope.ts';
+import { cridLine, cridTag, withCridLine } from './crid.ts';
 import { classify, parseNewArg, unknownCommandHint } from './commands.ts';
-import { DEFAULT_WAKEUP, privateGate, type PrivateMessageMode } from './private-gate.ts';
+import { DEFAULT_WAKEUP, privateGate, splitWake, type PrivateMessageMode } from './private-gate.ts';
 import { onQr } from './qr.ts';
 import { startComposing } from './presence.ts';
 
@@ -241,6 +243,8 @@ export interface BotDeps {
 	me: string | undefined;
 	/** This account's LID as the pairing file's `creds.me.lid` writes it (device suffix allowed) — the second name a group mention may carry (ADR-0112 D2); undefined until it is known (D5). */
 	meLid?: string | undefined;
+	/** The bot's own name, the `--bot` it started with (ADR-0105 D3) — the name on the crid line (ADR-0115 D4). Absent → a prompt is sent without the line. */
+	botName?: string | undefined;
 	/** Starts the composing presence for a turn; the router stops it when the turn ends (ADR-0098 D4). */
 	startPresence?: () => PresenceHandle;
 	/** Seam for tests; defaults to chat-bridge's runTurn. */
@@ -326,9 +330,13 @@ const quote = (msg: WaMessage) => ({ key: msg.key, ...(msg.message ? { message: 
 async function promptAndTurn(deps: BotDeps, msg: WaMessage, sessionId: string, input: Parameters<DsiClient['prompt']>[1]): Promise<RouteResult> {
 	// ADR-0106 D1: a receipt is not a start. The baseline is the ledger's position BEFORE the
 	// prompt, so the turn loop reads only what this prompt causes — never an earlier answer.
+	// ADR-0115 D3: the ONE place the line is added. Every path that reaches this funnel — a text, media, a skill launch, and the
+	// retry below — carries it, once. A router with no name (D4) or a key with no usable id gets the text exactly as before.
+	const crid = cridLine({ id: msg.key.id, botName: deps.botName, group: isGroupJid(msg.key.remoteJid ?? '') });
+	const tagged = withCridLine(input.text, crid);
 	let since = (await deps.client.events(sessionId, LEDGER_HEAD)).lastSeq;
 	try {
-		await deps.client.prompt(sessionId, input);
+		await deps.client.prompt(sessionId, { ...input, text: tagged });
 	} catch (err) {
 		// ADR-0110 D4: busy means busy — only the host's `session/agent-busy` says so; anything else is re-thrown.
 		if (classifyPromptError(err)?.kind === 'busy') {
@@ -344,7 +352,9 @@ async function promptAndTurn(deps: BotDeps, msg: WaMessage, sessionId: string, i
 		const line = noImagesLine(landed.length, images.length);
 		await replyText(deps, msg, line);
 		if (landed.length === 0 && input.text.trim().length === 0) return { action: 'reply', text: line }; // an empty retry is not sent
-		const retry = { text: withLandedPaths(input.text, landed) + '\n\n' + line };
+		// withLandedPaths puts its Attached files block ABOVE the text it is given, so the line is added after it: on the retry too
+		// the crid line is the FIRST line (ADR-0115 D1), exactly once (BC-9). Built from the original text — `tagged` already has the line.
+		const retry = { text: withCridLine(withLandedPaths(input.text, landed) + '\n\n' + line, crid) };
 		// ADR-0106 D1: the retry is a new start — the baseline is re-read BEFORE it is watched.
 		since = (await deps.client.events(sessionId, LEDGER_HEAD)).lastSeq;
 		try {
@@ -476,7 +486,9 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 	// ADR-0113 D7: the wake test reads text — the message's own, or a media item's caption when the message has none.
 	const hadText = text.length > 0; // a caption-only message contributes its caption once, as before
 	const gateInput = hadText ? text : media.map((m) => m.caption ?? '').filter((c) => c.length > 0).join('\n');
-	const gate = group ? undefined : privateGate(deps.settings, gateInput); // the one place the rule is asked (ADR-0113 D9)
+	// ADR-0114 D3–D5: the gate is told whether the list names this bot — the half of the chip test the gate cannot make itself.
+	// The input is the text or, when there is none, the caption: the chip rule is the same for both.
+	const gate = group ? undefined : privateGate(deps.settings, gateInput, isMentioned(msg.mentions, deps.me, deps.meLid)); // the one place the rule is asked (ADR-0113 D9)
 	if (gate?.verdict === 'disabled') {
 		// ADR-0113 D5 (amendment 2026-12-11a b): `disabled` silences EVERY private chat, strangers included — so it
 		// is asked before the allow-list. D6: one log line, and the chat stays silent.
@@ -501,8 +513,11 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 		return { action: 'ignored' };
 	}
 	// ADR-0113 D4: the wake word is addressing, not content — the stripped body is the text from here on.
-	const body = gate?.verdict === 'admit' ? gate.text : gateInput;
-	const wakeStripped = gate?.verdict === 'admit' && body !== gateInput;
+	// ADR-0114 amendment (2026-12-11b): in a GROUP too the chips at the front are the address line. The gate above has just
+	// confirmed this bot is named, so the run of leading `@`-words is removed here — `@Bot /new --coder` is the command, not a prompt.
+	const groupChips = group ? splitWake(gateInput, '@') : { wakes: false, body: gateInput };
+	const body = gate?.verdict === 'admit' ? gate.text : groupChips.wakes ? groupChips.body : gateInput;
+	const wakeStripped = body !== gateInput; // a stripped wake word, a stripped chip, or a stripped group address line
 	if (wakeStripped) text = body;
 
 	const { client, map } = deps;
@@ -927,14 +942,14 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 		sock.ev.on('messages.upsert', (batch) => {
 			if (logoutRun || batch.type !== 'notify') return; // a --logout run handles no message (ADR-0105 D5)
 			for (const m of batch.messages) {
-				const content = m.message as { conversation?: string; extendedTextMessage?: { text?: string; contextInfo?: { mentionedJid?: string[] } } } | undefined;
-				const text = content?.conversation ?? content?.extendedTextMessage?.text ?? '';
-				const mentions = content?.extendedTextMessage?.contextInfo?.mentionedJid;
-				const msg: WaMessage = { key: m.key, text, ...(mentions ? { mentions } : {}), ...(m.message ? { message: m.message as unknown as Record<string, unknown> } : {}), full: m as unknown as Record<string, unknown> };
+				// ADR-0114 D1: one reader opens every box — the words from the text box, the addressed list from whichever box carries it.
+				const { text, mentions } = readEnvelope(m.message);
+				const msg: WaMessage = { key: m.key, text, ...(mentions.length > 0 ? { mentions } : {}), ...(m.message ? { message: m.message as unknown as Record<string, unknown> } : {}), full: m as unknown as Record<string, unknown> };
 
 				const chatId = m.key.remoteJid ?? '';
 				const keyAlts = m.key as { remoteJidAlt?: string; participantAlt?: string };
-				log(`${LOG_PREFIX} message from ${m.key.participant ?? chatId}${keyAlts.remoteJidAlt ? ' (' + keyAlts.remoteJidAlt + ')' : ''}${keyAlts.participantAlt ? ' (' + keyAlts.participantAlt + ')' : ''}${m.key.fromMe ? ' (fromMe)' : ''}: ${text.length > 0 ? JSON.stringify(text.slice(0, 60)) : '(media)'}`); // ADR-0112: the sender's second handle, so the log says which name the allow-list met
+				const cridSuffix = cridTag(m.key.id); // ADR-0115 D2: the same id the prompt's line carries
+				log(`${LOG_PREFIX} message from ${m.key.participant ?? chatId}${keyAlts.remoteJidAlt ? ' (' + keyAlts.remoteJidAlt + ')' : ''}${keyAlts.participantAlt ? ' (' + keyAlts.participantAlt + ')' : ''}${m.key.fromMe ? ' (fromMe)' : ''}: ${text.length > 0 ? JSON.stringify(text.slice(0, 60)) : '(media)'}${cridSuffix.length > 0 ? ' ' + cridSuffix : ''}`); // ADR-0112: the sender's second handle, so the log says which name the allow-list met; ADR-0115: and the message's id
 				const out = createWhatsAppOut(sock, chatId, log);
 				const deps: BotDeps = {
 					settings: botSettings,
@@ -944,6 +959,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 					chatId,
 					me,
 					meLid,
+					botName,
 					out,
 					startPresence: () => startComposing((type, jid) => sock.sendPresenceUpdate(type, jid), chatId, { log }),
 					log,

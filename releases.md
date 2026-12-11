@@ -1,3 +1,26 @@
+## 0.19.10
+
+Bumped from 0.19.9 — a WhatsApp contact-list mention is an address: it is read from a photo as from a text, and `@Bot /new --coder` runs on every bot; every bot prompt says which message caused it.
+
+### Features
+- **Every WhatsApp bot prompt says where it came from** (ADR-0115 The CRID Tag, `d9eeeeed`) — a prompt forwarded by a bot begins with `[crid:<id>] via WhatsApp · <bot> · <group | private>`, and the `message from` log line carries the same id, so a prompt from a chat and one typed in the Web GUI are told apart and every answer traces to its cause. Ships in whatsapp-bot 0.7.0.
+
+### Bug fixes
+- **A tagged photo in a WhatsApp group was ignored as `not mentioned`** (ADR-0114 D1, `8a904c4e`) — the bot read the addressed list from the text box only; one reader now opens every box (`src/envelope.ts`). Pinned by AC1–AC10 of `tests/envelope.test.ts` and AC21–AC27 of `tests/router.test.ts`. Ships in whatsapp-bot 0.7.0.
+- **`@Bot /new --coder` with a real chip reached the model as text on an `allow` bot** (ADR-0114 D2–D5, `8a904c4e`) — a chip of this bot at the front of a private message is now an address in `allow` and `mention` alike, and is stripped. Pinned by AC11–AC20 and AC28–AC35.
+- **Two chips in front of a command left the second one in place** (ADR-0114 D4 amended, `1655b6e2`) — the whole run of leading `@`-words is removed.
+- **In a group the chip stayed in front of the command** (ADR-0114 amendment 2026-12-11b, `287a9c7f`) — the strip now runs on the group path too; the group gate's three questions are unchanged.
+
+### Notes
+- The evidence: `dev/kb/rca/2026-12/2026-12-11 - RCA — The Chip the Router Never Read` (one root for both bugs: an address was believed to be text in the text box).
+- ADR-0114 and ADR-0115 are Accepted by the operator after a phone proof (`32d135b9`, `bacfe645`); ADR-0112 and ADR-0113 carry dated pointers.
+- The spec folders `dev/specs/2026-12/2026-12-11 - The Chip Is an Address` and `… - The CRID Tag` carry the PRDs, the tasks and the completion notes.
+- The `dsi-whatsapp` skill names the chip rule in all three copies (`0a0ee1d4`, `82161254`); README and KB `whatsapp-bridge.md` state it (`2188841d`, `5aee3618`).
+- whatsapp-bot tests: 284 → 355 passed (19 → 21 files).
+
+### Sub-packages
+- whatsapp-bot 0.6.0 → 0.7.0 — the chip is an address, read from every envelope and stripped in every private mode and in a group; the CRID tag on every bot prompt (installed by `--wa`, unpinned)
+
 ## 0.19.9
 
 Bumped from 0.19.8 — one WhatsApp number is both a person and a bot: a private message wakes the bot only when it starts with the wake word.

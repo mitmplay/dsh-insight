@@ -100,3 +100,97 @@ describe('private-gate.ts — the source gate (ADR-0113 D9, AC21)', () => {
 		expect(src).not.toMatch(/[Bb]aileys/);
 	});
 });
+// ─── ADR-0114 The Chip Is an Address — a chip of this bot in the first word is an address in allow and mention alike (1.2-T) ──
+describe('private-gate — the chip rule (ADR-0114 D2–D5): both halves, the first word removed by position', () => {
+	it('AC11 — allow, addressed, @999 /new --coder → admit with /new --coder', () => {
+		expect(privateGate(mode('allow'), '@999 /new --coder', true)).toEqual({ verdict: 'admit', text: '/new --coder' });
+	});
+
+	it('AC12 — allow, addressed, @999 alone → admit with the text as written (nothing follows the chip)', () => {
+		expect(privateGate(mode('allow'), '@999', true)).toEqual({ verdict: 'admit', text: '@999' });
+	});
+
+	it('AC13 — allow, NOT addressed, the same text → admit as written (today)', () => {
+		expect(privateGate(mode('allow'), '@999 /new --coder')).toEqual({ verdict: 'admit', text: '@999 /new --coder' });
+		expect(privateGate(mode('allow'), '@999 /new --coder', false)).toEqual({ verdict: 'admit', text: '@999 /new --coder' });
+	});
+
+	it('AC14 — allow, addressed, but the chip is not first → admit as written', () => {
+		expect(privateGate(mode('allow'), 'ask @999 tomorrow', true)).toEqual({ verdict: 'admit', text: 'ask @999 tomorrow' });
+	});
+
+	it('AC15 — allow, addressed, a text that does not start with @ → as written', () => {
+		expect(privateGate(mode('allow'), 'woi', true)).toEqual({ verdict: 'admit', text: 'woi' });
+		expect(privateGate(mode('allow'), '@ woi', true)).toEqual({ verdict: 'admit', text: '@ woi' }); // a lone at sign is not a chip
+	});
+
+	it('AC16 — mention, addressed, wakeupBot !: @999 woi → admit with woi (the chip is an address whatever the wake character, D5)', () => {
+		expect(privateGate(mode('mention', '!'), '@999 woi', true)).toEqual({ verdict: 'admit', text: 'woi' });
+	});
+
+	it('AC17 — mention, addressed, woi with no chip first → no-wake (the typed wake rule, unchanged)', () => {
+		expect(privateGate(mode('mention'), 'woi', true)).toEqual({ verdict: 'no-wake' });
+		expect(privateGate(mode('mention', '!'), '@999 woi')).toEqual({ verdict: 'no-wake' }); // not addressed: the chip rule does not apply
+	});
+
+	it('AC18 — disabled, addressed → disabled: the list changes nothing', () => {
+		expect(privateGate(mode('disabled'), '@999 /new --coder', true)).toEqual({ verdict: 'disabled' });
+	});
+
+	it('AC19 — the chip test on a trimmed input with a multi-line body: only the first word goes', () => {
+		expect(privateGate(mode('allow'), '  @999 woi', true)).toEqual({ verdict: 'admit', text: '  @999 woi' }); // leading spaces: the router trims before the gate
+		expect(privateGate(mode('allow'), '@999\nline one\nline two', true)).toEqual({ verdict: 'admit', text: 'line one\nline two' });
+		expect(privateGate(mode('mention'), '@999\t/status', true)).toEqual({ verdict: 'admit', text: '/status' });
+	});
+});
+
+describe('private-gate.ts — the source gate of the chip rule (ADR-0114 D4)', () => {
+	const src = readFileSync(new URL('../src/private-gate.ts', import.meta.url), 'utf8');
+
+	it('AC20 — splitWake(text, \'@\') is the only strip: the source never searches the text with a replace call', () => {
+		expect(src).toContain("splitWake(text, '@')");
+		expect(src).not.toMatch(/\.replace\s*\(/);
+		expect(src).not.toMatch(/import\b/); // still pure (ADR-0113 D9, kept)
+	});
+});
+// ─── ADR-0114 amendment — several chips are one address line (A1-T) ──
+describe('private-gate — the whole run of leading chips is the address line (ADR-0114 D4, amendment 2026-12-11)', () => {
+	it('AC37 — allow, addressed, @999 @888 /new --coder → admit with /new --coder (every leading chip goes)', () => {
+		expect(privateGate(mode('allow'), '@999 @888 /new --coder', true)).toEqual({ verdict: 'admit', text: '/new --coder' });
+	});
+
+	it('AC38 — allow, addressed, a message that is only chips → admit as written', () => {
+		expect(privateGate(mode('allow'), '@999 @888', true)).toEqual({ verdict: 'admit', text: '@999 @888' });
+		expect(privateGate(mode('allow'), '@999 @888 @777', true)).toEqual({ verdict: 'admit', text: '@999 @888 @777' });
+	});
+
+	it('AC39 — allow, addressed, a chip that is not at the front → as written', () => {
+		expect(privateGate(mode('allow'), 'ask @999 @888 tomorrow', true)).toEqual({ verdict: 'admit', text: 'ask @999 @888 tomorrow' });
+	});
+
+	it('AC40 — mention, typed double prefix (no list needed): @Widi @Boss woi → woi; @Widi @Boss /status → /status', () => {
+		expect(privateGate(mode('mention'), '@Widi @Boss woi')).toEqual({ verdict: 'admit', text: 'woi' });
+		expect(privateGate(mode('mention'), '@Widi @Boss /status')).toEqual({ verdict: 'admit', text: '/status' });
+		expect(privateGate(mode('mention', '!'), '!Widi !!Boss woi')).toEqual({ verdict: 'admit', text: 'woi' }); // a non-wake leading word stops the run
+	});
+
+	it('AC41 — three chips, then a multi-line body: only the address line goes', () => {
+		expect(privateGate(mode('mention'), '@a @b @c\nline one\nline two')).toEqual({ verdict: 'admit', text: 'line one\nline two' });
+		expect(privateGate(mode('allow'), '@999  @888   woi', true)).toEqual({ verdict: 'admit', text: 'woi' });
+	});
+
+	it('AC42 — splitWake itself: the run, a run alone, one word alone', () => {
+		expect(splitWake('@A @B woi', '@')).toEqual({ wakes: true, body: 'woi' });
+		expect(splitWake('@A @B', '@')).toEqual({ wakes: true, body: '@A @B' });
+		expect(splitWake('@A', '@')).toEqual({ wakes: true, body: '@A' });
+		expect(splitWake('@', '@')).toEqual({ wakes: false, body: '@' });
+		expect(splitWake('woi @A', '@')).toEqual({ wakes: false, body: 'woi @A' });
+	});
+
+	it('AC43 — one chip, or none: unchanged', () => {
+		expect(privateGate(mode('allow'), '@999 woi', true)).toEqual({ verdict: 'admit', text: 'woi' });
+		expect(privateGate(mode('allow'), '@999 woi')).toEqual({ verdict: 'admit', text: '@999 woi' });
+		expect(privateGate(mode('mention'), 'woi')).toEqual({ verdict: 'no-wake' });
+		expect(privateGate(mode('disabled'), '@999 @888 woi', true)).toEqual({ verdict: 'disabled' });
+	});
+});

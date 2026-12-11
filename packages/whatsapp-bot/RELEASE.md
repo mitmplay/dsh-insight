@@ -1,5 +1,17 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
+## 0.7.0
+
+2026-12-11 — **the chip is an address: a contact-list mention is read from every envelope and stripped in every private mode** (ADR-0114 The Chip Is an Address, `8a904c4e`, `1655b6e2`, `287a9c7f`; ADR-0115 The CRID Tag, `d9eeeeed`). Publish is **operator-gated**. Both ADRs are Accepted by the operator after a phone proof (`32d135b9`, `bacfe645`).
+
+- **One reader opens every box** — `src/envelope.ts`: the text from the text box as before, the addressed list from the text, image, document, audio and video boxes. A tagged photo in a group is answered; the caption still reaches the agent once (D1).
+- **A chip of this bot in the first word of a private message is an address in `allow` and `mention` alike** — stripped, the rest handled as a normal message; `@Bot /new --coder` runs on both (D2–D5).
+- **Several chips are one address line** (amendment 2026-12-11, after the phone gate): `@A @B /new --coder` runs on both bots — the whole run of leading `@`-words is stripped, not only the first.
+- **In a group the chip comes off too** (amendment 2026-12-11b, found by the phone gate): once the group gate names this bot, the chips at the front are removed, so `@Bot /new --coder` in a group is the command, not a prompt.
+- **The CRID tag** (ADR-0115): every prompt a bot forwards begins with `[crid:<id>] via WhatsApp · <bot> · <group | private>`, so a prompt from a chat and one typed in the Web GUI are told apart in the transcript, and every answer traces to the one message that caused it. The `message from` log line carries the same id.
+- **Unchanged:** the group gate's three questions — whether a bot is named —, `mention`'s typed wake word, `disabled`, a hand-typed `@name`, the commands, the reply side.
+- Tests: 284 → 355 passed (19 → 21 files). One existing source pin (`tests/boot.test.ts`, the exact `privateGate` call line) is updated in lockstep with the third argument the ADR prescribes.
+
 ## 0.6.0
 
 2026-12-11 — **the shared inbox: a private message wakes the bot only when it starts with the wake word** (ADR-0113 The Shared Inbox, `ccdff901`, `01c81f45`). Publish is **operator-gated**; a bot picks the feature up at its next `on`. Proven by its tests and on the phone (ADR-0113 Accepted, `ca37cf81`: bare messages left alone with a log line, `@`-prefixed ones answered, `allow` unchanged).

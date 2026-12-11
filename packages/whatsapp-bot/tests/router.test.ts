@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { NOTHING_TO_ANSWER, NOT_AUTHORIZED, botSettingsOf, isAllowedSender, normaliseAllowJids, normaliseJidEntry, readWhatsAppSettings, routeUpdate, selectWhatsAppBot, type RouterClient, type BotSettings, type WaMessage } from '../src/index.ts';
 import { unknownCommandHint } from '../src/commands.ts';
+import { readEnvelope } from '../src/envelope.ts';
 import type { InboundMedia } from '../src/attachments.ts';
 import { keyOf, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
 import { DsiClientError } from '@deepseek-insight/chat-bridge/dsi-client.ts';
@@ -943,5 +944,280 @@ describe('router — the private gate (ADR-0113 D1–D7): the §6 control matrix
 		expect(x.log.mock.calls).toEqual([['[whatsapp-bot] group message ignored — not mentioned (chat g@g.us, sender ' + OP + ')']]);
 		expect((await routeUpdate(g([ME]), x.d)).action).toBe('turn'); // mentioned → admitted, the text as written (no wake word in a group)
 		expect(x.client.prompt).toHaveBeenCalledWith(expect.stringMatching(/^s-/), { text: 'hi' });
+	});
+});
+// ─── ADR-0114 The Chip Is an Address — a chip is read from every box and stripped in every private mode (1.3-T) ──
+describe('router — the chip is an address (ADR-0114 D1–D5)', () => {
+	type Over = Partial<Parameters<typeof routeUpdate>[1]>;
+	const GROUP = 'g@g.us';
+	const gKey = { remoteJid: GROUP, participant: OP, fromMe: false, id: 'm-chip' };
+	const DL = async () => Buffer.from('abcd');
+	/** A group message built the way the adapter builds one: the wire's content through the REAL reader (D1). */
+	const wire = (message: Record<string, unknown>, key: WaMessage['key'] = gKey, text = ''): WaMessage => {
+		const e = readEnvelope(message);
+		return msg({ key, text: text + e.text, message, ...(e.mentions.length > 0 ? { mentions: e.mentions } : {}) });
+	};
+	/** One media box with a caption and its own list — the shape mediaMsg builds, plus the chip beside the caption. */
+	const box = (kind: string, mimetype: string, mentionedJid?: string[], caption = 'look') => ({ [kind]: { mimetype, caption, ...(mentionedJid ? { contextInfo: { mentionedJid } } : {}) } });
+	const KINDS: Array<[string, string]> = [['imageMessage', 'image/jpeg'], ['documentMessage', 'application/pdf'], ['audioMessage', 'audio/mpeg'], ['videoMessage', 'video/mp4']];
+	const promptTexts = (x: ReturnType<typeof deps>) => (x.d.client.prompt as unknown as { mock: { calls: Array<[string, { text: string }]> } }).mock.calls.map((c) => c[1].text);
+	const noDsi = (x: ReturnType<typeof deps>) => expect(Object.values(x.client).some((fn) => vi.mocked(fn).mock.calls.length > 0)).toBe(false);
+	const groupDeps = (over: Over = {}) => deps({ settings: { ...settings, allowGroups: true }, chatId: GROUP, downloadMediaMessage: DL, ...over });
+	/** A private router whose mode came from the REAL reader; `allow` unless the yaml says otherwise. */
+	const privateDeps = (text: string, mentions: string[], over: Over = {}, yaml = 'whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n') => {
+		const x = readDeps(yaml, over);
+		return { ...x, m: msg({ text, message: { conversation: text }, ...(mentions.length > 0 ? { mentions } : {}) }) };
+	};
+
+	it.each(KINDS)('AC21–AC24 — group, %s captioned look with a chip in its OWN contextInfo → a turn, the caption in the prompt exactly once (BC-5)', async (kind, mimetype) => {
+		const x = groupDeps();
+		const r = await routeUpdate(wire(box(kind, mimetype, [ME])), x.d);
+		expect(r.action).toBe('turn');
+		expect(x.client.prompt).toHaveBeenCalledTimes(1);
+		const text = promptTexts(x)[0]!;
+		expect(text.split('look')).toHaveLength(2); // `look` once
+		expect(x.log).not.toHaveBeenCalledWith(expect.stringContaining('not mentioned'));
+	});
+
+	it('AC25 — group, the same image with NO contextInfo → ignored; one log line, not mentioned; nothing sent, no DSI call', async () => {
+		const x = groupDeps();
+		expect(await routeUpdate(wire(box('imageMessage', 'image/jpeg')), x.d)).toEqual({ action: 'ignored' });
+		expect(x.log.mock.calls).toEqual([['[whatsapp-bot] group message ignored — not mentioned (chat g@g.us, sender ' + OP + ')']]);
+		expect(x.send).not.toHaveBeenCalled();
+		expect(x.sendPlain).not.toHaveBeenCalled();
+		noDsi(x);
+	});
+
+	it('AC26 — group, the same image whose list names ANOTHER account, not this bot → ignored, not mentioned', async () => {
+		const x = groupDeps();
+		expect(await routeUpdate(wire(box('imageMessage', 'image/jpeg', ['999@lid'])), x.d)).toEqual({ action: 'ignored' });
+		expect(x.log).toHaveBeenCalledTimes(1);
+		expect(x.log).toHaveBeenCalledWith(expect.stringContaining('not mentioned'));
+		noDsi(x);
+	});
+
+	it('AC27 — group, a TEXT with a chip → admitted, as today (the control row)', async () => {
+		const x = groupDeps();
+		const r = await routeUpdate(wire({ conversation: 'hi', extendedTextMessage: { text: 'hi', contextInfo: { mentionedJid: [ME] } } }), x.d);
+		expect(r.action).toBe('turn');
+		expect(x.client.prompt).toHaveBeenCalledWith(expect.stringMatching(/^s-/), { text: 'hi' });
+	});
+
+	it('AC28 — private, allow (the real reader): @999 /new --coder with the list → new session in …; createSession with bot-coder', async () => {
+		const x = privateDeps('@999 /new --coder', [ME], { map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
+		expect(await routeUpdate(x.m, x.d)).toEqual({ action: 'reply', text: 'new session in /w' });
+		expect(x.client.createSession).toHaveBeenCalledWith('/w', 'bot-coder', 'whatsapp');
+	});
+
+	it('AC29 — private, allow: @999 /status with the list → running: false', async () => {
+		const x = privateDeps('@999 /status', [ME], { map: { [keyOf(OP)]: { sessionId: 's-1', cwd: '/w' } } });
+		expect(await routeUpdate(x.m, x.d)).toEqual({ action: 'reply', text: 'running: false' });
+	});
+
+	it('AC30 — private, allow: @999 woi with the list → the prompt text is woi', async () => {
+		const x = privateDeps('@999 woi', [ME]);
+		expect((await routeUpdate(x.m, x.d)).action).toBe('turn');
+		expect(promptTexts(x)).toEqual(['woi']);
+	});
+
+	it('AC31 — private, allow: @999 woi with NO list → the prompt text is @999 woi (a hand-typed name, today)', async () => {
+		const x = privateDeps('@999 woi', []);
+		expect((await routeUpdate(x.m, x.d)).action).toBe('turn');
+		expect(promptTexts(x)).toEqual(['@999 woi']);
+	});
+
+	it('AC32 — private, allow: ask @999 tomorrow with the list → the prompt is the whole text', async () => {
+		const x = privateDeps('ask @999 tomorrow', [ME]);
+		expect((await routeUpdate(msg({ text: 'ask @999 tomorrow', mentions: [ME] }), x.d)).action).toBe('turn');
+		expect(promptTexts(x)).toEqual(['ask @999 tomorrow']);
+	});
+
+	it('AC33 — private, allow: a photo captioned @999 look with its own list → a turn; the prompt holds look once and never @999', async () => {
+		const x = privateDeps('', [ME], { downloadMediaMessage: DL });
+		const r = await routeUpdate(wire(box('imageMessage', 'image/jpeg', [ME], '@999 look'), KEY, ''), x.d);
+		expect(r.action).toBe('turn');
+		expect(x.client.prompt).toHaveBeenCalledTimes(1);
+		const text = promptTexts(x)[0]!;
+		expect(text.split('look')).toHaveLength(2);
+		expect(text).not.toContain('@999');
+	});
+
+	it('AC34 — private, allow: the bot named by its LID (meLid set, the list holding 999@lid) → the strip happens', async () => {
+		const x = privateDeps('@999 woi', ['999@lid'], { meLid: '999:2@lid' });
+		expect((await routeUpdate(msg({ text: '@999 woi', mentions: ['999@lid'] }), x.d)).action).toBe('turn');
+		expect(promptTexts(x)).toEqual(['woi']);
+	});
+
+	it('AC35 — private, mention: @999 /status with the list → running: false; a bare woi → ignored, no wake word (unchanged)', async () => {
+		const yaml = 'whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n  privateMessage: mention\n';
+		const x = privateDeps('@999 /status', [ME], { map: { [keyOf(OP)]: { sessionId: 's-1', cwd: '/w' } } }, yaml);
+		expect(await routeUpdate(x.m, x.d)).toEqual({ action: 'reply', text: 'running: false' });
+		const bare = privateDeps('woi', [], {}, yaml);
+		expect(await routeUpdate(msg({ text: 'woi' }), bare.d)).toEqual({ action: 'ignored' });
+		expect(bare.log).toHaveBeenCalledTimes(1);
+		expect(bare.log).toHaveBeenCalledWith(expect.stringContaining('no wake word'));
+		expect(bare.client.prompt).not.toHaveBeenCalled();
+	});
+});
+
+// ─── ADR-0114 amendment — two chips, one command: both bots act (A2-T) ──
+describe('router — several chips are one address line (ADR-0114 amendment)', () => {
+	type Over = Partial<Parameters<typeof routeUpdate>[1]>;
+	const TEXT = '@999 @888 /new --coder'; // two chips of two bots, then the command
+	const twoChips = (yaml: string, over: Over = {}) => {
+		const x = readDeps(yaml, over);
+		return { ...x, m: msg({ text: TEXT, message: { conversation: TEXT }, mentions: [ME] }) }; // THIS bot is named by one of the chips
+	};
+
+	it('AC44 — private, allow: two chips then /new --coder → the command runs; new session in …; createSession with bot-coder', async () => {
+		const x = twoChips('whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n', { map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
+		expect(await routeUpdate(x.m, x.d)).toEqual({ action: 'reply', text: 'new session in /w' });
+		expect(x.client.createSession).toHaveBeenCalledWith('/w', 'bot-coder', 'whatsapp');
+		expect(x.client.prompt).not.toHaveBeenCalled();
+	});
+
+	it('AC45 — private, mention (the real reader): two chips then /new --coder → the command runs, whatever chip is first', async () => {
+		const x = twoChips('whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n  privateMessage: mention\n', { map: { [keyOf(OP)]: { sessionId: 's-old', cwd: '/w' } } });
+		expect(await routeUpdate(x.m, x.d)).toEqual({ action: 'reply', text: 'new session in /w' });
+		expect(x.client.createSession).toHaveBeenCalledWith('/w', 'bot-coder', 'whatsapp');
+	});
+
+	it('AC46 — private, allow: two chips then ordinary text → the model gets the text without the chips', async () => {
+		const x = twoChips('whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n');
+		const y = { ...x, m: msg({ text: '@999 @888 who are you', message: { conversation: '@999 @888 who are you' }, mentions: [ME] }) };
+		expect((await routeUpdate(y.m, y.d)).action).toBe('turn');
+		expect(y.d.client.prompt).toHaveBeenCalledWith(expect.stringMatching(/^s-/), { text: 'who are you' });
+	});
+});
+
+// ─── ADR-0114 amendment (2026-12-11b) — in a group too, the chips at the front are the address line ──
+describe('router — a group chip is stripped once the gate has named this bot (ADR-0114 amendment 2026-12-11b)', () => {
+	type Over = Partial<Parameters<typeof routeUpdate>[1]>;
+	const g = (text: string, mentions: string[] | undefined, over: Over = {}, message: Record<string, unknown> = { conversation: text }) =>
+		msg({ key: { remoteJid: 'g@g.us', participant: OP, fromMe: false, id: 'm-gc' }, text, message, ...(mentions ? { mentions } : {}) });
+	const gd = (over: Over = {}) => deps({ settings: { ...settings, allowGroups: true }, chatId: 'g@g.us', ...over });
+	const prompts = (x: ReturnType<typeof deps>) => (x.d.client.prompt as unknown as { mock: { calls: Array<[string, { text: string }]> } }).mock.calls.map((c) => c[1].text);
+
+	it('G1 — group: @999 /new --coder with THIS bot named → the command runs; new session in …', async () => {
+		const x = gd({ map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
+		expect(await routeUpdate(g('@999 /new --coder', [ME]), x.d)).toEqual({ action: 'reply', text: expect.stringMatching(/^new session in /) });
+		expect(x.client.createSession).toHaveBeenCalledWith(expect.any(String), 'bot-coder', 'whatsapp');
+		expect(x.client.prompt).not.toHaveBeenCalled();
+	});
+
+	it('G2 — group: @999 @888 /new --coder, THIS bot named by either chip → the command runs (the phone gate case)', async () => {
+		const a = gd({ map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
+		expect(await routeUpdate(g('@ME @888 /new --coder', ['888@lid', ME]), a.d)).toEqual({ action: 'reply', text: expect.stringMatching(/^new session in /) });
+		const b = gd({ map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
+		expect(await routeUpdate(g('@888 @ME /new --coder', [ME, '888@lid']), b.d)).toEqual({ action: 'reply', text: expect.stringMatching(/^new session in /) });
+		expect(b.client.createSession).toHaveBeenCalledWith(expect.any(String), 'bot-coder', 'whatsapp');
+	});
+
+	it('G3 — group: @999 woi with THIS bot named → a turn, and the model gets woi (the chip is addressing)', async () => {
+		const x = gd();
+		expect((await routeUpdate(g('@999 woi', [ME]), x.d)).action).toBe('turn');
+		expect(prompts(x)).toEqual(['woi']);
+	});
+
+	it('G4 — group: a photo captioned @999 look with the chip in its own contextInfo → the prompt holds look once, never the chip', async () => {
+		const x = gd({ downloadMediaMessage: async () => Buffer.from('abcd') });
+		const e = readEnvelope({ imageMessage: { mimetype: 'image/jpeg', caption: '@999 look', contextInfo: { mentionedJid: [ME] } } });
+		expect((await routeUpdate(g('', e.mentions.length > 0 ? e.mentions : undefined, {}, { imageMessage: { mimetype: 'image/jpeg', caption: '@999 look', contextInfo: { mentionedJid: [ME] } } }), x.d)).action).toBe('turn');
+		const text = prompts(x)[0]!;
+		expect(text.split('look')).toHaveLength(2);
+		expect(text).not.toContain('@999');
+	});
+
+	it('G5 — group: a chip that is not at the front stays in the text; a hand-typed @ is still not a mention; chips alone go as written', async () => {
+		const a = gd();
+		expect((await routeUpdate(g('ask @999 tomorrow', [ME]), a.d)).action).toBe('turn');
+		expect(prompts(a)).toEqual(['ask @999 tomorrow']);
+		const b = gd();
+		expect(await routeUpdate(g('@888 /new --coder', undefined), b.d)).toEqual({ action: 'ignored' });
+		expect(b.log).toHaveBeenCalledWith(expect.stringContaining('not mentioned'));
+		const c = gd();
+		await routeUpdate(g('@999 @888', [ME]), c.d);
+		expect(prompts(c)).toEqual(['@999 @888']);
+	});
+
+	it('G6 — the private rows are unchanged by the group strip: a private @999 /new --coder with the list still runs, without the list still does not', async () => {
+		const run = (mentions?: string[]) => readDeps('whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n', { map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } }).d && routeUpdate(msg({ text: '@999 /new --coder', ...(mentions ? { mentions } : {}) }), readDeps('whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n', { map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } }).d);
+		expect(await run([ME])).toEqual({ action: 'reply', text: 'new session in /w' });
+		const bare = readDeps('whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n');
+		expect((await routeUpdate(msg({ text: '@999 /new --coder' }), bare.d)).action).toBe('turn');
+	});
+});
+
+// ─── ADR-0115 The CRID Tag — a prompt that came from a bot says so (1.2-T) ──
+describe('router — the crid line on every prompt a bot forwards (ADR-0115 D1–D5)', () => {
+	type Over = Parameters<typeof deps>[0]; // what `deps` takes: BotDeps overrides plus its own `final` / `outcome`
+	const LINE = '[crid:3EB0TEST] via WhatsApp · whatsapp-2 · ';
+	/** A router that knows its own name, as the adapter's always does. */
+	const named = (over: Over = {}) => deps({ botName: 'whatsapp-2', ...over });
+	const key = { remoteJid: OP, fromMe: false, id: '3EB0TEST' };
+	const m = (text: string, over: Partial<WaMessage> = {}) => msg({ key, text, ...over });
+	const texts = (x: ReturnType<typeof deps>) => (x.d.client.prompt as unknown as { mock: { calls: Array<[string, { text: string }]> } }).mock.calls.map((c) => c[1].text);
+
+	it('AC10 — a group text: the prompt begins with the line, one blank line, then the text', async () => {
+		const x = named({ settings: { ...settings, allowGroups: true }, chatId: 'g@g.us' });
+		const r = await routeUpdate(msg({ key: { ...key, remoteJid: 'g@g.us', participant: OP }, text: 'what are you', mentions: [ME] }), x.d);
+		expect(r.action).toBe('turn');
+		expect(texts(x)).toEqual([LINE + 'group\n\nwhat are you']);
+	});
+
+	it('AC11 — a private text: the same line, saying private', async () => {
+		const x = named();
+		await routeUpdate(m('what are you'), x.d);
+		expect(texts(x)).toEqual([LINE + 'private\n\nwhat are you']);
+	});
+
+	it('AC12 — a captioned photo: the line sits above the composed prompt, and the caption still appears once (BC-10)', async () => {
+		const x = named({ downloadMediaMessage: async () => Buffer.from('abcd') });
+		await routeUpdate(m('', { message: { imageMessage: { mimetype: 'image/jpeg', caption: 'what is this?' } } }), x.d);
+		expect(texts(x)).toEqual([LINE + 'private\n\nwhat is this?']);
+	});
+
+	it('AC13 — a document: the line above the Attached files prompt', async () => {
+		const x = named({ downloadMediaMessage: async () => Buffer.from('%PDF') });
+		await routeUpdate(m('', { message: { documentMessage: { mimetype: 'application/pdf', fileName: 'spec.pdf' } } }), x.d);
+		expect(texts(x)[0]!.startsWith(LINE + 'private\n\nAttached files:')).toBe(true);
+	});
+
+	it('AC14 — the model-no-images retry: both prompts carry the line, each exactly once (BC-9)', async () => {
+		const refusal = new DsiClientError(502, 'session/attachment-invalid', 'Model "m" does not support image input.', { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' });
+		const prompt = vi.fn(async () => {
+			if (prompt.mock.calls.length === 1) throw refusal;
+			return { accepted: true };
+		});
+		const x = named({ downloadMediaMessage: async () => Buffer.from('abcd'), client: { prompt } as unknown as RouterClient, final: 'ok' });
+		await routeUpdate(m('', { message: { imageMessage: { mimetype: 'image/jpeg' } } }), x.d);
+		const sent = (prompt.mock.calls as unknown as Array<[string, { text: string }]>).map((c) => c[1].text);
+		expect(sent).toHaveLength(2);
+		for (const t of sent) {
+			expect(t.startsWith(LINE + 'private\n\n'), JSON.stringify(t)).toBe(true);
+			expect(t.split('[crid:')).toHaveLength(2); // once
+		}
+	});
+
+	it('AC15 — a skill launch goes through the same funnel and carries the line', async () => {
+		const catalog = vi.fn(async () => ({ ok: true as const, commands: [], skills: [{ name: 'dsi-ports', description: 'Ports', modelInvocable: true }] }));
+		const x = named({ map: { [keyOf(OP)]: { sessionId: 's-9', cwd: '/w' } }, client: { catalog } as unknown as RouterClient, final: 'ports!' });
+		expect((await routeUpdate(m('/skills dsi-ports'), x.d)).action).toBe('turn');
+		expect(texts(x)).toEqual([LINE + 'private\n\n/dsi-ports']);
+	});
+
+	it('AC16 — a command sends no prompt, so it carries no line; and the user\'s own blank lines survive after the line', async () => {
+		const a = named({ map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
+		expect(await routeUpdate(m('/new'), a.d)).toMatchObject({ action: 'reply', text: expect.stringMatching(/^new session in /) });
+		expect(a.client.prompt).not.toHaveBeenCalled();
+		const b = named();
+		await routeUpdate(m('line one\n\nline two'), b.d);
+		expect(texts(b)).toEqual([LINE + 'private\n\nline one\n\nline two']);
+	});
+
+	it('AC17 — a router with NO name sends the text exactly as before (D4 — this is what keeps the exact-text rows green)', async () => {
+		const x = deps();
+		await routeUpdate(m('what are you'), x.d);
+		expect(texts(x)).toEqual(['what are you']);
 	});
 });
