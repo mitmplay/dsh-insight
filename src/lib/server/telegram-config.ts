@@ -1,35 +1,31 @@
 import { readFileSync } from 'node:fs';
+import { readDsiToken } from '@deepseek-insight/chat-bridge/dsi-token.js';
 import { isConfigRecord } from '$lib/config';
 
 import { insightConfigPath } from './insight-config.js';
 import { parseYamlSettings } from './settings-document.js';
 
 /**
- * `telegram:` section of ~/.dsi/settings.yaml (ADR-0090 D3) — read by BOTH
- * the two guarded bridge routes (token) and the telegram-bot package
- * (botToken, allowUserIds). Mirrors readA2aConfig: missing/unreadable
- * section → all-empty defaults, never throws (a half-configured floor must
- * still boot; the bot's boot step owns the clear error line).
- *
- *   telegram:
- *     botToken: 123456:ABC...      # BotFather token
- *     allowUserIds: [123456789]   # Telegram user ids (not chat ids)
- *     token: <random-secret>      # bearer for POST file / GET turn
+ * Bridge token + `telegram:` section of ~/.dsi/settings.yaml (ADR-0090 D3,
+ * amended ADR-0116 D1): the shared bridge bearer lives at top-level `dsitoken`
+ * (clean cut — ADR-0116 D1), while `botToken` and `allowUserIds` live under
+ * `telegram:`. Missing/unreadable file or keys -> all-empty defaults, never
+ * throws (guards fail CLOSED on empty token).
  */
 export interface TelegramConfig {
 	botToken: string;
 	allowUserIds: number[];
-	/** Shared bearer secret for the two bridge routes; '' when unset (guards fail CLOSED). */
+	/** Shared bearer secret (`dsitoken`) for the two bridge routes; '' when unset (guards fail CLOSED). */
 	token: string;
 }
 
 export const DEFAULT_TELEGRAM_CONFIG: TelegramConfig = { botToken: '', allowUserIds: [], token: '' };
 
-/** Parse the file once; null on missing/unreadable/invalid YAML. */
-function parseTelegramSection(configPath?: string): unknown {
+/** Parse the full settings document once; null on missing/unreadable/invalid YAML. */
+function parseSettingsDoc(configPath?: string): Record<string, unknown> | null {
 	const path = insightConfigPath(configPath);
 	try {
-		return parseYamlSettings(readFileSync(path, 'utf-8'))?.telegram;
+		return parseYamlSettings(readFileSync(path, 'utf-8'));
 	} catch {
 		return null;
 	}
@@ -50,16 +46,17 @@ function coerceIds(value: unknown): number[] {
 	return out;
 }
 
-export function resolveTelegramConfig(raw: unknown): TelegramConfig {
+export function resolveTelegramConfig(raw: unknown, token = ''): TelegramConfig {
 	const rec = isConfigRecord(raw) ? raw : {};
 	return {
 		botToken: nonEmptyString(rec.botToken),
 		allowUserIds: coerceIds(rec.allowUserIds),
-		token: nonEmptyString(rec.token)
+		token: nonEmptyString(token)
 	};
 }
 
-/** Read the `telegram` section; no cache — operator edits are visible on the next read. */
+/** Read top-level `dsitoken` and `telegram:` section; no cache — operator edits are visible on the next read. */
 export function readTelegramConfig(configPath?: string): TelegramConfig {
-	return resolveTelegramConfig(parseTelegramSection(configPath));
+	const doc = parseSettingsDoc(configPath);
+	return resolveTelegramConfig(doc?.telegram, readDsiToken(doc));
 }

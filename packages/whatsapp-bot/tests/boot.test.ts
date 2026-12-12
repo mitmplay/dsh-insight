@@ -11,7 +11,7 @@ import { guardDecision } from '../src/number-guard.ts';
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Boot the real entry (node, child process — native type stripping, ADR-0093 D2) against a tmp settings file; never reaches WhatsApp. */
-function boot(env: Record<string, string | undefined>, settings = 'telegram:\n  token: deadbeef\nwhatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n', argv: string[] = ['--bot', 'whatsapp']): { code: number | null; stdout: string; stderr: string } {
+function boot(env: Record<string, string | undefined>, settings = 'dsitoken: deadbeef\nwhatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n', argv: string[] = ['--bot', 'whatsapp']): { code: number | null; stdout: string; stderr: string } {
 	const settingsPath = join(mkdtempSync(join(tmpdir(), 'wa-boot-')), 'settings.yaml');
 	writeFileSync(settingsPath, settings);
 	const r = spawnSync(process.execPath, ['src/index.ts', ...argv], {
@@ -24,14 +24,20 @@ function boot(env: Record<string, string | undefined>, settings = 'telegram:\n  
 }
 
 describe('boot — one clear line, exit 1, no crash loop (W2 2.5-T)', () => {
-	it('a missing telegram.token → one line naming it, exit 1 (allowJids is NOT fatal — see pairing mode)', () => {
+	it('a missing dsitoken (including legacy telegram.token alone) → one line naming dsitoken, exit 1 (allowJids is NOT fatal — see pairing mode)', () => {
 		const r = boot({ DSI_URL: 'http://127.0.0.1:5175' }, 'telegram:\n  botToken: "1:abc"\n');
 		expect(r.code).toBe(1);
 		expect(r.stderr.trim().split('\n')).toHaveLength(1);
 		expect(r.stderr).toContain('[whatsapp-bot] not starting');
-		expect(r.stderr).toContain('telegram.token');
+		expect(r.stderr).toContain('dsitoken');
+		expect(r.stderr).not.toContain('telegram.token');
 		expect(r.stderr).not.toContain('whatsapp.allowJids'); // pairing mode owns that case now (D3, 2026-12-05)
 		expect(r.stdout).not.toMatch(/bridging/);
+
+		// ADR-0116 D1 clean cut: legacy telegram.token alone fails closed naming dsitoken
+		const legacy = boot({ DSI_URL: 'http://127.0.0.1:5175' }, 'telegram:\n  token: legacy-secret\nwhatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n');
+		expect(legacy.code).toBe(1);
+		expect(legacy.stderr).toContain('is missing dsitoken');
 	});
 
 	it('missing DSI_URL → the ADR-0091 D3 line, one line, exit 1', () => {
@@ -74,11 +80,11 @@ describe('boot — one clear line, exit 1, no crash loop (W2 2.5-T)', () => {
 	});
 
 	it('a settings file with no whatsapp: section → ONE line naming it and the README (ADR-0105: an absent section is its own line)', () => {
-		const r = boot({ DSI_URL: 'http://127.0.0.1:5175' }, 'telegram:\n  token: t\n');
+		const r = boot({ DSI_URL: 'http://127.0.0.1:5175' }, 'dsitoken: t\n');
 		expect(r.code).toBe(1);
 		expect(r.stderr.trim().split('\n')).toHaveLength(1);
 		expect(r.stderr).toContain(MISSING_WHATSAPP_LINE);
-		expect(r.stderr).not.toContain('telegram.token');
+		expect(r.stderr).not.toContain('dsitoken');
 	});
 
 	it('the boot log line names THIS bot: (slot N; bot <name>; …) — source pin (ADR-0105 D3)', () => {

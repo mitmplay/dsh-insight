@@ -1,5 +1,12 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.9.0
+
+2026-12-12 — **The Bridge Secret (`dsitoken` clean cut & lazy pre-spawn ensure, ADR-0116, `ea2ca74d`, `8fe8162a`).** Publish is **operator-gated**. Breaking lockstep upgrade with `@deepseek-insight/dsi` and `@deepseek-insight/chat-bridge`.
+
+- **Top-level `dsitoken` clean cut** (`src/index.ts`) — reads `dsitoken` via `chat-bridge/dsi-token.ts`; missing secret exits `1` naming `dsitoken`. Pinned by `tests/boot.test.ts` (27), `tests/settings.test.ts` (4), and `tests/index-coverage.test.ts` (35).
+- **Lazy `beforeSpawn` `dsitoken` ensure (`stderr` notices only)** (`src/floor-cli.ts`) — `floor on` upgrades/mints `dsitoken` atomically (backup + mode-preserving temp + rename) before spawning when absent; zero writes when already set or on non-spawn paths. Pinned by `tests/floor-cli.test.ts` (12) and `tests/floor-cli-coverage.test.ts` (15).
+
 ## 0.8.1
 
 2026-12-12 — **bot coverage test suites** (`5b0851ba`). Publish is **operator-gated**. Stale on npm: `0.8.0` was published before `5b0851ba` (and `3cd93aa0` landed after the `telegram-bot-v0.8.0` tag).

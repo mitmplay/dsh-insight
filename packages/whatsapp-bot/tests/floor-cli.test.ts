@@ -22,16 +22,17 @@ import { PAIR_WINDOW_ENV, PAIR_WINDOW_MS, STATUS_PORT_ENV, USAGE, WHATSAPP_BOT_N
 const FACE_SRC = ['../src/floor-cli.ts', '../../chat-bridge/src/floor-plan.ts'].map((f) => readFileSync(join(import.meta.dirname, f), 'utf8'));
 
 /** A flat whatsapp: block — every install today. */
-const FLAT = ['telegram:', '  token: t', 'whatsapp:', '  agentPreset: bot-ops', '  allowJids:', '    - "1@s.whatsapp.net"', '  allowGroups: false', ''].join('\n');
+const FLAT = ['dsitoken: t', 'whatsapp:', '  agentPreset: bot-ops', '  allowJids:', '    - "1@s.whatsapp.net"', '  allowGroups: false', ''].join('\n');
 /** Three declared bots: whatsapp, sales, ops. */
-const THREE = ['telegram:', '  token: t', 'whatsapp:', '  bots:', '    - name: whatsapp', '      agentPreset: bot-ops', '      allowJids: ["1@s.whatsapp.net"]', '      allowGroups: false', '    - name: sales', '      agentPreset: bot-coder', '      allowJids: ["628123456789"]', '      allowGroups: false', '    - name: ops', '      allowJids: []', '      allowGroups: false', ''].join('\n');
+const THREE = ['dsitoken: t', 'whatsapp:', '  bots:', '    - name: whatsapp', '      agentPreset: bot-ops', '      allowJids: ["1@s.whatsapp.net"]', '      allowGroups: false', '    - name: sales', '      agentPreset: bot-coder', '      allowJids: ["628123456789"]', '      allowGroups: false', '    - name: ops', '      allowJids: []', '      allowGroups: false', ''].join('\n');
 const UP = 'http://127.0.0.1:5175';
 const WA_CMD = (bot: string): string => `node /x/packages/whatsapp-bot/dist/index.js --bot ${bot}`;
 
 /** A face world over a settings text: probes keyed by PORT, the file as a string with the write order recorded, the pair/unpair seams as spies. */
-function world(init: { settings?: string; env?: Record<string, string | undefined>; unpaired?: string[]; answers?: Record<number, Probe>; commands?: Record<number, string | null> } = {}) {
+function world(init: { settings?: string; env?: Record<string, string | undefined>; unpaired?: string[]; answers?: Record<number, Probe>; commands?: Record<number, string | null>; spawnPairSilent?: boolean } = {}) {
 	const events: string[] = [];
 	const said: string[] = [];
+	const notices: string[] = [];
 	const spawns: OnPlan[] = [];
 	const attached: Array<{ slot: number; bot: string; upstream: string }> = [];
 	const kills: number[] = [];
@@ -52,6 +53,10 @@ function world(init: { settings?: string; env?: Record<string, string | undefine
 		spawnPair: (plan) => {
 			events.push('spawn-pair');
 			spawns.push(plan);
+			if (!state.spawnPairSilent) {
+				answers[plan.port] = { kind: 'status', status: { ok: true, slot: plan.slot, pid: 4242, upstream: plan.upstream, startedAt: '2026-12-09T10:00:00.000Z', allowCount: 1, bot: plan.bot, number: null } };
+				commands[4242] = WA_CMD(plan.bot);
+			}
 			return 4242;
 		},
 		spawnAttached: async (plan) => {
@@ -90,10 +95,11 @@ function world(init: { settings?: string; env?: Record<string, string | undefine
 			moved.push(dir);
 			return dir + '.logged-out-x';
 		},
+		notice: (line) => notices.push(line),
 		say: (line) => said.push(line)
 	};
-	const state = { text: init.settings ?? FLAT, written: undefined as string | undefined, writeThrows: false, logoutExit: 0 };
-	return { e, events, said, spawns, attached, kills, moved, state, unpaired, folders, answers, commands, face };
+	const state = { text: init.settings ?? FLAT, written: undefined as string | undefined, writeThrows: false, logoutExit: 0, spawnPairSilent: init.spawnPairSilent ?? false };
+	return { e, events, said, notices, spawns, attached, kills, moved, state, unpaired, folders, answers, commands, face };
 }
 
 const row = (text: string, i: number): string => text.split('\n')[i]!.replace(/\s+/g, ' ').trim();
@@ -355,5 +361,95 @@ describe('off refuses a pid the face did not verify (ADR-0091 D5, ADR-0100 D2 as
 		const effects: FaceEffectsInput = { ...w.e, probe: async () => ({ kind: 'status', status: { ok: true, slot: 1, pid: 77, upstream: UP, startedAt: 't', allowCount: 1 } }), psCommand: () => 'node /x/packages/telegram-bot/dist/index.js', kill };
 		expect(await main(['off', '--bot', 'whatsapp', '--slot', '1'], effects)).not.toBe(0);
 		expect(kill).not.toHaveBeenCalled(); // never a pid the face did not verify
+	});
+});
+describe('ADR-0116 D3/D5/D7 — dsitoken ensure (stderr only) and honest pair exit gate', () => {
+	it('pair exits 1 with startBot diagnostics (NEVER scan the QR) when the spawned bot dies before answering its status port', async () => {
+		const w = world({ unpaired: ['sales'], spawnPairSilent: true });
+		expect(await main(['pair', '--bot', 'sales', '--slot', '1'], w.e)).toBe(1);
+		expect(w.events).toEqual(['write', 'spawn-pair']);
+		expect(w.said.join('\n')).not.toContain('scan the QR');
+		expect(w.said.some((l) => l.includes('did not answer within 5 s -- read'))).toBe(true);
+	});
+
+	it('pair mints missing dsitoken + adds bot entry in ONE atomic write, emitting notice on stderr only (stdout stays pure)', async () => {
+		const blank = ['dsitoken: ""', 'telegram:', '  bots: []', 'whatsapp:', '  bots: []', ''].join('\n');
+		const w = world({ settings: blank, unpaired: ['ops'] });
+		expect(await main(['pair', '--bot', 'ops', '--allow', '6281', '--slot', '1'], w.e)).toBe(0);
+		expect(w.events).toEqual(['write', 'spawn-pair']); // strictly ONE atomic write
+		const parsed = YAML.parse(w.state.written!) as Record<string, unknown>;
+		expect(parsed['dsitoken']).toMatch(/^[0-9a-f]{48}$/);
+		expect(Object.keys(parsed).indexOf('dsitoken')).toBe(Object.keys(parsed).indexOf('telegram') - 1);
+		expect(w.notices).toHaveLength(1);
+		expect(w.notices[0]).toContain('generated dsitoken');
+		expect(w.notices[0]).not.toContain(String(parsed['dsitoken']));
+		expect(w.said).toHaveLength(1);
+		expect(w.said[0]).toMatch(/^pairing \(slot 1, bot ops, pid 4242, log /);
+	});
+
+	it('pair migrates legacy telegram.token -> dsitoken + adds bot entry in ONE atomic write, with stderr notice only', async () => {
+		const legacy = ['telegram:', '  token: legacy-wa-secret', '  bots: []', 'whatsapp:', '  bots: []', ''].join('\n');
+		const w = world({ settings: legacy, unpaired: ['ops'] });
+		expect(await main(['pair', '--bot', 'ops', '--slot', '1'], w.e)).toBe(0);
+		expect(w.events).toEqual(['write', 'spawn-pair']);
+		const parsed = YAML.parse(w.state.written!) as Record<string, unknown>;
+		expect(parsed['dsitoken']).toBe('legacy-wa-secret');
+		expect((parsed['telegram'] as Record<string, unknown>)['token']).toBeUndefined();
+		expect(w.notices).toHaveLength(1);
+		expect(w.notices[0]).toContain('migrated telegram.token -> dsitoken');
+		expect(w.notices[0]).not.toContain('legacy-wa-secret');
+	});
+
+	it('pair refuses unparseable YAML with exit 1 before writing or spawning', async () => {
+		const w = world({ settings: 'telegram: [unclosed\n', unpaired: ['ops'] });
+		expect(await main(['pair', '--bot', 'ops', '--slot', '1'], w.e)).toBe(1);
+		expect(w.events).toEqual([]);
+		expect(w.spawns).toHaveLength(0);
+		expect(w.said[0]).toContain('not a valid YAML mapping');
+	});
+
+	it('on lazy beforeSpawn: zero writes when dsitoken set; migrates/mints via stderr when absent; stays read-only on unpaired-skip; refuses on denied write', async () => {
+		// 1. dsitoken present -> zero writes, zero notices
+		const wKept = world({ settings: THREE, unpaired: ['ops'] });
+		wKept.e.spawnBot = (plan) => {
+			wKept.spawns.push(plan);
+			wKept.answers[plan.port] = { kind: 'status', status: { ok: true, slot: plan.slot, pid: 801, upstream: UP, startedAt: '2026-12-09T10:00:00.000Z', allowCount: 1, bot: plan.bot } };
+			wKept.commands[801] = WA_CMD(plan.bot);
+			return 801;
+		};
+		expect(await main(['on', '--bot', 'sales', '--slot', '1'], wKept.e)).toBe(0);
+		expect(wKept.events).toEqual([]);
+		expect(wKept.notices).toEqual([]);
+
+		// 2. unpaired-skip with missing dsitoken -> strictly read-only, stdout line matches whatsapp-door /not paired/
+		const noToken = ['telegram:', '  token: legacy-unpaired', 'whatsapp:', '  bots:', '    - name: ops', '      allowJids: []', '      allowGroups: false', ''].join('\n');
+		const wSkip = world({ settings: noToken, unpaired: ['ops'] });
+		expect(await main(['on', '--bot', 'ops', '--slot', '1'], wSkip.e)).toBe(0);
+		expect(wSkip.events).toEqual([]);
+		expect(wSkip.notices).toEqual([]);
+		expect(wSkip.said).toEqual(['skipped (slot 1, bot ops) — not paired — /dsi-whatsapp --pair --bot ops']);
+
+		// 3. paired bot with legacy telegram.token -> migrates atomically before spawn, stderr notice only
+		const wMig = world({ settings: noToken });
+		wMig.e.spawnBot = (plan) => {
+			wMig.spawns.push(plan);
+			wMig.answers[plan.port] = { kind: 'status', status: { ok: true, slot: plan.slot, pid: 802, upstream: UP, startedAt: '2026-12-09T10:00:00.000Z', allowCount: 1, bot: plan.bot } };
+			wMig.commands[802] = WA_CMD(plan.bot);
+			return 802;
+		};
+		expect(await main(['on', '--bot', 'ops', '--slot', '1'], wMig.e)).toBe(0);
+		expect(wMig.events).toEqual(['write']);
+		expect((YAML.parse(wMig.state.text) as Record<string, unknown>)['dsitoken']).toBe('legacy-unpaired');
+		expect(wMig.notices).toHaveLength(1);
+		expect(wMig.notices[0]).toContain('migrated telegram.token -> dsitoken');
+		expect(wMig.said.every((l) => !l.includes('migrated'))).toBe(true);
+
+		// 4. denied write when dsitoken missing -> exit 1 naming dsitoken + path, nothing spawned
+		const wDeny = world({ settings: noToken });
+		wDeny.state.writeThrows = true;
+		expect(await main(['on', '--bot', 'ops', '--slot', '1'], wDeny.e)).toBe(1);
+		expect(wDeny.spawns).toHaveLength(0);
+		expect(wDeny.said[0]).toContain('dsitoken');
+		expect(wDeny.said[0]).toContain('settings.yaml');
 	});
 });

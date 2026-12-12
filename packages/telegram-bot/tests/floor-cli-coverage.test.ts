@@ -1,6 +1,6 @@
 import type { ChildProcess, spawn as nodeSpawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -184,6 +184,24 @@ describe('telegram floor-cli — production effects coverage', () => {
 		expect(effects.now()).toBeGreaterThanOrEqual(before);
 		effects.say('hello telegram floor');
 		expect(logSpy).toHaveBeenCalledWith('hello telegram floor');
+	});
+	it('defaultEffects writeSettingsFile writes atomically with backup and cleans up on error; notice delegates to console.error', () => {
+		const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const dir = makeTempDir('tg-write-');
+		const file = join(dir, 'settings.yaml');
+		writeFileSync(file, 'telegram:\n  bots: []\n', { mode: 0o600 });
+		const effects = defaultEffects({ DSI_CONFIG_PATH: file });
+		const { backup } = effects.writeSettingsFile('dsitoken: abc\ntelegram:\n  bots: []\n');
+		expect(readFileSync(backup, 'utf8')).toBe('telegram:\n  bots: []\n');
+		expect(effects.readSettingsFile()).toContain('dsitoken: abc');
+		effects.notice?.('[telegram-bot] test notice');
+		expect(errSpy).toHaveBeenCalledWith('[telegram-bot] test notice');
+
+		// Denied write (target is a directory) cleans up backup and throws
+		const locked = join(dir, 'locked');
+		mkdirSync(locked);
+		const denied = defaultEffects({ DSI_CONFIG_PATH: locked });
+		expect(() => denied.writeSettingsFile('x')).toThrow();
 	});
 });
 

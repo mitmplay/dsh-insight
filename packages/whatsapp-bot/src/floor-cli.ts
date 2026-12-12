@@ -19,12 +19,13 @@
  * the disk — the face does the backup, the temp file and the rename (D8).
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, closeSync, existsSync, readdirSync, realpathSync, writeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, closeSync, existsSync, readdirSync, realpathSync, writeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { readWhatsAppBots } from '@deepseek-insight/chat-bridge/bots-config.ts';
+import { ensureDsiTokenInText, formatDsiTokenNotice } from '@deepseek-insight/chat-bridge/dsi-token.ts';
 import { httpGet, main as planMain, parseStatusBody, runOff, slotForThisFloor, startBot, type FaceConfig, type FloorEffects, type OnPlan } from '@deepseek-insight/chat-bridge/floor-plan.ts';
 import { WHATSAPP_BOTS_PER_FLOOR, whatsappPortForSlot, whatsappStatusUrl } from '@deepseek-insight/chat-bridge/slot.ts';
 import YAML from 'yaml';
@@ -76,6 +77,8 @@ export interface WhatsAppFaceEffects extends FloorEffects {
 	spawnPair(plan: OnPlan): number;
 	/** unpair: `node dist/index.js --bot <name> --logout`, attached; resolves with its exit code (0 logged out, 2 not reached). */
 	spawnAttached(plan: { slot: number; bot: string; upstream: string }): Promise<number>;
+	/** ADR-0116 D5: diagnostic/migration notice sink — defaults to `console.error` (`stderr`), NEVER `stdout`. */
+	notice?(line: string): void;
 }
 
 export type FaceEffectsInput = FloorEffects & Partial<WhatsAppFaceEffects>;
@@ -83,6 +86,34 @@ export type FaceEffectsInput = FloorEffects & Partial<WhatsAppFaceEffects>;
 /** A filesystem timestamp that is safe in a filename: 2026-12-09T10-11-12-000Z. */
 function stamp(d: Date): string {
 	return d.toISOString().replace(/[:.]/g, '-');
+}
+
+function emitTokenNotice(e: WhatsAppFaceEffects, action: 'migrated' | 'minted', file: string): void {
+	const sink = e.notice ?? ((line: string) => console.error(line));
+	sink(`[whatsapp-bot] ${formatDsiTokenNotice(action, file)}`);
+}
+
+/** ADR-0116 D3/D5: lazy pre-spawn `dsitoken` upgrade/mint for `on`. Zero writes when already set. */
+function ensureTokenBeforeSpawn(e: WhatsAppFaceEffects): string | null {
+	const file = settingsPath(e.env);
+	let text: string;
+	try {
+		text = e.readSettingsFile();
+	} catch (err) {
+		return `not starting: cannot read ${file} for dsitoken (${err instanceof Error ? err.message : String(err)})`;
+	}
+	const tok = ensureDsiTokenInText(text);
+	if (tok.action === 'kept') return null;
+	if (tok.action === 'unparseable') {
+		return `not starting: ${file} is not a valid YAML mapping — fix it or set top-level dsitoken`;
+	}
+	try {
+		e.writeSettingsFile(tok.text);
+	} catch {
+		return `not starting: missing dsitoken and this session cannot write ${file} — set top-level dsitoken or run from a session with full file access`;
+	}
+	emitTokenNotice(e, tok.action, file);
+	return null;
 }
 
 /** The production spawn of the bot: one node process on the COMPILED entry, detached, its log appended to. */
@@ -109,7 +140,7 @@ function spawnDetached(plan: OnPlan, env: Record<string, string | undefined>, ex
 /** The production effects: real http/spawn/ps/kill/fs. */
 export function defaultEffects(env: NodeJS.ProcessEnv = process.env): WhatsAppFaceEffects {
 	const path = (): string => settingsPath(env);
-	return {
+	const fx: WhatsAppFaceEffects = {
 		env,
 		probe: async (slot, index = 0) => {
 			try {
@@ -159,11 +190,18 @@ export function defaultEffects(env: NodeJS.ProcessEnv = process.env): WhatsAppFa
 			const target = path();
 			const backup = `${target}.bak-${stamp(new Date())}`;
 			copyFileSync(target, backup);
+			const tmp = `${target}.tmp-${process.pid}`;
 			try {
-				const tmp = `${target}.tmp-${process.pid}`;
-				writeFileSync(tmp, text, { mode: statSync(target).mode });
+				const mode = statSync(target).mode & 0o777;
+				writeFileSync(tmp, text, { mode });
+				chmodSync(tmp, mode);
 				renameSync(tmp, target); // atomic: the operator's file is never half-written
 			} catch (err) {
+				try {
+					if (existsSync(tmp)) unlinkSync(tmp);
+				} catch {
+					/* best effort */
+				}
 				try {
 					unlinkSync(backup); // a refused write leaves no backup behind
 				} catch {
@@ -187,8 +225,11 @@ export function defaultEffects(env: NodeJS.ProcessEnv = process.env): WhatsAppFa
 
 		moveAsideDir: (dir) => moveAside(dir),
 		identityNote: IDENTITY_NOTE,
+		beforeSpawn: () => ensureTokenBeforeSpawn(fx),
+		notice: (line) => console.error(line),
 		say: (line) => console.log(line)
 	};
+	return fx;
 }
 
 /** `~/.dsi/logs/whatsapp-bot-<k>-<bot>.log` — the floor log `on` appends to; every bot's log carries its name. */
@@ -224,7 +265,16 @@ export function whatsappFace(e: WhatsAppFaceEffects): FaceConfig {
 /** Fill the face's own effects with their production defaults when a caller passes a bare FloorEffects. */
 export function withFaceEffects(e: FaceEffectsInput): WhatsAppFaceEffects {
 	const prod = defaultEffects(e.env as NodeJS.ProcessEnv);
-	return { ...prod, ...e, pairingFor: e.pairingFor ?? prod.pairingFor } as WhatsAppFaceEffects;
+	const merged: WhatsAppFaceEffects = {
+		...prod,
+		...e,
+		pairingFor: e.pairingFor ?? prod.pairingFor,
+		notice: e.notice ?? prod.notice ?? ((line: string) => console.error(line))
+	};
+	if (e.beforeSpawn === undefined) {
+		merged.beforeSpawn = () => ensureTokenBeforeSpawn(merged);
+	}
+	return merged;
 }
 
 /** The face as the skill meets it (production effects, read lazily — nothing is read at import). */
@@ -247,10 +297,14 @@ export async function pairOrUnpair(e: WhatsAppFaceEffects, args: { verb: string;
 	}
 	const file = settingsPath(e.env);
 	const text = e.readSettingsFile();
-	const declared = readWhatsAppBotsFromText(text).names;
-	const index = declared.indexOf(bot);
-
 	if (verb === 'pair') {
+		const tok = ensureDsiTokenInText(text);
+		if (tok.action === 'unparseable') {
+			e.say(`not pairing: ${file} is not a valid YAML mapping — fix it before pairing`);
+			return 1;
+		}
+		const declared = readWhatsAppBotsFromText(text).names;
+		const index = declared.indexOf(bot);
 		// 1. already paired (its folder is registered, or its status port names a number)? → refuse, nothing written.
 		const status = index >= 0 ? await e.probe(slot, index) : { kind: 'down' as const };
 		const number = status.kind === 'status' && typeof status.status.number === 'string' ? status.status.number : null;
@@ -263,10 +317,10 @@ export async function pairOrUnpair(e: WhatsAppFaceEffects, args: { verb: string;
 			e.say(`not pairing: the floor is full — ${WHATSAPP_BOTS_PER_FLOOR} WhatsApp bots on slot ${slot} already (ADR-0105 D2)`);
 			return 1;
 		}
-		// 3. the edit (pure) and the ONE write (backup, temp file, rename). A denied write spawns nothing.
+		// 3. ensure dsitoken + upsert bot entry in ONE atomic write (ADR-0116 D3). A denied write spawns nothing.
 		let next: string;
 		try {
-			next = upsertWhatsAppBot(text, { name: bot, ...(args.allow !== undefined && args.allow.length > 0 ? { allowJids: args.allow } : {}), ...(args.preset ? { agentPreset: args.preset } : {}) });
+			next = upsertWhatsAppBot(tok.text, { name: bot, ...(args.allow !== undefined && args.allow.length > 0 ? { allowJids: args.allow } : {}), ...(args.preset ? { agentPreset: args.preset } : {}) });
 		} catch (err) {
 			e.say(`not pairing: ${err instanceof Error ? err.message : String(err)}`);
 			return 1;
@@ -277,22 +331,26 @@ export async function pairOrUnpair(e: WhatsAppFaceEffects, args: { verb: string;
 			e.say(`not pairing: this session cannot write ${file} — run from a session with full file access`);
 			return 1;
 		}
-		// 4. the single-bot on path, its spawn carrying the pair window; its "running" line becomes the pairing line.
+		if (tok.action === 'migrated' || tok.action === 'minted') {
+			emitTokenNotice(e, tok.action, file);
+		}
+		// 4. the single-bot on path, its spawn carrying the pair window; gate exit 0 on startBot answering its status port (ADR-0116 D7).
 		const face = whatsappFace({ ...e, readSettingsFile: () => next });
 		let pid: number | null = null;
 		const said: string[] = [];
-		const code = await startBot({ ...e, spawnBot: (plan) => (pid = e.spawnPair(plan)), say: (line) => said.push(line) }, slot, face, bot);
-		for (const line of said) {
-			if (/^(spawned pid|already running)/.test(line)) {
-				const p = Number(/pid (\d+)/.exec(line)?.[1] ?? pid ?? -1);
-				e.say(`pairing (slot ${slot}, bot ${bot}, pid ${p}, log ${e.logPathFor(slot, bot)}) — scan the QR in the log; the bot gives up after ${Math.round(PAIR_WINDOW_MS / 60_000)} minutes`);
-				return 0;
-			}
-			e.say(line);
+		const code = await startBot({ ...e, beforeSpawn: () => null, spawnBot: (plan) => (pid = e.spawnPair(plan)), say: (line) => said.push(line) }, slot, face, bot);
+		if (code === 0) {
+			const live = said.find((line) => /^(running|already running)/.test(line));
+			const p = Number(/pid (\d+)/.exec(live ?? '')?.[1] ?? pid ?? -1);
+			e.say(`pairing (slot ${slot}, bot ${bot}, pid ${p}, log ${e.logPathFor(slot, bot)}) — scan the QR in the log; the bot gives up after ${Math.round(PAIR_WINDOW_MS / 60_000)} minutes`);
+			return 0;
 		}
-		void code;
-		return 1;
+		for (const line of said) e.say(line);
+		return code;
 	}
+
+	const declared = readWhatsAppBotsFromText(text).names;
+	const index = declared.indexOf(bot);
 
 	// ── unpair: stop → logout → move aside → remove, in that order (ADR-0105 D5)
 	if (index < 0) {

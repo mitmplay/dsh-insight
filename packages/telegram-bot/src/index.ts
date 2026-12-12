@@ -22,6 +22,7 @@ import type { BotCommand } from 'grammy/types';
 import YAML from 'yaml';
 
 import { chatMapPathFor, parseBots, selectBot, type BotSpec } from '@deepseek-insight/chat-bridge/bots-config.ts';
+import { readDsiToken } from '@deepseek-insight/chat-bridge/dsi-token.ts';
 
 import { shapeAttachments, TELEGRAM_FILE_CAP_BYTES, type TelegramMediaLoader } from './attachments.ts';
 import { get, keyOf, loadChatMap, saveChatMap, setCwd, setSession, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
@@ -85,12 +86,11 @@ export function readTelegramSettings(path = DEFAULT_SETTINGS_PATH): TelegramSett
 	} catch {
 		doc = {};
 	}
-	const rec = (doc['telegram'] ?? {}) as Record<string, unknown>;
 	const bots = parseBots(doc, 'telegram', 'telegram-bot');
 	return {
 		botToken: '',
 		allowUserIds: [],
-		token: typeof rec['token'] === 'string' ? rec['token'] : '',
+		token: readDsiToken(doc),
 		bots
 	};
 }
@@ -814,7 +814,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly 
 	const missing: string[] = [];
 	if (settings.botToken.length === 0) missing.push('telegram.botToken');
 	if (settings.allowUserIds.length === 0) missing.push('telegram.allowUserIds');
-	if (settings.token.length === 0) missing.push('telegram.token');
+	if (settings.token.length === 0) missing.push('dsitoken');
 	if (missing.length > 0) {
 		console.error(
 			`[telegram-bot] not starting: ${settingsPath} is missing ${missing.join(', ')} — add the telegram: section (see packages/telegram-bot/README.md)`

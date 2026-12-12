@@ -339,7 +339,7 @@ describe('helpers & settings edge branches', () => {
 		const noSections = writeSettingsFile('other: true\n');
 		expect(readWhatsAppSettings(noSections)).toEqual({ token: '', bots: [], wakeupBot: '@' });
 
-		const badToken = writeSettingsFile('telegram:\n  token: 123\nwhatsapp:\n  wakeupBot: "!"\n');
+		const badToken = writeSettingsFile('dsitoken: 123\nwhatsapp:\n  wakeupBot: "!"\n');
 		expect(readWhatsAppSettings(badToken)).toMatchObject({ token: '', wakeupBot: '!', wakeupBotRaw: '!' });
 	});
 
@@ -707,8 +707,7 @@ describe('createLifecycle, baileysLogger, createLogoutGuard & siblingNumbersOnFl
 
 describe('main(env) — boot guards, lifecycle, messages, pair window, and --logout', () => {
 	const VALID_YAML = [
-		'telegram:',
-		'  token: test-token',
+		'dsitoken: test-token',
 		'whatsapp:',
 		'  bots:',
 		'    - name: whatsapp',
@@ -736,15 +735,15 @@ describe('main(env) — boot guards, lifecycle, messages, pair window, and --log
 		await expect(main()).rejects.toThrow('EXIT:1');
 		expect(errSpy).toHaveBeenCalledWith(`[whatsapp-bot] not starting: ${MISSING_BOT_LINE}`);
 
-		// 2. Missing telegram.token using DEFAULT_SETTINGS_PATH (in mocked temp home, never real ~/.dsi)
+		// 2. Missing dsitoken using DEFAULT_SETTINGS_PATH (in mocked temp home, never real ~/.dsi)
 		expect(DEFAULT_SETTINGS_PATH.startsWith(tmpdir())).toBe(true);
 		process.argv = ['node', 'index.ts', '--bot', 'whatsapp'];
 		errSpy.mockClear();
 		await expect(main({ DSI_URL: 'http://127.0.0.1:5175' })).rejects.toThrow('EXIT:1');
-		expect(errSpy.mock.calls[0]?.[0]).toContain('is missing telegram.token');
+		expect(errSpy.mock.calls[0]?.[0]).toContain('is missing dsitoken');
 
 		// 3. Missing whatsapp section
-		const noWa = writeSettingsFile('telegram:\n  token: abc\n');
+		const noWa = writeSettingsFile('dsitoken: abc\n');
 		errSpy.mockClear();
 		await expect(main({ DSI_CONFIG_PATH: noWa, DSI_URL: 'http://127.0.0.1:5175' })).rejects.toThrow('EXIT:1');
 		expect(errSpy.mock.calls[0]?.[0]).toContain(MISSING_WHATSAPP_LINE);
@@ -777,8 +776,7 @@ describe('main(env) — boot guards, lifecycle, messages, pair window, and --log
 		const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
 		hoisted.statusPort = 4251;
 		const cfgPath = writeSettingsFile([
-			'telegram:',
-			'  token: tok',
+			'dsitoken: tok',
 			'whatsapp:',
 			'  wakeupBot: ""',
 			'  bots:',
@@ -800,8 +798,7 @@ describe('main(env) — boot guards, lifecycle, messages, pair window, and --log
 		// Also cover privateMessage: mention + non-string wakeupBot
 		errSpy.mockClear();
 		const mentionPath = writeSettingsFile([
-			'telegram:',
-			'  token: tok',
+			'dsitoken: tok',
 			'whatsapp:',
 			'  wakeupBot: 99',
 			'  bots:',

@@ -1,8 +1,9 @@
 // vitest: node project (serverOnlyTestFiles) — server-only module.
 /**
- * readTelegramConfig tests (Task 1.1-T, spec "2026-12-02 - Telegram Bridge",
- * ADR-0090 D3): the telegram: section parses; a missing section or file →
- * all-empty defaults and never throws; allowUserIds are coerced to numbers.
+ * readTelegramConfig tests (Task 1.1-T, ADR-0090 D3; amended ADR-0116 D1):
+ * top-level `dsitoken` is the sole bridge bearer (legacy `telegram.token` alone
+ * fails closed with token === ''); the `telegram:` section parses botToken and
+ * allowUserIds; missing section or file -> all-empty defaults, never throws.
  */
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,21 +23,26 @@ afterEach(() => {
 });
 
 describe('readTelegramConfig', () => {
-	it('parses a present telegram section', () => {
-		writeFileSync(path, 'telegram:\n  botToken: "123:ABC"\n  allowUserIds: [10, 20]\n  token: sekret\n');
+	it('parses top-level dsitoken alongside the telegram section', () => {
+		writeFileSync(path, 'dsitoken: sekret\ntelegram:\n  botToken: "123:ABC"\n  allowUserIds: [10, 20]\n');
 		expect(readTelegramConfig(path)).toEqual({ botToken: '123:ABC', allowUserIds: [10, 20], token: 'sekret' });
 	});
 
-	it('missing section → all-empty defaults, never throws', () => {
+	it('clean cut (ADR-0116 D1): legacy telegram.token alone fails closed (token === "")', () => {
+		writeFileSync(path, 'telegram:\n  botToken: "123:ABC"\n  token: legacy-secret\n');
+		expect(readTelegramConfig(path)).toEqual({ botToken: '123:ABC', allowUserIds: [], token: '' });
+	});
+
+	it('missing section -> all-empty defaults, never throws', () => {
 		writeFileSync(path, 'a2a:\n  fastPollMs: 1\n');
 		expect(readTelegramConfig(path)).toEqual(DEFAULT_TELEGRAM_CONFIG);
 	});
 
-	it('missing file → defaults', () => {
+	it('missing file -> defaults', () => {
 		expect(readTelegramConfig(join(path, '..', 'nope.yaml'))).toEqual(DEFAULT_TELEGRAM_CONFIG);
 	});
 
-	it('invalid YAML → defaults (never throws)', () => {
+	it('invalid YAML -> defaults (never throws)', () => {
 		writeFileSync(path, 'telegram: [unclosed');
 		expect(readTelegramConfig(path)).toEqual(DEFAULT_TELEGRAM_CONFIG);
 	});
@@ -46,13 +52,13 @@ describe('readTelegramConfig', () => {
 		expect(readTelegramConfig(path).allowUserIds).toEqual([42, 7, 9]);
 	});
 
-	it('non-array allowUserIds and non-string tokens → empty', () => {
-		writeFileSync(path, 'telegram:\n  allowUserIds: 42\n  botToken: 123\n  token: true\n');
+	it('non-array allowUserIds and non-string tokens -> empty', () => {
+		writeFileSync(path, 'dsitoken: true\ntelegram:\n  allowUserIds: 42\n  botToken: 123\n');
 		expect(readTelegramConfig(path)).toEqual(DEFAULT_TELEGRAM_CONFIG);
 	});
 
 	it('honours DSI_CONFIG_PATH when no path is given (the routes call shape)', () => {
-		writeFileSync(path, 'telegram:\n  token: from-env\n');
+		writeFileSync(path, 'dsitoken: from-env\n');
 		process.env.DSI_CONFIG_PATH = path;
 		expect(readTelegramConfig().token).toBe('from-env');
 	});

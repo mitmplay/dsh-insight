@@ -60,7 +60,7 @@ writeFileSync(
 const homeTmp = join(runTmp, 'home');
 // settingsHomeDir() joins $DSI_HOME_DIR + '.dsi' — so the template clones
 // INTO that dot-directory, exactly as a real $HOME would hold it.
-cpSync(join(process.cwd(), 'template', '.dsi'), join(homeTmp, '.dsi'), { recursive: true });
+cpSync(join(process.cwd(), 'template', 'dsi-preset'), join(homeTmp, '.dsi'), { recursive: true });
 process.env.DSI_HOME_DIR = process.env.DSI_HOME_DIR ?? homeTmp;
 // The Session Full Path (2026-09-14): the /path route scans THIS root —
 // a disposable per-run dir (BC-10) the session-copy-path spec seeds;

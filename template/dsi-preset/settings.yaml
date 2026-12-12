@@ -43,23 +43,27 @@ browser:
   screencastMaxFps: 15
 jobs:
   autoClose: false
+# Shared bridge secret (48-hex) used by both Telegram and WhatsApp bots to talk to DSI.
+# Leave blank in the shipped template — DSI auto-generates a unique per-machine secret on first start.
+dsitoken: ""
 telegram:
-  # Telegram Bridge (ADR-0090). Empty values fail CLOSED: the two guarded routes answer 401
-  # and the bot exits 1 with a clear line. botToken: from @BotFather. allowUserIds: your Telegram
-  # user id (message @userinfobot, or /id once allowed). token: `openssl rand -hex 24`.
-  botToken: ""
-  allowUserIds: []
-  token: ""
-whatsapp:
-  # WhatsApp Bridge (ADR-0098, ADR-0105) — Baileys on your own number; opened by `dsi dsh … --wa`
-  # or by the `dsi-whatsapp` skill. One bot per WhatsApp number (up to seven): add more with
-  # /dsi-whatsapp --pair --bot <name> (or dsi dsh … --wa=<name>). Empty allowJids fail CLOSED:
-  # every sender is refused with "Not authorized".
-  # allowJids: your WhatsApp number, country code without "+" (the JID form "…@s.whatsapp.net"
-  # also works; /id replies with it once allowed). allowGroups: also answer in a group when
-  # @mentioned and the sender is allowed. The bridge token is telegram.token above — SHARED,
-  # there is no second secret: fill telegram.token even if you never open the Telegram door.
+  # Telegram Bridge (ADR-0090, ADR-0100, ADR-0108). Empty botToken / allowUserIds fail CLOSED.
+  # botToken: from @BotFather. allowUserIds: your Telegram user id(s) as quoted strings (e.g. "123456789").
+  # agentPreset: sealed bot blueprint (bot-std | bot-ops | bot-coder; absent -> bot-std).
   bots:
-    - name: whatsapp
+    - name: telegram-1
+      botToken: ""
+      allowUserIds: []
+      agentPreset: bot-ops
+whatsapp:
+  # WhatsApp Bridge (ADR-0098, ADR-0105, ADR-0113) — Baileys on your own number; opened by
+  # `dsi dsh ... --wa` or `/dsi-whatsapp`. One bot per WhatsApp number (up to seven).
+  # privateMessage: allow | mention | disabled (mention wakes on whatsapp.wakeupBot, default "@").
+  # allowJids: your WhatsApp number(s), country code without "+" (e.g. "628123456789"); empty = pairing mode (/id only).
+  # agentPreset: sealed bot blueprint (bot-std | bot-ops | bot-coder; absent -> bot-std).
+  bots:
+    - name: whatsapp-1
+      privateMessage: mention
       allowJids: []
+      agentPreset: bot-ops
       allowGroups: false

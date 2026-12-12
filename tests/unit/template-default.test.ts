@@ -49,11 +49,39 @@ describe('the shipped template default — with DSI_TEMPLATE_PATH unset', () => 
 		}
 	});
 
-	it('ships a settings.yaml with its 12 top-level keys', () => {
-		const doc = parse(readFileSync(join(templateHomePath(), 'settings.yaml'), 'utf-8'));
+	it('ships a settings.yaml with 13 top-level keys, dsitoken: "" right before telegram:, and fail-closed bots[] (ADR-0116 D7)', () => {
+		const raw = readFileSync(join(templateHomePath(), 'settings.yaml'), 'utf-8');
+		const doc = parse(raw) as Record<string, unknown>;
 		expect(typeof doc).toBe('object');
 		expect(doc).not.toBeNull();
-		expect(Object.keys(doc as Record<string, unknown>)).toHaveLength(12);
+		const keys = Object.keys(doc);
+		expect(keys).toHaveLength(13);
+		expect(keys.indexOf('dsitoken')).toBe(keys.indexOf('telegram') - 1);
+		expect(doc['dsitoken']).toBe('');
+
+		const tg = doc['telegram'] as { bots: Array<Record<string, unknown>>; token?: unknown };
+		expect(tg.token).toBeUndefined();
+		expect(Array.isArray(tg.bots)).toBe(true);
+		expect(tg.bots).toHaveLength(1);
+		expect(tg.bots[0]).toEqual({
+			name: 'telegram-1',
+			botToken: '',
+			allowUserIds: [],
+			agentPreset: 'bot-ops'
+		});
+		expect(String(tg.bots[0]!['name'])).toMatch(/^[a-z][a-z0-9-]{0,31}$/);
+
+		const wa = doc['whatsapp'] as { bots: Array<Record<string, unknown>> };
+		expect(Array.isArray(wa.bots)).toBe(true);
+		expect(wa.bots).toHaveLength(1);
+		expect(wa.bots[0]).toEqual({
+			name: 'whatsapp-1',
+			privateMessage: 'mention',
+			allowJids: [],
+			agentPreset: 'bot-ops',
+			allowGroups: false
+		});
+		expect(String(wa.bots[0]!['name'])).toMatch(/^[a-z][a-z0-9-]{0,31}$/);
 	});
 });
 

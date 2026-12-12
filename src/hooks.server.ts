@@ -17,8 +17,11 @@
  * fetch behavior.
  */
 
+import { dirname } from 'node:path';
+import { ensureDsiTokenFile } from '@deepseek-insight/chat-bridge/dsi-token.js';
 import { paraglideMiddleware } from '$lib/paraglide/server';
 import { readOperatorYamlLocale } from '$lib/server/locale';
+import { dsiSettingsPath, ensureDsiHome } from '$lib/server/settings-document';
 import { resolveUiLocale, UI_LOCALES } from '$lib/config';
 
 /** The request's dsi.locale cookie value, if it names a fleet locale. */
@@ -32,7 +35,22 @@ function validCookieLocale(request: Request): string | undefined {
 	return raw !== undefined && UI_LOCALES.includes(raw as never) ? raw : undefined;
 }
 
-import type { Handle } from '@sveltejs/kit';
+import type { Handle, ServerInit } from '@sveltejs/kit';
+
+/** ADR-0116 D3: seed home & upgrade/mint `dsitoken` once on server startup
+ *  (covers `pnpm dev` and `node build` restarts that bypass `bin/dsi.mjs`). */
+export const init: ServerInit = () => {
+	const settingsPath = dsiSettingsPath();
+	try {
+		ensureDsiHome(dirname(settingsPath));
+		ensureDsiTokenFile(settingsPath, {
+			backup: true,
+			log: (line) => console.log(`dsi server: ${line}`)
+		});
+	} catch (err) {
+		console.error(`dsi server: dsitoken init skipped: ${err instanceof Error ? err.message : String(err)}`);
+	}
+};
 
 export const handle: Handle = async ({ event, resolve }) => {
 	const yamlLocale = readOperatorYamlLocale();

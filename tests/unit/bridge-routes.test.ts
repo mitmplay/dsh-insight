@@ -60,7 +60,7 @@ beforeEach(() => {
 	const dir = mkdtempSync(join(tmpdir(), 'dsi-bridge-routes-'));
 	settingsPath = join(dir, 'settings.yaml');
 	workspace = join(dir, 'ws');
-	writeFileSync(settingsPath, 'telegram:\n  token: ' + TOKEN + '\n');
+	writeFileSync(settingsPath, 'dsitoken: ' + TOKEN + '\n');
 	process.env.DSI_CONFIG_PATH = settingsPath;
 	fake = {
 		ensureDownlinks: () => {},
@@ -177,6 +177,15 @@ describe('GET session/:id/turn', () => {
 		const res = await turn.GET(mkEvent({ params: { sessionId: 's1' }, request: new Request('http://dsi/api/dsh/session/s1/turn') }));
 		expect(res.status).toBe(401);
 		expect(fake.isRunning).not.toHaveBeenCalled();
+	});
+
+	it('401 when settings only carry legacy telegram.token (ADR-0116 D1 clean cut)', async () => {
+		writeFileSync(settingsPath, 'telegram:\n  token: ' + TOKEN + '\n');
+		const { file, turn } = await importRoutesFresh();
+		const r1 = await turn.GET(mkEvent({ params: { sessionId: 's1' }, request: new Request('http://dsi/api/dsh/session/s1/turn', { headers: auth }) }));
+		expect(r1.status).toBe(401);
+		const r2 = await file.POST({ params: { sessionId: 's1' }, request: post({ name: 'a.txt', mediaType: 'text/plain', data: 'aGk=' }, auth.authorization) } as never);
+		expect(r2.status).toBe(401);
 	});
 
 	it('idle → {ok:true, running:false} immediately (one flag read, no timer)', async () => {

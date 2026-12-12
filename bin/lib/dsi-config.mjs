@@ -13,6 +13,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { ensureDsiTokenFile } from '@deepseek-insight/chat-bridge/dsi-token.js';
 import { parse, stringify } from 'yaml';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -94,4 +95,15 @@ export function setDshAuthToken(token) {
 	renameSync(temp, configPath);
 	// Tilde-compress $HOME so the log line stays portable (no /Users/<you> leak).
 	console.log(`dsi dsh: authToken updated in ${configPath.startsWith(homedir()) ? `~${configPath.slice(homedir().length)}` : configPath}`);
+}
+
+/** Ensure top-level `dsitoken` is populated in `$DSI_CONFIG_PATH` / `~/.dsi/settings.yaml`
+ *  (ADR-0116 D2/D3): promotes any legacy bridge secret -> `dsitoken` or mints a fresh 48-hex
+ *  secret directly before `telegram:`. Atomic with timestamped backup; no-op when already
+ *  set or missing; never logs the secret value. */
+export function ensureDsiToken() {
+	return ensureDsiTokenFile(dsiConfigPath(), {
+		backup: true,
+		log: (line) => console.log(`dsi dsh: ${line}`)
+	});
 }

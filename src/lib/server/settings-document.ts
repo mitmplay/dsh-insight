@@ -17,6 +17,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, wr
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
+import { ensureDsiTokenFile } from '@deepseek-insight/chat-bridge/dsi-token.js';
 import { isConfigRecord } from '$lib/config';
 import { parse, parseDocument, stringify } from 'yaml';
 
@@ -130,6 +131,7 @@ export function ensureDsiHome(homePath?: string, templatePath?: string): EnsureH
 	if (!existsSync(template)) return 'no-template';
 	if (!existsSync(home)) {
 		cpSync(template, home, { recursive: true });
+		ensureBridgeTokenIfPresent(join(home, 'settings.yaml'));
 		return 'cloned';
 	}
 	// Seed signature: only a DSI home (settings.yaml written by the CLI seed
@@ -155,16 +157,34 @@ function repairTouchedHome(home: string, template: string): void {
 			}
 		}
 	}
-	// (b) the stub fill.
+	// (b) the stub fill (ADR-0109 D5b, widened by ADR-0116 D4 to `{ dsh }` or `{ dsh, dsitoken }`).
 	try {
 		const settingsPath = join(home, 'settings.yaml');
 		const stub = parse(readFileSync(settingsPath, 'utf-8'));
-		if (!isConfigRecord(stub) || Object.keys(stub).length !== 1 || !('dsh' in stub)) return;
+		if (!isConfigRecord(stub)) return;
+		const keys = Object.keys(stub);
+		if (keys.length === 0 || !keys.includes('dsh') || !keys.every((k) => k === 'dsh' || k === 'dsitoken')) return;
 		const shipped = parse(readFileSync(join(template, 'settings.yaml'), 'utf-8'));
 		if (!isConfigRecord(shipped)) return;
 		writeAtomic(settingsPath, stringify({ ...shipped, ...stub }));
+		ensureBridgeTokenIfPresent(settingsPath);
 	} catch {
 		// Not ours to repair (unparseable, unreadable) — leave it alone.
+	}
+}
+
+/** ADR-0116 D3: mint/upgrade `dsitoken` on freshly cloned or stub-filled settings
+ *  when the settings document carries a `dsitoken` or `telegram` key (keeps synthetic
+ *  non-bridge test templates untouched). */
+function ensureBridgeTokenIfPresent(settingsPath: string): void {
+	try {
+		if (!existsSync(settingsPath)) return;
+		const doc = parseYamlSettings(readFileSync(settingsPath, 'utf-8'));
+		if (doc !== null && ('dsitoken' in doc || 'telegram' in doc)) {
+			ensureDsiTokenFile(settingsPath, { backup: false });
+		}
+	} catch {
+		// Never crash first-start bootstrap on read-only/unparseable fixtures.
 	}
 }
  

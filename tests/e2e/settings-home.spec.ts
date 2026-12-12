@@ -35,6 +35,8 @@ async function openFloorWithComposer(page: import('@playwright/test').Page): Pro
 	});
 	await page.goto(`/?sessionKey=${STUB_SESSION_ID}`);
 	await expect(page.getByTestId('prompt-textarea')).toBeVisible();
+	// Wait for client hydration (onMount strips ?sessionKey= via replaceState) before typing into the SSR textarea.
+	await expect(page).toHaveURL(/\/$/);
 }
 
 test('01 · /dsi-settings opens a titled explorer over ~/.dsi', async ({ page }) => {

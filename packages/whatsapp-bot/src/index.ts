@@ -17,6 +17,7 @@ import { classifyPromptError, imagesToLandings, noImagesLine, withLandedPaths } 
 import { ARM_TIMEOUT_MS, LEDGER_HEAD, NO_REPLY, runTurn } from '@deepseek-insight/chat-bridge/turn-loop.ts';
 import { httpGet, parseStatusBody } from '@deepseek-insight/chat-bridge/floor-plan.ts';
 import { readWhatsAppBots, type WhatsAppBotSpec } from '@deepseek-insight/chat-bridge/bots-config.ts';
+import { readDsiToken } from '@deepseek-insight/chat-bridge/dsi-token.ts';
 import { peekSlotFromStamp, WHATSAPP_BOTS_PER_FLOOR, whatsappPortForSlot, whatsappStatusUrl } from '@deepseek-insight/chat-bridge/slot.ts';
 
 import { WHATSAPP_BOT_NAME } from './floor-cli.ts';
@@ -48,7 +49,7 @@ export const PKG_VERSION: string = (() => {
 })();
 
 export interface WhatsAppSettings {
-	/** The bridge token — read from 'telegram.token', shared by both doors (ADR-0098 D3). */
+	/** The bridge token — read from top-level `dsitoken`, shared by both doors (ADR-0098 D3, amended ADR-0116 D1). */
 	token: string;
 	/** Every declared WhatsApp bot, in order (ADR-0105 D1): `whatsapp.bots[]`, or the flat block lifted into one bot `whatsapp`. */
 	bots: WhatsAppBotSpec[];
@@ -187,14 +188,13 @@ export function readWhatsAppSettings(path = DEFAULT_SETTINGS_PATH): WhatsAppSett
 	} catch {
 		doc = {};
 	}
-	const telegram = (doc['telegram'] ?? {}) as Record<string, unknown>;
 	// ADR-0113 D2: the section's one wake character. Usable only as a non-blank string; anything else is the
 	// default `@`, and the file's value rides along so the boot line can name it (D8).
 	const section = (doc['whatsapp'] ?? {}) as Record<string, unknown>;
 	const wakeupBotRaw = section['wakeupBot'];
 	const wakeupBot = typeof wakeupBotRaw === 'string' && wakeupBotRaw.trim().length > 0 ? wakeupBotRaw.trim() : DEFAULT_WAKEUP;
 	return {
-		token: typeof telegram['token'] === 'string' ? telegram['token'] : '',
+		token: readDsiToken(doc),
 		// ADR-0105 D1: bots[] is authoritative; the flat block is the one bot `whatsapp`
 		bots: readWhatsAppBots(doc),
 		wakeupBot,
@@ -800,7 +800,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 	const settingsPath = env['DSI_CONFIG_PATH'] ?? DEFAULT_SETTINGS_PATH;
 	const settings = readWhatsAppSettings(settingsPath);
 	if (settings.token.length === 0) {
-		log(LOG_PREFIX + ' not starting: ' + settingsPath + ' is missing telegram.token — add the whatsapp: section (see packages/whatsapp-bot/README.md)');
+		log(LOG_PREFIX + ' not starting: ' + settingsPath + ' is missing dsitoken — set top-level dsitoken or restart DSI to auto-generate it (see packages/whatsapp-bot/README.md)');
 		process.exit(1);
 	}
 	if (settings.bots.length === 0) {

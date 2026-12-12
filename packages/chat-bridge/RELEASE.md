@@ -1,5 +1,12 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
+## 0.6.0
+
+2026-12-12 — **The Bridge Secret (`dsitoken` module & `beforeSpawn` seam, ADR-0116, `0d289dcd`, `8fe8162a`).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi`, `@deepseek-insight/whatsapp-bot`, and `@deepseek-insight/telegram-bot`.
+
+- **`dsi-token` is the tenth bridge module** (`src/dsi-token.ts`) — single source of truth for `generateDsiToken()`, `readDsiToken()` (top-level `dsitoken` only), comment-preserving YAML-AST `ensureDsiTokenInText()`, `formatDsiTokenNotice()`, and atomic `ensureDsiTokenFile()`. Pinned by `tests/dsi-token.test.ts` (16 tests).
+- **`FloorEffects.beforeSpawn?`** (`src/floor-plan.ts`) — optional pre-spawn gate invoked inside `startBot()` immediately before `spawnBot()` (strictly after unpaired-skip, already-running, foreign-port, and other-floor checks). Pinned by `tests/floor-plan.test.ts` (59 tests).
+
 ## 0.5.1
 
 2026-12-12 — **turn-loop coverage test suite** (`5b0851ba`). Publish is **operator-gated**. Stale on npm: `0.5.0` was published before `5b0851ba`.

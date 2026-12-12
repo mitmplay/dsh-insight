@@ -300,6 +300,13 @@ export interface FloorEffects {
 	 * one-identity rule. Absent = Telegram's (ADR-0091 D6).
 	 */
 	identityNote?: string;
+	/**
+	 * ADR-0116 D5: lazy pre-spawn gate invoked inside `startBot()` immediately before
+	 * `spawnBot(plan)` — AFTER unpaired-skip, already-running, foreign-port, and
+	 * other-floor collision checks. Return `null` to proceed, or a non-null refusal
+	 * message to emit via `say` and exit `1` without spawning.
+	 */
+	beforeSpawn?(plan: OnPlan): Promise<string | null> | string | null;
 	say(line: string): void;
 }
 
@@ -573,6 +580,13 @@ export async function startBot(e: FloorEffects, slotArg: number | null, face: Fa
 			e.say(
 				`not starting: another floor's bot ${bot} is already running -- slot ${s}, pid ${p.status.pid}, upstream ${p.status.upstream}. ${e.identityNote ?? DEFAULT_IDENTITY_NOTE}; --off slot ${s} --bot ${bot} first.`
 			);
+			return 1;
+		}
+	}
+	if (e.beforeSpawn !== undefined) {
+		const refusal = await e.beforeSpawn(plan);
+		if (refusal !== null) {
+			e.say(refusal);
 			return 1;
 		}
 	}

@@ -160,4 +160,44 @@ describe('ensureDsiHome', () => {
 		expect(doc.missing).toBe(false);
 		expect(doc.text).toContain('refreshMs: 1234');
 	});
+	// ADR-0116 D3/D4: cloned bridge templates mint dsitoken; widened stub repair accepts { dsh, dsitoken }.
+	it('ADR-0116 D3 — cloned template with dsitoken: "" mints a 48-hex dsitoken right before telegram:', () => {
+		writeFileSync(join(template, 'settings.yaml'), 'home:\n  refreshMs: 1234\ndsitoken: ""\ntelegram:\n  bots: []\n', 'utf-8');
+		expect(ensureDsiHome(home, template)).toBe('cloned');
+		const doc = parse(readFileSync(join(home, 'settings.yaml'), 'utf-8')) as Record<string, unknown>;
+		const keys = Object.keys(doc);
+		expect(keys.indexOf('dsitoken')).toBe(keys.indexOf('telegram') - 1);
+		expect(doc['dsitoken']).toMatch(/^[0-9a-f]{48}$/);
+	});
+
+	it('ADR-0116 D4 — repairs a { dsh } stub against a bridge template, preserving dsh and minting dsitoken', () => {
+		writeFileSync(join(template, 'settings.yaml'), 'home:\n  refreshMs: 1234\ndsitoken: ""\ntelegram:\n  bots: []\n', 'utf-8');
+		mkdirSync(home, { recursive: true });
+		writeFileSync(join(home, 'settings.yaml'), 'dsh:\n  authToken: t\n', 'utf-8');
+		expect(ensureDsiHome(home, template)).toBe('merged');
+		const doc = parse(readFileSync(join(home, 'settings.yaml'), 'utf-8')) as Record<string, unknown>;
+		expect(doc['dsh']).toEqual({ authToken: 't' });
+		expect(doc['home']).toEqual({ refreshMs: 1234 });
+		expect(doc['dsitoken']).toMatch(/^[0-9a-f]{48}$/);
+	});
+
+	it('ADR-0116 D4 — repairs a { dsh, dsitoken } launcher stub, preserving both keys while merging template keys', () => {
+		writeFileSync(join(template, 'settings.yaml'), 'home:\n  refreshMs: 1234\ndsitoken: ""\ntelegram:\n  bots: []\n', 'utf-8');
+		mkdirSync(home, { recursive: true });
+		const existingToken = 'a'.repeat(48);
+		writeFileSync(join(home, 'settings.yaml'), `dsh:\n  authToken: t\ndsitoken: ${existingToken}\n`, 'utf-8');
+		expect(ensureDsiHome(home, template)).toBe('merged');
+		const doc = parse(readFileSync(join(home, 'settings.yaml'), 'utf-8')) as Record<string, unknown>;
+		expect(doc['dsh']).toEqual({ authToken: 't' });
+		expect(doc['dsitoken']).toBe(existingToken);
+		expect(doc['home']).toEqual({ refreshMs: 1234 });
+	});
+
+	it('ADR-0116 D4 — non-stub settings with home + dsh + dsitoken stays byte-identical on merged', () => {
+		mkdirSync(home, { recursive: true });
+		const text = 'home:\n  refreshMs: 9\ndsh:\n  authToken: keep\ndsitoken: ""\n';
+		writeFileSync(join(home, 'settings.yaml'), text, 'utf-8');
+		expect(ensureDsiHome(home, template)).toBe('merged');
+		expect(readFileSync(join(home, 'settings.yaml'), 'utf-8')).toBe(text);
+	});
 });

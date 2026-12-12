@@ -837,3 +837,63 @@ describe('ADR-0105 D6 — the status table prints a pairing column only when the
 		expect(g.said[0]!.split('\n')[0]).toBe('slot  running  pid  uptime  upstream');
 	});
 });
+describe('ADR-0116 D5 — FloorEffects.beforeSpawn lazy pre-spawn gate', () => {
+	it('allows spawnBot to proceed when beforeSpawn returns null and receives the OnPlan', async () => {
+		const f = fakePorts({ env: { DSI_UI: UP } });
+		const seen: string[] = [];
+		f.e.beforeSpawn = (plan) => {
+			seen.push(`${plan.slot}:${plan.bot}:${plan.port}`);
+			return null;
+		};
+		f.e.spawnBot = (plan) => {
+			f.spawns.push(plan);
+			upBot(f, plan.bot, plan.index, 601);
+			return 601;
+		};
+		expect(await runOn(f.e, null, WAM, 'sales')).toBe(0);
+		expect(seen).toEqual(['1:sales:4151']);
+		expect(f.spawns).toHaveLength(1);
+	});
+
+	it('emits refusal line, exits 1, and never calls spawnBot when beforeSpawn returns a string', async () => {
+		const f = fakePorts({ env: { DSI_UI: UP } });
+		f.e.beforeSpawn = () => 'not starting: cannot write dsitoken to ~/.dsi/settings.yaml';
+		expect(await runOn(f.e, null, WAM, 'sales')).toBe(1);
+		expect(f.spawns).toHaveLength(0);
+		expect(f.said).toEqual(['not starting: cannot write dsitoken to ~/.dsi/settings.yaml']);
+	});
+
+	it('is NOT invoked on unpaired-skip, already-running, foreign-port, or other-floor collision', async () => {
+		let calls = 0;
+		const count = () => { calls += 1; return null; };
+
+		// 1. unpaired-skip (explicit and bare on)
+		const f1 = fakePorts({ env: { DSI_UI: UP }, unpaired: ['ops'] });
+		f1.e.beforeSpawn = count;
+		expect(await runOn(f1.e, null, WAM, 'ops')).toBe(0);
+		expect(calls).toBe(0);
+
+		// 2. already running on own port
+		const f2 = fakePorts({ env: { DSI_UI: UP } });
+		upBot(f2, 'sales', 1, 701);
+		f2.e.beforeSpawn = count;
+		expect(await runOn(f2.e, null, WAM, 'sales')).toBe(0);
+		expect(calls).toBe(0);
+
+		// 3. foreign process holding own port
+		const f3 = fakePorts({ env: { DSI_UI: UP } });
+		f3.answers[4151] = { kind: 'foreign', detail: 'HTTP 200: hi' };
+		f3.e.beforeSpawn = count;
+		expect(await runOn(f3.e, null, WAM, 'sales')).toBe(1);
+		expect(calls).toBe(0);
+
+		// 4. another floor already running the bot
+		const f4 = fakePorts({ env: { DSI_UI: UP } });
+		f4.answers[whatsappPortForSlot(2, 1)] = { kind: 'status', status: body(88, { slot: 2, bot: 'sales', upstream: 'http://127.0.0.1:5275' }) };
+		f4.commands[88] = WA_CMD('sales');
+		f4.e.beforeSpawn = count;
+		expect(await runOn(f4.e, null, WAM, 'sales')).toBe(1);
+		expect(calls).toBe(0);
+	});
+});
+

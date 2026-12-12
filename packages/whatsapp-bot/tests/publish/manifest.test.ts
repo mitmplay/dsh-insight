@@ -11,9 +11,9 @@ const PKG_DIR = join(import.meta.dirname, '../..');
 describe('publish manifest (W2 2.1-T)', () => {
 	const pkg = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8'));
 
-	it('is public, versioned 0.7.1, with exactly baileys + qrcode-terminal (the 2.3 renderer) + marked + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (ADR-0098 D1/D2/E1)', () => {
+	it('is public, versioned 0.8.0, with exactly baileys + qrcode-terminal (the 2.3 renderer) + marked + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (ADR-0098 D1/D2/E1)', () => {
 		expect(pkg).not.toHaveProperty('private');
-		expect(pkg.version).toBe('0.7.1');
+		expect(pkg.version).toBe('0.8.0');
 		expect(pkg.name).toBe('@deepseek-insight/whatsapp-bot');
 		expect(pkg.type).toBe('module');
 		expect(Object.keys(pkg.dependencies).sort()).toEqual(['baileys', 'marked', 'qrcode-terminal', 'yaml']);
@@ -59,8 +59,9 @@ describe('publish manifest (W2 2.1-T)', () => {
 		expect(paths).toContain('dist/floor-cli.js');
 		expect(paths.filter((p) => p.includes('chat-bridge')).sort()).toEqual(
 			// 8 since ADR-0101 D7 (2026-12-06): turn-watcher rides in every face's dist (lockstep, shared bridge);
-			// 9 since ADR-0110 D4 (2026-12-10): prompt-fallback — what a door does with a refused prompt
-			['bots-config', 'chat-map', 'dsi-client', 'floor-plan', 'prompt-fallback', 'slot', 'status-listener', 'turn-loop', 'turn-watcher'].map((m) => `dist/chat-bridge/src/${m}.js`)
+			// 9 since ADR-0110 D4 (2026-12-10): prompt-fallback — what a door does with a refused prompt;
+			// 10 since ADR-0116 D2 (2026-12-12): dsi-token — shared bridge secret reader + YAML-AST bootstrap
+			['bots-config', 'chat-map', 'dsi-client', 'dsi-token', 'floor-plan', 'prompt-fallback', 'slot', 'status-listener', 'turn-loop', 'turn-watcher'].map((m) => `dist/chat-bridge/src/${m}.js`)
 		);
 		const compiled = readdirSync(join(PKG_DIR, 'dist')).filter((f) => f.endsWith('.js'));
 		for (const f of compiled) expect(paths, `pack list must contain dist/${f}`).toContain(`dist/${f}`);

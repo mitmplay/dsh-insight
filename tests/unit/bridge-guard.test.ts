@@ -1,8 +1,8 @@
 // vitest: node project (serverOnlyTestFiles) — server-only module.
 /**
- * requireBridgeToken tests (Task 1.2-T, ADR-0090 D3): missing header, wrong
- * token, non-Bearer scheme and an EMPTY configured token all fail CLOSED
- * with 401 {ok:false,error:{code:'unauthorized'}}; the right token → null.
+ * requireBridgeToken tests (Task 1.2-T, ADR-0090 D3; amended ADR-0116 D1):
+ * missing header, wrong token, non-Bearer scheme, EMPTY configured dsitoken,
+ * and legacy telegram.token alone all fail CLOSED with 401; matching dsitoken -> null.
  */
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,8 +13,8 @@ import { requireBridgeToken } from '$lib/server/bridge-guard';
 
 let path: string;
 
-function writeSettings(telegramYaml: string | null): void {
-	writeFileSync(path, telegramYaml === null ? 'a2a: {}\n' : 'telegram:\n' + telegramYaml);
+function writeSettings(yaml: string): void {
+	writeFileSync(path, yaml);
 }
 
 function req(authorization?: string): Request {
@@ -26,7 +26,7 @@ function req(authorization?: string): Request {
 
 beforeEach(() => {
 	path = join(mkdtempSync(join(tmpdir(), 'dsi-bridge-guard-')), 'settings.yaml');
-	writeSettings('  token: sekret\n');
+	writeSettings('dsitoken: sekret\n');
 });
 
 afterEach(() => {
@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 describe('requireBridgeToken — fail closed', () => {
-	it('missing Authorization header → 401 unauthorized', async () => {
+	it('missing Authorization header -> 401 unauthorized', async () => {
 		const res = requireBridgeToken(req(), path);
 		expect(res?.status).toBe(401);
 		expect(await res?.json()).toEqual({
@@ -43,26 +43,31 @@ describe('requireBridgeToken — fail closed', () => {
 		});
 	});
 
-	it('wrong token → 401', () => {
+	it('wrong token -> 401', () => {
 		expect(requireBridgeToken(req('Bearer nope'), path)?.status).toBe(401);
 	});
 
-	it('non-Bearer scheme → 401', () => {
+	it('non-Bearer scheme -> 401', () => {
 		expect(requireBridgeToken(req('Basic sekret'), path)?.status).toBe(401);
 	});
 
-	it('empty configured token → 401 even when the header matches nothing', () => {
-		writeSettings('  botToken: x\n');
+	it('empty configured dsitoken -> 401 even when the header matches nothing', () => {
+		writeSettings('dsitoken: ""\ntelegram:\n  botToken: x\n');
 		expect(requireBridgeToken(req('Bearer '), path)?.status).toBe(401);
 		expect(requireBridgeToken(req('Bearer sekret'), path)?.status).toBe(401);
 	});
 
-	it('no telegram section at all → 401', () => {
-		writeSettings(null);
+	it('clean cut (ADR-0116 D1): legacy telegram.token alone fails closed with 401', () => {
+		writeSettings('telegram:\n  token: sekret\n');
 		expect(requireBridgeToken(req('Bearer sekret'), path)?.status).toBe(401);
 	});
 
-	it('correct bearer → null (caller may proceed)', () => {
+	it('no dsitoken at all -> 401', () => {
+		writeSettings('a2a: {}\n');
+		expect(requireBridgeToken(req('Bearer sekret'), path)?.status).toBe(401);
+	});
+
+	it('correct bearer -> null (caller may proceed)', () => {
 		expect(requireBridgeToken(req('Bearer sekret'), path)).toBeNull();
 		expect(requireBridgeToken(req('Bearer   sekret  '), path)).toBeNull();
 	});

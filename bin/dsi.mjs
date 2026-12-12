@@ -50,7 +50,7 @@ import { ensureTelegramBot, startTelegramBot, parseTg } from './lib/telegram-doo
 import { ensureWhatsAppBot, startWhatsAppBots, parseWa } from './lib/whatsapp-door.mjs';
 import { applySlotSugar } from './lib/slot-sugar.mjs';
 import { isDevFloorAlive, devFloorPid, floorCommand, readFloorEnv } from './lib/dev-floor-procs.mjs';
-import { dsiConfigPath, dsiTemplatePath, ensureDsiConfig, setDshAuthToken } from './lib/dsi-config.mjs';
+import { dsiConfigPath, dsiTemplatePath, ensureDsiConfig, ensureDsiToken, setDshAuthToken } from './lib/dsi-config.mjs';
 import { runOvPlugin } from './lib/ov-plugin.mjs';
 import { ensureBlueprints, waitForBlueprints, REQUIRED_BLUEPRINTS } from './lib/blueprint-shelf.mjs';
 import { applyDshPathSugar, applyDshVersionSugar, dshWebVersion, dshPackageCached, warnIfFirstRunDownload, hostPortFromArgs } from './lib/host-launch.mjs';
@@ -510,6 +510,7 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 	// template clone only runs later, inside the UI child). Seed it BEFORE any
 	// child spawns so the first token announce lands, not "token capture failed".
 	ensureDsiConfig();
+	ensureDsiToken();
 	// ADR-0111 D2: every start ensures the blueprints — the skills mirror ran
 	// just before this call (bin/dsi.mjs, the dsh branch), the seal and the
 	// installs land here, BEFORE the host child spawns (the host reads the
@@ -859,7 +860,9 @@ if (command === 'web') {
 	if (tg.flag) ensureTelegramBot();
 	if (wa.flag) ensureWhatsAppBot();
 	if (!applySlotSugar(withDev ? 'pair' : 'build')) process.exit(64);
+	ensureDsiConfig();
 	if (token !== undefined) setDshAuthToken(token);
+	ensureDsiToken();
 	runSkillsMirror();
 	// ADR-0111 D2: same ensure step as the pair, after the mirror, before the child.
 	ensureBlueprints({ templateRoot: path.resolve(dsiTemplatePath(), '..'), webVersion: dshWebVersion() });

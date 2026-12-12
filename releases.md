@@ -1,3 +1,24 @@
+## 0.19.12
+
+Bumped from 0.19.11 — The Bridge Secret (ADR-0116): top-level `dsitoken` replaces `telegram.token`, auto-mints on greenfield boot and auto-migrates on restart, template refreshed to current `bots[]` schema, and `dsi-whatsapp pair` stops reporting false success on early bot crash.
+
+### Features
+- **Top-level `dsitoken` & automatic bridge-secret bootstrap/migration** (ADR-0116, `0d289dcd`, `fb221414`, `ea2ca74d`, merged `b7e270bc`) — moved the shared 48-hex bridge password from `telegram.token` to top-level `dsitoken` directly before `telegram:` with a clean cut across all readers (`src/lib/server/telegram-config.ts`, `bridge-guard.ts`, `telegram-bot`, `whatsapp-bot`). Added `packages/chat-bridge/src/dsi-token.ts` (comment-preserving YAML-AST upgrader + atomic backup/rename writer) and wired it into `dsi dsh` & `dsi web` (`bin/lib/dsi-config.mjs`, `bin/dsi.mjs`), server startup (`src/hooks.server.ts` `ServerInit` + `src/lib/server/settings-document.ts` fresh clone & widened `{ dsh, dsitoken }` ADR-0109 D5b stub repair), and lazy pre-spawn `FloorEffects.beforeSpawn` hooks on both bot CLIs (notices strictly on `stderr`). Pinned by `packages/chat-bridge/tests/dsi-token.test.ts` (16), `packages/chat-bridge/tests/floor-plan.test.ts` (59), `tests/unit/hooks-init.test.ts` (4), and updated unit suites across `dsi-config`, `dsi-cli`, `home-template`, `telegram-config`, `bridge-guard`, and `bridge-routes` (122 tests).
+- **Refreshed greenfield `template/dsi-preset/settings.yaml`** (ADR-0116 D7, `fb221414`) — replaced the stale pre-ADR-0100 flat `telegram:` block with top-level `dsitoken: ""` above `telegram.bots[]` (`telegram-1`) and updated `whatsapp.bots[]` (`whatsapp-1`, `privateMessage: mention`, `agentPreset: bot-ops`, fail-closed empty allow-lists). Pinned by `tests/unit/template-default.test.ts` (13 top-level keys) and `pnpm run pack:gate` (20 expected files).
+
+### Bug fixes
+- **`dsi-whatsapp pair` returned exit `0` claiming "scan the QR" when the spawned bot died immediately** (ADR-0116 D7, `ea2ca74d`) — root cause: `pairOrUnpair()` in `packages/whatsapp-bot/src/floor-cli.ts` ignored `startBot()`'s exit code (`void code`) and returned `0` upon seeing the initial `spawned pid` line. Now gates exit `0` + the QR line strictly on `startBot()` returning `0` (status port answered), otherwise prints diagnostic lines naming the log path and exits `1`. Pinned by `packages/whatsapp-bot/tests/floor-cli.test.ts` (26) and `floor-cli-coverage.test.ts` (26), plus Live-Verify probes on `:5200`.
+- **Stale `template/.dsi` path in `playwright.config.ts:63` & `settings-home.spec.ts` hydration race** (`fb221414`, `8fe8162a`) — updated `playwright.config.ts:63` from `template/.dsi` to `template/dsi-preset` (fixing ENOENT on E2E startup) and added `await expect(page).toHaveURL(/\/$/);` in `tests/e2e/settings-home.spec.ts` so `/dsi-settings` input waits for client hydration (4/4 passing across consecutive runs).
+
+### Notes
+- Refreshed root `README.md` with the Harness-bot overview, sealed blueprint table (`bot-ops`, `bot-coder`, `bot-std`), and `dsitoken` config snippets (`1bad9952`), plus updated `packages/{telegram,whatsapp}-bot/README.md`, active bridge KBs, and byte-identical `dsi-whatsapp` / `dsi-telegram` skill mirrors (`8fe8162a`).
+- ADR-0116 Accepted (`b25ce843`); full design doc, Karpathy context, PRD, Tasks, spec-check, and Live-Verify `Completion Notes.md` archived under `dev/specs/2026-12/2026-12-12 - The Bridge Secret/`.
+
+### Sub-packages
+- chat-bridge 0.5.1 → 0.6.0 — added 10th bridge module `src/dsi-token.ts` (YAML-AST `dsitoken` reader/migrator/minter + atomic writer) and `FloorEffects.beforeSpawn` pre-spawn hook (published separately; the installed dsi requires it through its range)
+- telegram-bot 0.8.1 → 0.9.0 — clean cut from `telegram.token` to top-level `dsitoken` plus lazy `beforeSpawn` auto-migrate/mint on `floor on` with `stderr`-only notices (installed by `--tg`, unpinned)
+- whatsapp-bot 0.7.1 → 0.8.0 — clean cut to top-level `dsitoken`, single-write `pair` + lazy `on` auto-migrate/mint (`stderr`-only notices), and honest `pair` exit-code gate (installed by `--wa`, unpinned)
+
 ## 0.19.11
 
 Bumped from 0.19.10 — DSH 0.3.0-alpha.1 compatibility: model catalog switched to `models/catalog`, `dsh.webVersion` bumped to `0.3.0-alpha.1`, browser coverage tests type-clean, and bot coverage suites added.

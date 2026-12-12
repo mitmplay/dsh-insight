@@ -75,9 +75,9 @@ import {
 } from '../src/floor-cli.ts';
 
 const UP = 'http://127.0.0.1:5175';
-const FLAT = ['telegram:', '  token: t', 'whatsapp:', '  agentPreset: bot-ops', '  allowJids:', '    - "1@s.whatsapp.net"', '  allowGroups: false', ''].join('\n');
-const THREE = ['telegram:', '  token: t', 'whatsapp:', '  bots:', '    - name: whatsapp', '      agentPreset: bot-ops', '      allowJids: ["1@s.whatsapp.net"]', '      allowGroups: false', '    - name: sales', '      agentPreset: bot-coder', '      allowJids: ["628123456789"]', '      allowGroups: false', '    - name: ops', '      allowJids: []', '      allowGroups: false', ''].join('\n');
-const EMPTY_BOTS = ['telegram:', '  token: t', 'whatsapp:', '  bots: []', ''].join('\n');
+const FLAT = ['dsitoken: t', 'whatsapp:', '  agentPreset: bot-ops', '  allowJids:', '    - "1@s.whatsapp.net"', '  allowGroups: false', ''].join('\n');
+const THREE = ['dsitoken: t', 'whatsapp:', '  bots:', '    - name: whatsapp', '      agentPreset: bot-ops', '      allowJids: ["1@s.whatsapp.net"]', '      allowGroups: false', '    - name: sales', '      agentPreset: bot-coder', '      allowJids: ["628123456789"]', '      allowGroups: false', '    - name: ops', '      allowJids: []', '      allowGroups: false', ''].join('\n');
+const EMPTY_BOTS = ['dsitoken: t', 'whatsapp:', '  bots: []', ''].join('\n');
 const WA_CMD = (bot: string): string => `node /x/packages/whatsapp-bot/dist/index.js --bot ${bot}`;
 
 const tempDirs: string[] = [];
@@ -429,14 +429,15 @@ describe('whatsapp floor-cli — pairOrUnpair edge branches', () => {
 		expect(w.said[0]).toMatch(/^not starting: http:\/\/127\.0\.0\.1:4151\/ is held by something that is not the bot/);
 	});
 
-	it('pair falls back to captured pid when line has no digits, and to -1 when both line and pid lack a number', async () => {
-		// Branch 1: spawnPair returns -1 → line is "spawned pid -1 ..." → /pid (\d+)/ misses, falls back to pid (-1)
+	it('pair exits 1 with diagnostics when status port never answers (ADR-0116 D7), and falls back to pid -1 when already running lacks digits', async () => {
+		// Branch 1: spawnPair returns -1 and status port never answers → startBot times out (exit 1), NO scan-the-QR lie
 		const w1 = makeEffects({ settings: FLAT, unpaired: ['sales'], spawnPairPid: -1 });
-		expect(await pairOrUnpair(w1.e, { verb: 'pair', slot: 1, bot: 'sales' })).toBe(0);
-		expect(w1.said[0]).toContain('pairing (slot 1, bot sales, pid -1,');
+		expect(await pairOrUnpair(w1.e, { verb: 'pair', slot: 1, bot: 'sales' })).toBe(1);
+		expect(w1.said.join('\n')).not.toContain('scan the QR');
+		expect(w1.said.some((l) => l.includes('did not answer within 5 s'))).toBe(true);
 
 		// Branch 2: newly added bot is already running with negative pid (spawnPair never called so pid === null)
-		// → /pid (\d+)/ misses AND pid is null → falls back to -1
+		// → startBot exits 0, /pid (\d+)/ misses AND pid is null → falls back to -1
 		const w2 = makeEffects({
 			settings: FLAT,
 			unpaired: ['sales'],

@@ -276,7 +276,7 @@ describe('readTelegramSettings & bootIdentity uncovered branches', () => {
 	it('readTelegramSettings coerces missing or non-string bridge token to empty string', () => {
 		const p = makeTempFile(
 			'settings.yaml',
-			['telegram:', '  token: 12345', '  bots:', '    - name: ops', '      botToken: "1:ops"', '      allowUserIds: [42]'].join('\n')
+			['dsitoken: 12345', 'telegram:', '  bots:', '    - name: ops', '      botToken: "1:ops"', '      allowUserIds: [42]'].join('\n')
 		);
 		const settings = readTelegramSettings(p);
 		expect(settings.token).toBe('');
@@ -572,8 +572,8 @@ describe('pushCommandMenu, toBotUpdate, telegramMediaLoader, resolveBotUsernames
 
 describe('main() — error-exit paths', () => {
 	const VALID_YAML = [
+		'dsitoken: bridge-secret',
 		'telegram:',
-		'  token: bridge-secret',
 		'  bots:',
 		'    - name: ops',
 		'      botToken: "1:ops"',
@@ -617,7 +617,7 @@ describe('main() — error-exit paths', () => {
 		expect(String(errSpy.mock.calls[1]?.[0])).toContain('non-error-select-fault');
 	});
 
-	it('exits 1 reporting missing telegram.token, telegram.botToken, and telegram.allowUserIds (and handles undefined agentPreset)', async () => {
+	it('exits 1 reporting missing dsitoken, telegram.botToken, and telegram.allowUserIds (and handles undefined agentPreset)', async () => {
 		stubProcessExit();
 		const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 		const noTokenPath = makeTempFile(
@@ -626,14 +626,14 @@ describe('main() — error-exit paths', () => {
 		);
 
 		await expect(main({ DSI_CONFIG_PATH: noTokenPath }, ['--bot', 'ops'])).rejects.toThrow(ExitSignal);
-		expect(String(errSpy.mock.calls[0]?.[0])).toContain('is missing telegram.token');
+		expect(String(errSpy.mock.calls[0]?.[0])).toContain('is missing dsitoken');
 
 		mockState.selectBotOverride = () => ({
 			index: 0,
 			spec: { name: 'ops', botToken: '', allowUserIds: [], agentPreset: undefined as unknown as string }
 		});
 		await expect(main({ DSI_CONFIG_PATH: noTokenPath }, ['--bot', 'ops'])).rejects.toThrow(ExitSignal);
-		expect(String(errSpy.mock.calls[1]?.[0])).toContain('is missing telegram.botToken, telegram.allowUserIds, telegram.token');
+		expect(String(errSpy.mock.calls[1]?.[0])).toContain('is missing telegram.botToken, telegram.allowUserIds, dsitoken');
 	});
 
 	it('exits 1 with MISSING_DSI_URL_LINE when DSI_URL is undefined or blank', async () => {
@@ -683,8 +683,8 @@ describe('main() — full boot-to-shutdown lifecycles', () => {
 		const settingsPath = makeTempFile(
 			'multi.yaml',
 			[
+				'dsitoken: bridge-tok',
 				'telegram:',
-				'  token: bridge-tok',
 				'  bots:',
 				'    - name: ops',
 				'      botToken: "1:ops"',
@@ -878,7 +878,7 @@ describe('main() — full boot-to-shutdown lifecycles', () => {
 		const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
 		const settingsPath = makeTempFile(
 			'solo.yaml',
-			['telegram:', '  token: bridge-tok', '  bots:', '    - name: solo', '      botToken: "3:solo"', '      allowUserIds: [42]'].join('\n')
+			['dsitoken: bridge-tok', 'telegram:', '  bots:', '    - name: solo', '      botToken: "3:solo"', '      allowUserIds: [42]'].join('\n')
 		);
 		mockState.getMeByToken.set('3:solo', async () => ({ username: 'solo_bot', id: 201 }));
 
@@ -895,7 +895,7 @@ describe('main() — full boot-to-shutdown lifecycles', () => {
 		const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
 		const settingsPath = makeTempFile(
 			'anon.yaml',
-			['telegram:', '  token: bridge-tok', '  bots:', '    - name: anon', '      botToken: "4:anon"', '      allowUserIds: [42]'].join('\n')
+			['dsitoken: bridge-tok', 'telegram:', '  bots:', '    - name: anon', '      botToken: "4:anon"', '      allowUserIds: [42]'].join('\n')
 		);
 		mockState.getMeByToken.set('4:anon', async () => {
 			throw new Error('401 Unauthorized');

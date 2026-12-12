@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { dsiConfigPath, dsiTemplatePath, ensureDsiConfig, isRecord, setDshAuthToken } from '../../bin/lib/dsi-config.mjs';
+import { dsiConfigPath, dsiTemplatePath, ensureDsiConfig, ensureDsiToken, isRecord, setDshAuthToken } from '../../bin/lib/dsi-config.mjs';
 
 const saved: Record<string, string | undefined> = {};
 let home: string;
@@ -134,3 +134,68 @@ describe('ensureDsiConfig — the first-run seed (ENOENT 2026-11-04)', () => {
 		expect(existsSync(join(home, 'template'))).toBe(false);
 	});
 });
+describe('ensureDsiToken — ADR-0116 D2/D3 bridge secret bootstrap and migration', () => {
+	it('migrates legacy telegram.token -> dsitoken directly before telegram: with backup and never leaks secret', () => {
+		mkdirSync(join(home, '.dsi'), { recursive: true });
+		const secret = 'legacy-bridge-secret-1234567890abcdef';
+		const before = `dsh:\n  authToken: keep\ntelegram:\n  token: ${secret}\n  bots: []\n`;
+		writeFileSync(configPath, before, 'utf-8');
+		const res = ensureDsiToken();
+		expect(res.action).toBe('migrated');
+		expect(res.token).toBe(secret);
+		const after = readFileSync(configPath, 'utf-8');
+		const doc = parse(after) as Record<string, unknown>;
+		const keys = Object.keys(doc);
+		expect(keys.indexOf('dsitoken')).toBe(keys.indexOf('telegram') - 1);
+		expect(doc['dsitoken']).toBe(secret);
+		expect((doc['telegram'] as Record<string, unknown>)['token']).toBeUndefined();
+		const backups = readdirSync(join(home, '.dsi')).filter((f) => f.startsWith('settings.yaml.bak-'));
+		expect(backups).toHaveLength(1);
+		expect(readFileSync(join(home, '.dsi', backups[0]!), 'utf-8')).toBe(before);
+		expect(log).toHaveBeenCalledTimes(1);
+		const msg = String(log.mock.calls[0]![0]);
+		expect(msg).toContain('migrated telegram.token -> dsitoken');
+		expect(msg).not.toContain(secret);
+	});
+
+	it('mints a 48-hex dsitoken when empty or absent and never leaks it in logs', () => {
+		mkdirSync(join(home, '.dsi'), { recursive: true });
+		writeFileSync(configPath, 'dsitoken: ""\ntelegram:\n  bots: []\n', 'utf-8');
+		const res = ensureDsiToken();
+		expect(res.action).toBe('minted');
+		expect(res.token).toMatch(/^[0-9a-f]{48}$/);
+		const doc = parse(readFileSync(configPath, 'utf-8')) as Record<string, unknown>;
+		expect(doc['dsitoken']).toBe(res.token);
+		const msg = String(log.mock.calls[0]![0]);
+		expect(msg).toContain('generated dsitoken');
+		expect(msg).not.toContain(res.token);
+	});
+
+	it('is a no-op when dsitoken is already populated (zero backups, zero logs)', () => {
+		mkdirSync(join(home, '.dsi'), { recursive: true });
+		const raw = 'dsitoken: already-present-secret\ntelegram:\n  bots: []\n';
+		writeFileSync(configPath, raw, 'utf-8');
+		const res = ensureDsiToken();
+		expect(res).toEqual({ action: 'kept', token: 'already-present-secret' });
+		expect(readFileSync(configPath, 'utf-8')).toBe(raw);
+		expect(readdirSync(join(home, '.dsi'))).toEqual(['settings.yaml']);
+		expect(log).not.toHaveBeenCalled();
+	});
+
+	it('returns missing without creating the file when config does not exist', () => {
+		const res = ensureDsiToken();
+		expect(res).toEqual({ action: 'missing', token: '' });
+		expect(existsSync(configPath)).toBe(false);
+		expect(log).not.toHaveBeenCalled();
+	});
+
+	it('leaves unparseable YAML untouched', () => {
+		mkdirSync(join(home, '.dsi'), { recursive: true });
+		writeFileSync(configPath, 'telegram: [unclosed\n', 'utf-8');
+		const res = ensureDsiToken();
+		expect(res).toEqual({ action: 'unparseable', token: '' });
+		expect(readFileSync(configPath, 'utf-8')).toBe('telegram: [unclosed\n');
+		expect(readdirSync(join(home, '.dsi'))).toEqual(['settings.yaml']);
+	});
+});
+

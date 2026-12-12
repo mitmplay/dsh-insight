@@ -305,3 +305,29 @@ describe('dsi.mjs — The Blueprint Shelf wiring (ADR-0111)', () => {
 		expect(shelf).not.toMatch(/node_modules|from 'yaml'|from 'zod'/); // node built-ins and the repo's own bin/lib only
 	});
 });
+describe('dsi.mjs — dsitoken bootstrap wiring (ADR-0116 D3/D4)', () => {
+	it('runSyncedPair calls ensureDsiConfig() then ensureDsiToken() before host spawn', () => {
+		const fnStart = cli.indexOf('function runSyncedPair');
+		const seed = cli.indexOf('\tensureDsiConfig();', fnStart);
+		const tok = cli.indexOf('\tensureDsiToken();', fnStart);
+		const hostSpawn = cli.indexOf("spawn('/bin/sh', [script, ...hostSpawnArgs]", fnStart);
+		expect(fnStart).toBeGreaterThan(-1);
+		expect(seed).toBeGreaterThan(fnStart);
+		expect(tok).toBeGreaterThan(seed);
+		expect(tok).toBeLessThan(hostSpawn);
+	});
+
+	it('dsi web calls ensureDsiConfig() before setDshAuthToken() and ensureDsiToken() before server spawn', () => {
+		const webStart = cli.indexOf("if (command === 'web')");
+		expect(webStart).toBeGreaterThan(-1);
+		const seed = cli.indexOf('\tensureDsiConfig();', webStart);
+		const setTok = cli.indexOf('setDshAuthToken(token)', webStart);
+		const tok = cli.indexOf('\tensureDsiToken();', webStart);
+		const childSpawn = cli.indexOf('const child = withDev ? startDsiDevServer() : startDsiServer();', webStart);
+		expect(seed).toBeGreaterThan(webStart);
+		expect(setTok).toBeGreaterThan(seed);
+		expect(tok).toBeGreaterThan(setTok);
+		expect(childSpawn).toBeGreaterThan(tok);
+	});
+});
+

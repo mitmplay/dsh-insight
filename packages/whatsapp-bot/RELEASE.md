@@ -1,5 +1,13 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
+## 0.8.0
+
+2026-12-12 — **The Bridge Secret (`dsitoken` clean cut, lazy pre-spawn ensure, honest `pair` exit gate, ADR-0116, `ea2ca74d`, `8fe8162a`).** Publish is **operator-gated**. Breaking lockstep upgrade with `@deepseek-insight/dsi` and `@deepseek-insight/chat-bridge`.
+
+- **Top-level `dsitoken` clean cut** (`src/index.ts`) — reads `dsitoken` via `chat-bridge/dsi-token.ts`; missing secret exits `1` naming `dsitoken`. Pinned by `tests/boot.test.ts` (34), `tests/settings.test.ts` (9), and `tests/index-coverage.test.ts` (24).
+- **Lazy `dsitoken` ensure on `pair` and `on` (`stderr` notices only)** (`src/floor-cli.ts`) — `pair` upgrades/mints `dsitoken` + writes `whatsapp.bots[]` in ONE atomic write; `on` runs `beforeSpawn` lazily (zero writes when already set or skipped); notices emit strictly on `stderr` so `firstLine(on.stdout)` stays intact. Pinned by `tests/floor-cli.test.ts` (26) and `tests/floor-cli-coverage.test.ts` (26).
+- **Honest `pair` exit gate** (`src/floor-cli.ts`) — exits `0` with `pairing ... — scan the QR` only when `startBot()` answers its status port (`code === 0`); exits `1` with diagnostics when the bot dies on boot.
+
 ## 0.7.1
 
 2026-12-12 — **bot coverage test suites** (`5b0851ba`). Publish is **operator-gated**.

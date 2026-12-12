@@ -58,7 +58,7 @@ function readDeps(yaml: string, over: Partial<BotDeps> = {}) {
 	const spec = s.bots[0]!;
 	return deps({ settings: { botToken: spec.botToken, allowUserIds: spec.allowUserIds, token: s.token, ...(spec.agentPreset === undefined ? {} : { agentPreset: spec.agentPreset }) }, ...over });
 }
-const BARE_YAML = 'telegram:\n  token: t\n  bots:\n    - name: main\n      botToken: x\n      allowUserIds: [42]\n'; // NO agentPreset
+const BARE_YAML = 'dsitoken: t\ntelegram:\n  bots:\n    - name: main\n      botToken: x\n      allowUserIds: [42]\n'; // NO agentPreset
 
 const upd = (o: Partial<BotUpdate> = {}): BotUpdate => ({ from: { id: 42 }, chat: { id: 7 }, ...o });
 const replies = (out: { sendMessage: { mock: { calls: unknown[][] } } }) => out.sendMessage.mock.calls.map((c) => String(c[0]));

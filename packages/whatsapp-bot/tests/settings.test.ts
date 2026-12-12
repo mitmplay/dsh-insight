@@ -8,7 +8,7 @@ import { readWhatsAppSettings } from '../src/index.ts';
 function settingsYaml(whatsapp: string): string {
 	const dir = mkdtempSync(join(tmpdir(), 'wa-settings-'));
 	const path = join(dir, 'settings.yaml');
-	writeFileSync(path, `whatsapp:\n${whatsapp}telegram:\n  token: t\n`, 'utf-8');
+	writeFileSync(path, `dsitoken: t\nwhatsapp:\n${whatsapp}`, 'utf-8');
 	return path;
 }
 
@@ -81,5 +81,12 @@ describe('readWhatsAppSettings / botSettingsOf — wakeupBot and the private-cha
 		expect(s.wakeupBotRaw).toBe(' ! ');
 		expect(s.bots[0]).toMatchObject({ name: 'whatsapp', agentPreset: 'bot-ops' });
 		expect(s.token).toBe('t');
+	});
+
+	it('ADR-0116 D1 clean cut: ignores legacy telegram.token when top-level dsitoken is absent', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'wa-settings-legacy-'));
+		const path = join(dir, 'settings.yaml');
+		writeFileSync(path, 'telegram:\n  token: old-secret\nwhatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n', 'utf-8');
+		expect(readWhatsAppSettings(path).token).toBe('');
 	});
 });

@@ -38,7 +38,7 @@ describe('floor-cli — the Telegram face (ADR-0093 D2/D4 as amended by 0.1.1)',
 describe('floor-cli — spawn with --bot, per-bot port and log (ADR-0100 D2)', () => {
 	type Spawned = { file: string; args: string[]; env: Record<string, string | undefined> };
 
-	const OPS_YAML = 'telegram:\n  token: t\n  bots:\n    - name: default\n      botToken: a\n      allowUserIds: [1]\n    - name: ops\n      botToken: b\n      allowUserIds: [2]\n';
+	const OPS_YAML = 'dsitoken: t\ntelegram:\n  bots:\n    - name: default\n      botToken: a\n      allowUserIds: [1]\n    - name: ops\n      botToken: b\n      allowUserIds: [2]\n';
 
 	// The production effects with the spawn seam captured, logging into a tmp dir: records argv + env.
 	function capture(plan: OnPlan): { spawned: Spawned | null; logsDir: string } {
@@ -121,3 +121,110 @@ describe('floor-cli — spawn with --bot, per-bot port and log (ADR-0100 D2)', (
 		expect(said.at(-1)).toMatch(/^not starting: no bot named "ghost" — declared: default, ops/);
 	});
 });
+describe('ADR-0116 D3/D5 — telegram floor on lazy beforeSpawn dsitoken ensure (stderr only)', () => {
+	const LEGACY_YAML = 'telegram:\n  token: legacy-tg-secret\n  bots:\n    - name: ops\n      botToken: b\n      allowUserIds: [2]\n';
+	const BLANK_YAML = 'dsitoken: ""\ntelegram:\n  bots:\n    - name: ops\n      botToken: b\n      allowUserIds: [2]\n';
+
+	function stubLiveOn(settingsPath: string) {
+		const asked: string[] = [];
+		const plans: OnPlan[] = [];
+		const said: string[] = [];
+		const notices: string[] = [];
+		const e = defaultEffects({ DSI_UI: 'http://127.0.0.1:5175', DSI_CONFIG_PATH: settingsPath });
+		e.probe = async (slot, index = 0) => {
+			asked.push(`${slot}:${index}`);
+			return slot === 1 && index === 0 && asked.filter((a) => a === '1:0').length > 1
+				? { kind: 'status', status: { ok: true, slot: 1, pid: 5252, upstream: 'http://127.0.0.1:5175', startedAt: 't', allowCount: 1, bot: 'ops' } }
+				: { kind: 'down' };
+		};
+		e.psCommand = (pid) => (pid === 5252 ? 'node /repo/packages/telegram-bot/dist/index.js --bot ops' : null);
+		e.spawnBot = (plan) => {
+			plans.push(plan);
+			return 5252;
+		};
+		e.notice = (l) => notices.push(l);
+		e.say = (l) => said.push(l);
+		return { e, plans, said, notices };
+	}
+
+	it('kept: zero disk writes, zero backups, and zero notices when dsitoken is already set', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'tg-before-kept-'));
+		const settingsPath = join(dir, 'settings.yaml');
+		const raw = 'dsitoken: already-set\ntelegram:\n  bots:\n    - name: ops\n      botToken: b\n      allowUserIds: [2]\n';
+		writeFileSync(settingsPath, raw);
+		const { e, plans, notices } = stubLiveOn(settingsPath);
+		expect(await main(['on', '--bot', 'ops'], e)).toBe(0);
+		expect(plans).toHaveLength(1);
+		expect(readFileSync(settingsPath, 'utf8')).toBe(raw);
+		expect(readdirSync(dir)).toEqual(['settings.yaml']);
+		expect(notices).toEqual([]);
+	});
+
+	it('migrated: atomically promotes legacy telegram.token -> dsitoken with backup and stderr notice only (never leaks secret)', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'tg-before-mig-'));
+		const settingsPath = join(dir, 'settings.yaml');
+		writeFileSync(settingsPath, LEGACY_YAML);
+		const { e, plans, said, notices } = stubLiveOn(settingsPath);
+		expect(await main(['on', '--bot', 'ops'], e)).toBe(0);
+		expect(plans).toHaveLength(1);
+		const updated = readFileSync(settingsPath, 'utf8');
+		expect(updated).toContain('dsitoken: legacy-tg-secret');
+		expect(updated).not.toContain('  token:');
+		const backups = readdirSync(dir).filter((f) => f.startsWith('settings.yaml.bak-'));
+		expect(backups).toHaveLength(1);
+		expect(readFileSync(join(dir, backups[0]!), 'utf8')).toBe(LEGACY_YAML);
+		expect(notices).toHaveLength(1);
+		expect(notices[0]).toContain('[telegram-bot] migrated telegram.token -> dsitoken');
+		expect(notices[0]).not.toContain('legacy-tg-secret');
+		expect(said.every((l) => !l.includes('migrated'))).toBe(true);
+	});
+
+	it('minted: atomically generates 48-hex dsitoken on blank value with stderr notice only', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'tg-before-mint-'));
+		const settingsPath = join(dir, 'settings.yaml');
+		writeFileSync(settingsPath, BLANK_YAML);
+		const { e, plans, said, notices } = stubLiveOn(settingsPath);
+		expect(await main(['on', '--bot', 'ops'], e)).toBe(0);
+		expect(plans).toHaveLength(1);
+		const updated = readFileSync(settingsPath, 'utf8');
+		const m = /^dsitoken: ([0-9a-f]{48})$/m.exec(updated);
+		expect(m).not.toBeNull();
+		expect(notices).toHaveLength(1);
+		expect(notices[0]).toContain('[telegram-bot] generated dsitoken');
+		expect(notices[0]).not.toContain(m![1]!);
+		expect(said.every((l) => !l.includes('generated dsitoken'))).toBe(true);
+	});
+
+	it('non-spawn paths (already running / foreign port / status) stay strictly read-only even when dsitoken is missing', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'tg-before-ro-'));
+		const settingsPath = join(dir, 'settings.yaml');
+		writeFileSync(settingsPath, LEGACY_YAML);
+		const { e, plans, notices } = stubLiveOn(settingsPath);
+		e.probe = async () => ({ kind: 'status', status: { ok: true, slot: 1, pid: 5252, upstream: 'http://127.0.0.1:5175', startedAt: 't', allowCount: 1, bot: 'ops' } });
+		expect(await main(['on', '--bot', 'ops'], e)).toBe(0);
+		expect(plans).toHaveLength(0);
+		expect(readFileSync(settingsPath, 'utf8')).toBe(LEGACY_YAML);
+		expect(readdirSync(dir)).toEqual(['settings.yaml']);
+		expect(notices).toEqual([]);
+	});
+
+	it('refuses with exit 1 naming dsitoken and settingsPath (zero spawn) on denied write or unparseable YAML', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'tg-before-deny-'));
+		const settingsPath = join(dir, 'settings.yaml');
+		writeFileSync(settingsPath, BLANK_YAML);
+		const { e, plans, said, notices } = stubLiveOn(settingsPath);
+		e.writeSettingsFile = () => { throw new Error('EACCES'); };
+		expect(await main(['on', '--bot', 'ops'], e)).toBe(1);
+		expect(plans).toHaveLength(0);
+		expect(said[0]).toContain('dsitoken');
+		expect(said[0]).toContain(settingsPath);
+		expect(notices).toEqual([]);
+
+		const bad = stubLiveOn(settingsPath);
+		bad.e.readSettingsFile = () => 'telegram: [unclosed\n';
+		expect(await main(['on', '--bot', 'ops'], bad.e)).toBe(1);
+		expect(bad.plans).toHaveLength(0);
+		expect(bad.said[0]).toContain('dsitoken');
+	});
+});
+

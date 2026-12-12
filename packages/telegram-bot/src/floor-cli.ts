@@ -1,20 +1,21 @@
 /**
  * floor-cli — the Telegram FACE of the one command behind the dsi-telegram skill
- * (ADR-0091 D3–D6). The planners, the verb dispatch and the die-loud lines live in
- * chat-bridge's floor-plan (ADR-0098 D1); this file owns only what is Telegram's:
+ * (ADR-0091 D3–D6, amended ADR-0116 D3/D5). The planners, the verb dispatch and the die-loud
+ * lines live in chat-bridge's floor-plan (ADR-0098 D1); this file owns only what is Telegram's:
  * the USAGE line, the FaceConfig (package name + 4k90) and the production effects
- * (real http/spawn/ps/kill).
+ * (real http/spawn/ps/kill/fs, including lazy pre-spawn `dsitoken` upgrade/mint).
  *
  *   floor status [--slot k]   every floor's bot: running · pid · uptime · upstream — exit 0 always (D6)
  *   floor on    [--slot k]    slot from the DSI_UI stamp (or --slot), spawn the bot detached, poll its port (D3/D4)
  *   floor off   [--slot k]    ask the port for the pid, verify the command line, SIGTERM (SIGKILL after 3 s, reported) (D5)
  */
 import { execFileSync, spawn as nodeSpawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, realpathSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { ensureDsiTokenInText, formatDsiTokenNotice } from '@deepseek-insight/chat-bridge/dsi-token.ts';
 import { httpGet, main as planMain, parseStatusBody, type FaceConfig, type FloorEffects } from '@deepseek-insight/chat-bridge/floor-plan.ts';
 import { statusUrl, telegramPortForSlot } from '@deepseek-insight/chat-bridge/slot.ts';
 
@@ -27,6 +28,45 @@ export const USAGE = 'usage: pnpm --dir packages/telegram-bot floor <status|on|o
 /** `~/.dsi/settings.yaml` unless DSI_CONFIG_PATH says otherwise — the same file the bot boots from. */
 export function settingsPathFor(env: Record<string, string | undefined>): string {
 	return env['DSI_CONFIG_PATH'] ?? DEFAULT_SETTINGS_PATH;
+}
+
+export interface TelegramFaceEffects extends FloorEffects {
+	/** The settings file's text. */
+	readSettingsFile(): string;
+	/** Atomic write: backup first, mode-preserving temp file beside it, rename over. Throws on denied write. */
+	writeSettingsFile(text: string): { backup: string };
+	/** ADR-0116 D5: diagnostic/migration notice sink — defaults to `console.error` (`stderr`), NEVER `stdout`. */
+	notice?(line: string): void;
+}
+
+export type TelegramFaceEffectsInput = FloorEffects & Partial<TelegramFaceEffects>;
+
+function stamp(d: Date): string {
+	return d.toISOString().replace(/[:.]/g, '-');
+}
+
+/** ADR-0116 D3/D5: lazy pre-spawn `dsitoken` upgrade/mint for `on`. Zero writes when already set. */
+function ensureTokenBeforeSpawn(e: TelegramFaceEffects): string | null {
+	const file = settingsPathFor(e.env);
+	let text: string;
+	try {
+		text = e.readSettingsFile();
+	} catch (err) {
+		return `not starting: cannot read ${file} for dsitoken (${err instanceof Error ? err.message : String(err)})`;
+	}
+	const tok = ensureDsiTokenInText(text);
+	if (tok.action === 'kept') return null;
+	if (tok.action === 'unparseable') {
+		return `not starting: ${file} is not a valid YAML mapping — fix it or set top-level dsitoken`;
+	}
+	try {
+		e.writeSettingsFile(tok.text);
+	} catch {
+		return `not starting: missing dsitoken and this session cannot write ${file} — set top-level dsitoken or run from a session with full file access`;
+	}
+	const sink = e.notice ?? ((line: string) => console.error(line));
+	sink(`[telegram-bot] ${formatDsiTokenNotice(tok.action, file)}`);
+	return null;
 }
 
 /**
@@ -47,10 +87,10 @@ export const TELEGRAM_FACE: FaceConfig = {
 		}))
 };
 
-/** The production effects: real http/spawn/ps/kill. */
-/** The production effects: real http/spawn/ps/kill. `spawn` is a seam so the argv a bot is started with is testable. */
-export function defaultEffects(env: NodeJS.ProcessEnv = process.env, spawn: typeof nodeSpawn = nodeSpawn): FloorEffects {
-	return {
+/** The production effects: real http/spawn/ps/kill/fs. `spawn` is a seam so the argv a bot is started with is testable. */
+export function defaultEffects(env: NodeJS.ProcessEnv = process.env, spawn: typeof nodeSpawn = nodeSpawn): TelegramFaceEffects {
+	const path = (): string => settingsPathFor(env);
+	const fx: TelegramFaceEffects = {
 		env,
 		probe: async (slot, index = 0) => {
 			try {
@@ -81,11 +121,11 @@ export function defaultEffects(env: NodeJS.ProcessEnv = process.env, spawn: type
 				process.execPath,
 				[join(PKG_ROOT, 'dist', 'index.js'), '--bot', plan.bot],
 				{
-				cwd: PKG_ROOT,
-				detached: true, // ppid 1: the bot outlives this session (D4)
-				stdio: ['ignore', fd, fd],
-				env: { ...env, DSI_URL: plan.upstream, DSI_SLOT: String(plan.slot), DSI_TELEGRAM_PORT: String(telegramPortForSlot(plan.slot, plan.index)) }
-			}
+					cwd: PKG_ROOT,
+					detached: true, // ppid 1: the bot outlives this session (D4)
+					stdio: ['ignore', fd, fd],
+					env: { ...env, DSI_URL: plan.upstream, DSI_SLOT: String(plan.slot), DSI_TELEGRAM_PORT: String(telegramPortForSlot(plan.slot, plan.index)) }
+				}
 			);
 			child.on('error', (err) => console.error(`[floor] spawn failed: ${err.message}`));
 			child.unref();
@@ -112,12 +152,56 @@ export function defaultEffects(env: NodeJS.ProcessEnv = process.env, spawn: type
 		now: () => Date.now(),
 		// every bot's log carries its name: telegram-bot-<slot>-<bot>.log (ADR-0100 D2 as amended)
 		logPathFor: (slot, bot) => join(homedir(), '.dsi', 'logs', `telegram-bot-${slot}-${bot}.log`),
+		readSettingsFile: () => readFileSync(path(), 'utf8'),
+		writeSettingsFile: (text) => {
+			const target = path();
+			const backup = `${target}.bak-${stamp(new Date())}`;
+			copyFileSync(target, backup);
+			const tmp = `${target}.tmp-${process.pid}`;
+			try {
+				const mode = statSync(target).mode & 0o777;
+				writeFileSync(tmp, text, { mode });
+				chmodSync(tmp, mode);
+				renameSync(tmp, target);
+			} catch (err) {
+				try {
+					if (existsSync(tmp)) unlinkSync(tmp);
+				} catch {
+					/* best effort */
+				}
+				try {
+					unlinkSync(backup);
+				} catch {
+					/* best effort */
+				}
+				throw err;
+			}
+			return { backup };
+		},
+		beforeSpawn: () => ensureTokenBeforeSpawn(fx),
+		notice: (line) => console.error(line),
 		say: (line) => console.log(line)
 	};
+	return fx;
 }
 
-export async function main(argv: string[], e: FloorEffects = defaultEffects()): Promise<number> {
-	return planMain(argv, e, TELEGRAM_FACE, USAGE);
+/** Fill face-specific fs/notice defaults when a caller passes a bare FloorEffects. */
+export function withFaceEffects(e: TelegramFaceEffectsInput): TelegramFaceEffects {
+	const prod = defaultEffects(e.env as NodeJS.ProcessEnv);
+	const merged: TelegramFaceEffects = {
+		...prod,
+		...e,
+		notice: e.notice ?? prod.notice ?? ((line: string) => console.error(line))
+	};
+	if (e.beforeSpawn === undefined) {
+		merged.beforeSpawn = () => ensureTokenBeforeSpawn(merged);
+	}
+	return merged;
+}
+
+export async function main(argv: string[], e: TelegramFaceEffectsInput = defaultEffects()): Promise<number> {
+	const fx = withFaceEffects(e);
+	return planMain(argv, fx, TELEGRAM_FACE, USAGE);
 }
 
 const isMain = (() => {

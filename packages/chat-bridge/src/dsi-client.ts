@@ -19,7 +19,7 @@ export type BirthDoor = 'telegram' | 'whatsapp';
 export interface DsiClientOptions {
 	/** DSI origin, e.g. http://127.0.0.1:5201 (trailing slash tolerated). */
 	baseUrl: string;
-	/** settings.telegram.token — the bridge bearer (ADR-0090 D3). */
+	/** settings.dsitoken — the bridge bearer (ADR-0090 D3, amended ADR-0116 D1). */
 	token: string;
 	/** Injected for tests; defaults to globalThis.fetch. */
 	fetch?: FetchLike;

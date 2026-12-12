@@ -12,6 +12,7 @@ const serverOnlyTestFiles = [
 	'tests/unit/ui-locale.test.ts',
 	'tests/unit/locale-resolver.test.ts',
 	'tests/unit/hooks-locale.test.ts',
+	'tests/unit/hooks-init.test.ts',
 	'tests/unit/dsh-rpc.test.ts',
 	'tests/unit/dsh-connection.test.ts',
 	'tests/unit/config.test.ts',

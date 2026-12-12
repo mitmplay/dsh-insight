@@ -19,9 +19,10 @@ function tokensMatch(presented: string, expected: string): boolean {
 }
 
 /**
- * ADR-0090 D3 — the guard shared by the two bridge routes (POST
- * session/:id/file, GET session/:id/turn). Fail CLOSED: a missing header, a
- * non-Bearer scheme, a mismatch, or an EMPTY configured token all answer
+ * ADR-0090 D3 (amended ADR-0116 D1) — the guard shared by the two bridge
+ * routes (POST session/:id/file, GET session/:id/turn), authenticating
+ * against top-level `dsitoken` (uncached). Fail CLOSED: a missing header, a
+ * non-Bearer scheme, a mismatch, or an EMPTY configured `dsitoken` all answer
  * 401 {ok:false,error:{code:'unauthorized'}}. Returns null when the caller
  * may proceed.
  */

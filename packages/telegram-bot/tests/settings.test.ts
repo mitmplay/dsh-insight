@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { BotsConfigError } from '@deepseek-insight/chat-bridge/bots-config.ts';
 import { readTelegramSettings } from '../src/index.ts';
 
-const BOTS_YAML = ['telegram:', '  token: deadbeef', '  bots:', '    - name: main', '      botToken: "1:abc"', '      allowUserIds: ["7349902759"]'].join('\n');
+const BOTS_YAML = ['dsitoken: deadbeef', 'telegram:', '  bots:', '    - name: main', '      botToken: "1:abc"', '      allowUserIds: ["7349902759"]'].join('\n');
 const FLAT_SHAPE = /^telegram-bot has no bots list — wrap the block in bots:\ntelegram-bot:\n  bots:\n    - name: <name>\n      botToken: …\n      allowUserIds: \[…\]$/;
 
 describe('readTelegramSettings — parity with DSI telegram-config.ts (ADR-0100 D1 as amended: bots[] is mandatory)', () => {
@@ -36,5 +36,11 @@ describe('readTelegramSettings — parity with DSI telegram-config.ts (ADR-0100 
 		writeFileSync(path, 'telegram:\n  botToken: "1:abc"\n  allowUserIds: [42]\n  token: deadbeef\n');
 		expect(() => readTelegramSettings(path)).toThrow(BotsConfigError);
 		expect(() => readTelegramSettings(path)).toThrow(FLAT_SHAPE);
+	});
+
+	it('ADR-0116 D1 clean cut: ignores legacy telegram.token when top-level dsitoken is absent', () => {
+		const path = join(mkdtempSync(join(tmpdir(), 'tg-settings-legacy-')), 'settings.yaml');
+		writeFileSync(path, 'telegram:\n  token: legacy-secret\n  bots:\n    - name: main\n      botToken: "1:abc"\n      allowUserIds: [42]\n');
+		expect(readTelegramSettings(path).token).toBe('');
 	});
 });

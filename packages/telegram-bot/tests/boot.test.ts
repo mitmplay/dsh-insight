@@ -15,7 +15,7 @@ import { createTopicNamer } from '../src/topic.ts';
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Boot the real entry (node, child process — native type stripping, ADR-0093 D2) against a tmp settings file; never reaches Telegram. */
-function boot(env: Record<string, string | undefined>, argv: string[] = [], settingsYaml = 'telegram:\n  token: deadbeef\n  bots:\n    - name: default\n      botToken: "1:abc"\n      allowUserIds: [42]\n'): { code: number | null; stdout: string; stderr: string } {
+function boot(env: Record<string, string | undefined>, argv: string[] = [], settingsYaml = 'dsitoken: deadbeef\ntelegram:\n  bots:\n    - name: default\n      botToken: "1:abc"\n      allowUserIds: [42]\n'): { code: number | null; stdout: string; stderr: string } {
 	const settingsPath = join(mkdtempSync(join(tmpdir(), 'tg-boot-')), 'settings.yaml');
 	writeFileSync(settingsPath, settingsYaml);
 	const r = spawnSync(process.execPath, ['src/index.ts', ...argv], {
@@ -182,8 +182,8 @@ describe('menu push (ADR-0092 D1)', () => {
 describe('--bot — one process per bot, wired by argv (ADR-0100 D1/D2)', () => {
 	const HOME = '/tmp/tg-boot-home';
 	const BOTS_YAML = [
+		'dsitoken: deadbeef',
 		'telegram:',
-		'  token: deadbeef',
 		'  bots:',
 		'    - name: default',
 		'      botToken: "1:abc"',
@@ -269,10 +269,15 @@ describe('--bot — one process per bot, wired by argv (ADR-0100 D1/D2)', () => 
 		expect(r.stderr).toMatch(/duplicate bot name "default" \(telegram-bot\.bots\[0\] and telegram-bot\.bots\[1\]\)/);
 	});
 
-	it('child process: --bot ops with no bridge token → the familiar missing-section line, exit 1', () => {
-		const r = boot({ DSI_URL: undefined }, ['--bot', 'ops'], BOTS_YAML.replace('  token: deadbeef\n', ''));
+	it('child process: --bot ops with no dsitoken (or only legacy telegram.token) → exit 1 naming dsitoken (ADR-0116 D1)', () => {
+		const r = boot({ DSI_URL: undefined }, ['--bot', 'ops'], BOTS_YAML.replace('dsitoken: deadbeef\n', ''));
 		expect(r.code).toBe(1);
-		expect(r.stderr).toContain('is missing telegram.token');
+		expect(r.stderr).toContain('is missing dsitoken');
+		expect(r.stderr).not.toContain('telegram.token');
+
+		const legacy = boot({ DSI_URL: undefined }, ['--bot', 'ops'], BOTS_YAML.replace('dsitoken: deadbeef\n', '').replace('telegram:\n', 'telegram:\n  token: old-secret\n'));
+		expect(legacy.code).toBe(1);
+		expect(legacy.stderr).toContain('is missing dsitoken');
 	});
 });
 
