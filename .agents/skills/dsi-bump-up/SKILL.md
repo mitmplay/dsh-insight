@@ -1,6 +1,6 @@
 ---
 name: dsi-bump-up
-description: "Use when the user runs /dsi-bump-up or says to bump up the version / vrelease DeepSeek Insight (DSI) — releases the repo's FIVE publishable packages in one ritual: bumps each package.json when its folder changed OR it is stale on npm (root dsi + releases.md, always; packages/chat-bridge, telegram-bot, whatsapp-bot with their RELEASE.md and tag; packages/container-base with its constant, RELEASE.md and tag), raises dsi's caret range when container-base goes MINOR, commits all, pushes with tags, runs the dsi-sync skill to mirror to GitHub, and prints the operator-gated publish order chat-bridge → telegram-bot → whatsapp-bot → container-base → dsi, every one with pnpm publish (never npm publish)."
+description: "Use when the user runs /dsi-bump-up or says to bump up the version / vrelease DeepSeek Insight (DSI) — releases the repo's FIVE publishable packages in one ritual: bumps each package.json when its folder changed OR it is stale on npm (root dsi + releases.md, always; packages/chat-bridge, telegram-bot, whatsapp-bot with their RELEASE.md and tag; packages/container-base with its constant, RELEASE.md and tag), syncs root package.json bots.telegram / bots.whatsapp exact pins (ADR-0118) when bots bump, raises dsi's caret range when container-base goes MINOR, commits all, pushes with tags, runs the dsi-sync skill to mirror to GitHub, and prints the operator-gated publish order chat-bridge → telegram-bot → whatsapp-bot → container-base → dsi (bots before root), every one with pnpm publish (never npm publish)."
 ---
 # DSI Bump Up Release (vrelease) — the root and its four packages
 
@@ -19,13 +19,15 @@ chat-bridge added 2026-12-10 — see the lesson below):
 
 Goal: by the time a user types `npx @deepseek-insight/dsi@latest dsh --sync --zai --tg --wa`
 they get the NEWEST of each — root by `@latest`, chat-bridge through the root's
-dependency range, telegram-bot because `--tg` installs it unpinned, whatsapp-bot
-because `--wa` installs it unpinned.
+dependency range, telegram-bot because `--tg` pins and aligns it against root
+`package.json` `bots.telegram` (ADR-0118), whatsapp-bot because `--wa` pins and
+aligns it against root `package.json` `bots.whatsapp` (ADR-0118).
 
 ## The lesson that made it five (2026-12-10) — a merged package is not a shipped one
 
-A package reaches users ONLY through a publish: `--tg` and `--wa` install their bot
-from npm unpinned, and the installed dsi requires chat-bridge from npm. This
+A package reaches users ONLY through a publish: `--tg` and `--wa` install or align
+their bot from npm using the exact `bots.telegram` / `bots.whatsapp` pins in root
+`package.json` (ADR-0118), and the installed dsi requires chat-bridge from npm. This
 ritual used to list three packages. whatsapp-bot was merged with `pair` and
 `--bot` (ADR-0100, ADR-0105) and never bumped; npm kept a `0.1.1` built before
 them, while the repo's own `package.json` also said `0.1.1`. The first live run
@@ -70,8 +72,8 @@ Bumped from {prev-vrelease} — <one-line theme>.
 
 ### Sub-packages
 - chat-bridge 0.1.0 → 0.1.1 — <one line> (published separately; the installed dsi requires it through its range)
-- telegram-bot 0.4.0 → 0.4.1 — <one line> (installed by `--tg`, unpinned)
-- whatsapp-bot 0.1.1 → 0.1.2 — <one line> (installed by `--wa`, unpinned)
+- telegram-bot 0.4.0 → 0.4.1 — <one line> (pinned in root `package.json` `bots.telegram`; `--tg` installs/aligns it)
+- whatsapp-bot 0.1.1 → 0.1.2 — <one line> (pinned in root `package.json` `bots.whatsapp`; `--wa` installs/aligns it)
 - container-base 0.3.4 → 0.3.5 — <one line> (published separately; picked up through the caret range)
 ```
 
@@ -97,10 +99,10 @@ Order: chat-bridge, telegram-bot, whatsapp-bot, then container-base.
 4. Gates from the runbook step 1: package `test`, `build:package`, `lint:package` (all must pass) before committing.
 5. Tag: `git tag container-base-v<version>`.
 
-**The range checks.**
+**The range and pin checks.**
 - *container-base (approach A, the one coupling).* The root depends on `@deepseek-insight/container-base` with a caret range. A PATCH inside the range reaches users by itself; a MINOR does not (`^0.3.4` refuses `0.4.0`). After the bump, compare the new version with `dependencies['@deepseek-insight/container-base']` in the ROOT `package.json`: covered → nothing to do; NOT covered → rewrite the root range to `^<new version>` in THIS release, run `pnpm install --lockfile-only` (or `pnpm install`) so `pnpm-lock.yaml` follows, and say so in the root section's Sub-packages line ("root range raised ^0.3.4 → ^0.4.0"). Never widen silently and never use `<1`-style ranges.
 - *chat-bridge.* The root declares `"@deepseek-insight/chat-bridge": "workspace:^"`. Nothing to edit: `pnpm pack` / `pnpm publish` rewrites it to `^<the workspace's version>` (verified 2026-12-10: `pnpm pack` → `"^0.1.0"`), so a MINOR is carried by the root's own publish. Never replace it with a literal range.
-- *The two bots* are NEVER root dependencies (ADR-0093 D1) — no range to check.
+- *The two bots (ADR-0093 D1 + ADR-0118 D1).* Neither bot is EVER added to root `dependencies`, so installs without `--tg`/`--wa` download zero bot packages. Instead, root `package.json` carries exact version pins under `"bots": { "telegram": "<ver>", "whatsapp": "<ver>" }` (beside `"dsh"`). Whenever `packages/telegram-bot/package.json` or `packages/whatsapp-bot/package.json` bumps in this step, update `bots.telegram` / `bots.whatsapp` in root `package.json` to the exact new version (never `^`, `~`, or `latest`) in THIS release commit, and run `pnpm exec vitest run tests/unit/dsi-bot-door.test.ts` before committing — the lockstep test fails if root `bots.*` drifts from `packages/*-bot/package.json`.
 
 ## 3. Commit all & push
 
@@ -113,7 +115,7 @@ git push
 git push --tags   # the sub-package tags ride the release
 ```
 
-- ONE release commit (root bump + releases.md + every bumped sub-package's manifest, constant, notes, and the range raise). Check exit codes; report the commit hash and push result.
+- ONE release commit (root bump + `bots.*` pin sync + releases.md + every bumped sub-package's manifest, constant, notes, and any range raise). Check exit codes; report the commit hash and push result.
 - If push is rejected (non-fast-forward), STOP and ask the user — never force-push.
 
 ## 4. Mirror — run the dsi-sync skill
@@ -143,15 +145,20 @@ CURRENTLY published root manifest: when it still carries `workspace:`, tell the
 operator that the installed-copy door (`--tg`, `--wa`) is broken until the next
 root publish lands.
 
+**⛔ Publish `telegram-bot` and `whatsapp-bot` BEFORE root `@deepseek-insight/dsi` (ADR-0118).**
+Because `--tg` and `--wa` install and upgrade bots by exact version (`npm i -g @deepseek-insight/telegram-bot@<bots.telegram>`
+and `@deepseek-insight/whatsapp-bot@<bots.whatsapp>`), publishing root `dsi` before a bumped bot lands on npm causes
+`ETARGET` for every operator running `--tg` or `--wa` until the bot publish finishes. Always publish bumped bots before root `dsi`.
+
 Print this block verbatim at the end, with the real versions (drop the lines of
 packages this run did not bump):
 
 ```bash
 cd packages/chat-bridge    && pnpm publish   # <version>  — first: the installed dsi requires it through its range
-cd packages/telegram-bot   && pnpm publish   # <version>  — --tg installs it from npm, unpinned
-cd packages/whatsapp-bot   && pnpm publish   # <version>  — --wa installs it from npm, unpinned
+cd packages/telegram-bot   && pnpm publish   # <version>  — before dsi: --tg pins and installs bots.telegram from npm (ETARGET if published after dsi)
+cd packages/whatsapp-bot   && pnpm publish   # <version>  — before dsi: --wa pins and installs bots.whatsapp from npm (ETARGET if published after dsi)
 cd packages/container-base && pnpm publish   # <version>  — before dsi, so the caret range can resolve it
-cd .                       && pnpm publish   # <root version> — last, and ONLY with pnpm (workspace: is rewritten here)
+cd .                       && pnpm publish   # <root version> — last, and ONLY with pnpm (workspace: is rewritten here; bots.* pins must already be live on npm)
 ```
 
 `pnpm publish --dry-run` first, each time, is the operator's own habit to keep.
@@ -160,5 +167,5 @@ cd .                       && pnpm publish   # <root version> — last, and ONLY
 
 The step-0 table (package · current → next · touched / stale / unchanged / unverified), {prev-vrelease} → {vrelease}
 for each bumped package, the release commit hash + push result, the tags pushed,
-the range-check verdict (covered / raised to …), the workspace-protocol gate count
+the range- and pin-check verdicts (`bots.*` synced / covered / raised to …), the workspace-protocol gate count
 (0), the mirror sync result, and the publish-order block.

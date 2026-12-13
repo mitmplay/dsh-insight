@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 // The REAL parser, from dist/ — the thing the launcher loads (ADR-0102 D1; R4: never an alias to src/).
 import { parseBots } from '@deepseek-insight/chat-bridge/bots-config.js';
+import { botPinnedVersion } from '../../bin/lib/bot-door.mjs';
 import {
 	TELEGRAM_BOT_PKG,
 	ensureTelegramBot,
@@ -96,6 +97,10 @@ describe('readTelegramBots / planTelegramDoor / parseTg — pure over the settin
 		expect(ghost.start).toBe(false);
 		expect(ghost.error).toBe('no bot named "ghost" is declared — declared: relaywizard-bot, whezagl-bot');
 		expect(planTelegramDoor({ settingsText: GOOD, binPath: null, only: '' }).start).toBe(false); // --tg= is undeclared, never "all"
+		// version-mismatch planning (ADR-0118 D3)
+		expect(planTelegramDoor({ settingsText: GOOD, binPath: '/usr/local/bin/dsi-telegram', installedVersion: '0.9.1', pinnedVersion: '0.9.1' }).install).toBe(false);
+		expect(planTelegramDoor({ settingsText: GOOD, binPath: '/usr/local/bin/dsi-telegram', installedVersion: '0.3.0', pinnedVersion: '0.9.1' }).install).toBe(true);
+		expect(planTelegramDoor({ settingsText: GOOD, binPath: '/usr/local/bin/dsi-telegram', installedVersion: null, pinnedVersion: '0.9.1' }).install).toBe(false);
 	});
 
 	it('the warning is two lines: the parser\'s own message with the path, then the named spelling to run', () => {
@@ -117,36 +122,84 @@ describe('readTelegramBots / planTelegramDoor / parseTg — pure over the settin
 	});
 });
 
-describe('ensureTelegramBot — install only when the bin is missing (D7, unchanged)', () => {
-	it('bin on PATH → no npm call', () => {
+describe('ensureTelegramBot — pinned install, exact match skip, mismatch upgrade, shim safety, and D7 resilience (ADR-0118)', () => {
+	const pin = botPinnedVersion('telegram')!;
+
+	it('bin on PATH matching root pin → silent fast path, zero npm calls', () => {
 		const f = fakeSh('/opt/bin/dsi-telegram');
 		const lines: string[] = [];
-		const r = ensureTelegramBot({ sh: f.sh, log: (l) => lines.push(l) });
+		const r = ensureTelegramBot({ sh: f.sh, log: (l) => lines.push(l), readInstalledVersion: () => pin, env: {} });
 		expect(r).toEqual({ installed: true, path: '/opt/bin/dsi-telegram', ranInstall: false });
 		expect(f.calls.some((c) => c.args[1].includes('npm i -g'))).toBe(false);
+		expect(lines).toEqual([]);
 	});
 
-	it('bin missing → `npm i -g @deepseek-insight/telegram-bot`, inherited stdio, one announce line first', () => {
+	it('bin missing → `npm i -g @deepseek-insight/telegram-bot@<pin>`, inherited stdio, one announce line first', () => {
 		const f = fakeSh('/usr/local/bin/dsi-telegram', { revealOnInstall: true });
 		const lines: string[] = [];
-		const r = ensureTelegramBot({ sh: f.sh, log: (l) => lines.push(l) });
-		const npm = f.calls.find((c) => c.args[1] === 'npm i -g ' + TELEGRAM_BOT_PKG);
+		const r = ensureTelegramBot({ sh: f.sh, log: (l) => lines.push(l), env: {} });
+		const npm = f.calls.find((c) => c.args[1] === 'npm i -g ' + TELEGRAM_BOT_PKG + '@' + pin);
 		expect(npm).toBeDefined();
 		expect(npm?.opts).toEqual({});
 		expect(r.ranInstall).toBe(true);
 		expect(r.path).toBe('/usr/local/bin/dsi-telegram');
 		expect(lines).toHaveLength(1);
-		expect(lines[0]).toContain('installing it globally');
+		expect(lines[0]).toContain(`installing ${TELEGRAM_BOT_PKG}@${pin} globally`);
 	});
 
-	it('a failed install is one loud line, never a throw — and its hint names the bot (--bot)', () => {
+	it('stale installed version → announces mismatch, installs @<pin>, logs upgrade + bounce hint', () => {
+		const f = fakeSh('/usr/local/bin/dsi-telegram');
+		const lines: string[] = [];
+		const r = ensureTelegramBot({ sh: f.sh, log: (l) => lines.push(l), readInstalledVersion: () => '0.3.0', env: {} });
+		const npm = f.calls.find((c) => c.args[1] === 'npm i -g ' + TELEGRAM_BOT_PKG + '@' + pin);
+		expect(npm).toBeDefined();
+		expect(npm?.opts).toEqual({});
+		expect(r).toEqual({ installed: true, path: '/usr/local/bin/dsi-telegram', ranInstall: true });
+		expect(lines).toEqual([
+			`dsi dsh: --tg — installed ${TELEGRAM_BOT_PKG}@0.3.0 does not match pinned ${pin}, installing ${TELEGRAM_BOT_PKG}@${pin} globally (npm i -g)`,
+			`dsi dsh: --tg — upgraded ${TELEGRAM_BOT_PKG} 0.3.0 → ${pin} (if a bot is already running, bounce it with: dsi-telegram off --bot <name>)`
+		]);
+	});
+
+	it('upgrade failure is one loud D7 warning keeping the old bin on PATH, never a throw', () => {
+		const f = fakeSh('/usr/local/bin/dsi-telegram');
+		const sh = (args: string[], opts: any = {}) => (String(args[1]).startsWith('npm i -g') ? { status: 1, stdout: '' } : f.sh(args, opts));
+		const lines: string[] = [];
+		const r = ensureTelegramBot({ sh, log: (l) => lines.push(l), readInstalledVersion: () => '0.3.0', env: {} });
+		expect(r).toEqual({ installed: false, path: '/usr/local/bin/dsi-telegram', ranInstall: true });
+		expect(lines).toHaveLength(2);
+		expect(lines[1]).toContain(`npm i -g ${TELEGRAM_BOT_PKG}@${pin} failed (exit 1)`);
+		expect(lines[1]).toContain(`installed ${TELEGRAM_BOT_PKG}@0.3.0 remains on PATH`);
+		expect(lines[1]).toContain('dsi-telegram on --bot <name>');
+	});
+
+	it('unreadable shim (fake non-existent /opt/bin/dsi-telegram) → warns once, zero npm calls', () => {
+		const f = fakeSh('/opt/bin/dsi-telegram');
+		const lines: string[] = [];
+		const r = ensureTelegramBot({ sh: f.sh, log: (l) => lines.push(l), env: {} });
+		expect(r).toEqual({ installed: true, path: '/opt/bin/dsi-telegram', ranInstall: false });
+		expect(f.calls.some((c) => c.args[1].includes('npm i -g'))).toBe(false);
+		expect(lines).toEqual([`dsi dsh: --tg — found dsi-telegram at /opt/bin/dsi-telegram but could not verify ${TELEGRAM_BOT_PKG} version (pinned ${pin}) — keeping existing bin; to align: npm i -g ${TELEGRAM_BOT_PKG}@${pin}`]);
+	});
+
+	it('DSI_SKIP_BOT_VERSION_CHECK=1 → logs skip notice and keeps existing bin with zero npm calls', () => {
+		const f = fakeSh('/opt/bin/dsi-telegram');
+		const lines: string[] = [];
+		const r = ensureTelegramBot({ sh: f.sh, log: (l) => lines.push(l), readInstalledVersion: () => '0.3.0', env: { DSI_SKIP_BOT_VERSION_CHECK: '1' } });
+		expect(r).toEqual({ installed: true, path: '/opt/bin/dsi-telegram', ranInstall: false });
+		expect(f.calls.some((c) => c.args[1].includes('npm i -g'))).toBe(false);
+		expect(lines).toEqual([`dsi dsh: --tg — skipping ${TELEGRAM_BOT_PKG} version check (DSI_SKIP_BOT_VERSION_CHECK=1); keeping /opt/bin/dsi-telegram`]);
+	});
+
+	it('a failed fresh install is one loud line, never a throw — and its hint names the bot (--bot)', () => {
 		const f = fakeSh(null);
 		const sh = (args: string[], opts: any = {}) => (String(args[1]).startsWith('npm i -g') ? { status: 1, stdout: '' } : f.sh(args, opts));
 		const lines: string[] = [];
-		const r = ensureTelegramBot({ sh, log: (l) => lines.push(l) });
+		const r = ensureTelegramBot({ sh, log: (l) => lines.push(l), env: {} });
 		expect(r.installed).toBe(false);
 		expect(r.ranInstall).toBe(true);
 		expect(lines).toHaveLength(2);
+		expect(lines[1]).toContain(`npm i -g ${TELEGRAM_BOT_PKG}@${pin} failed (exit 1)`);
 		expect(lines[1]).toContain('failed (exit 1)');
 		expect(lines[1]).toContain('dsi-telegram on --bot <name>');
 	});

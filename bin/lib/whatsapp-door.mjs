@@ -18,7 +18,7 @@ import { join } from 'node:path';
 
 import * as bridge from '@deepseek-insight/chat-bridge/bots-config.js';
 
-import { botVerb, defaultSh, doorTargets, ensureBot, findBin, firstLine, parseFlag, planDoor, readBots, settingsWarning, startBots } from './bot-door.mjs';
+import { botPinnedVersion, botVerb, defaultSh, doorTargets, ensureBot, findBin, firstLine, parseFlag, planDoor, readBots, readInstalledBotVersion, settingsWarning, startBots } from './bot-door.mjs';
 
 /**
  * The shell the face runs through — the door's own (injected in tests).
@@ -69,12 +69,12 @@ export function readWhatsAppBots(settingsText) {
 	return readBots(settingsText, reader, FACE.section);
 }
 
-/** Pure: what --wa has to do, given the settings text, the bin and the optional name.
- * @param {{ settingsText: string, binPath: string | null, only?: string | null }} input
+/** Pure: what --wa has to do, given the settings text, the bin, the optional name, and optional versions.
+ * @param {{ settingsText: string, binPath: string | null, only?: string | null, installedVersion?: string | null, pinnedVersion?: string | null }} input
  * @returns {{ install: boolean, start: boolean, bots: string[], only: string | null, error: string | null }}
  */
-export function planWhatsAppDoor({ settingsText, binPath, only = null }) {
-	return planDoor({ settingsText, binPath, reader, label: FACE.section, only });
+export function planWhatsAppDoor({ settingsText, binPath, only = null, installedVersion = null, pinnedVersion = null }) {
+	return planDoor({ settingsText, binPath, reader, label: FACE.section, only, installedVersion, pinnedVersion });
 }
 
 /**
@@ -97,13 +97,14 @@ export function findWhatsAppBin(sh) {
 }
 
 /**
- * Step 1 — install the package when the bin is missing. Never throws: a failed
+ * Step 1 — install or align the package when the bin is missing or its installed
+ * version disagrees with the root pin (ADR-0118 D1–D3). Never throws: a failed
  * install is one loud line and the floor boots without the bot (D7).
- * @param {{ sh?: Sh, log?: (line: string) => void }} [opts]
+ * @param {{ sh?: Sh, log?: (line: string) => void, version?: string | null, readInstalledVersion?: (binPath: string, pkg: string) => string | null, env?: Record<string, string | undefined> }} [opts]
  * @returns {{ installed: boolean, path: string | null, ranInstall: boolean }}
  */
-export function ensureWhatsAppBot({ sh = defaultSh, log = (line) => console.log(line) } = {}) {
-	return ensureBot({ pkg: WHATSAPP_BOT_PKG, label: FACE.label, bin: FACE.bin, installHint: FACE.installHint, sh, log });
+export function ensureWhatsAppBot({ sh = defaultSh, log = (line) => console.log(line), version = botPinnedVersion(FACE.section), readInstalledVersion = readInstalledBotVersion, env = process.env } = {}) {
+	return ensureBot({ pkg: WHATSAPP_BOT_PKG, label: FACE.label, bin: FACE.bin, installHint: FACE.installHint, version, stopHint: FACE.stop, sh, log, readInstalledVersion, env });
 }
 
 /**

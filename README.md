@@ -38,14 +38,14 @@ Screenshot: Sidebar, Workspace-explorer, Agent, Glass-browser, Subagent
 # Quick start
 
 ```bash
-npx @deepseek-insight/dsi@latest dsh --sync --zai
+npx -y @deepseek-insight/dsi@latest dsh --sync --zai
 ```
 
 <details>
 <summary><strong>Need a different Harness version? Pin it in front:</strong></summary>
 
 ```bash
-DSH_VERSION=0.3.0-alpha.1 npx @deepseek-insight/dsi@latest dsh --sync
+DSH_VERSION=0.3.0-alpha.1 npx -y @deepseek-insight/dsi@latest dsh --sync
 ```
 
 </details>
@@ -96,7 +96,7 @@ Instead of giving a chat window every tool and skill on your machine, Harness-bo
 ## Telegram (`--tg`)
 
 ```bash
-npx @deepseek-insight/dsi@latest dsh --sync --zai --tg
+npx -y @deepseek-insight/dsi@latest dsh --sync --zai --tg
 ```
 
 Telegram needs two one-time values only you can create: a bot token from [@BotFather](https://t.me/BotFather) and your own Telegram user id (so nobody else can drive your agents). Set them up **once**, and `--tg` handles every start after that:
@@ -125,7 +125,7 @@ telegram:
 ## WhatsApp (`--wa`)
 
 ```bash
-npx @deepseek-insight/dsi@latest dsh --sync --zai --wa
+npx -y @deepseek-insight/dsi@latest dsh --sync --zai --wa
 ```
 
 WhatsApp opens the same mobile door on **your own WhatsApp number**, with two differences worth knowing upfront:
@@ -256,7 +256,7 @@ Skills ship with DSI and are ready in your desk sessions (and linked selectively
 
 | Your situation | What you run | What it gives you |
 |---|---|---|
-| **One big, trusted machine** — just me, everything local | `DSI_SLOT=2 npx @deepseek-insight/dsi@latest dsh --sync --zai --tg` | a second, fully independent floor (own host, own page, own brain, own Telegram bot) beside a live one — nothing on the other floor is touched. `DSI_SLOT` fills all three ports from one digit so they cannot disagree |
+| **One big, trusted machine** — just me, everything local | `DSI_SLOT=2 npx -y @deepseek-insight/dsi@latest dsh --sync --zai --tg` | a second, fully independent floor (own host, own page, own brain, own Telegram bot) beside a live one — nothing on the other floor is touched. `DSI_SLOT` fills all three ports from one digit so they cannot disagree |
 | **Two pages, one brain** — I want two windows but one harness (less memory, one set of plugins) | `DSI_SLOT=2 DSH_PORT=3180 npx … dsh --sync` | the second page dials the FIRST floor's host. You set `DSH_PORT` on purpose — the slot pattern is broken *legally*, the launcher never argues |
 | **Paranoia: the host is not trusted** — agents run code I did not read | DSI/DSH inside a VM (OrbStack…), the glass brain on the Mac: `DSI_PORT=5171 DSH_PORT=3081 GLASS_BRAIN_URL=http://host.internal:9515/sse npx … dsh --sync` (inside the VM) | the harness is sandboxed; the visible browser window is born where your screen is. Only the host display can show a headed glass, so the brain stays on the Mac |
 | **Paranoia + little RAM** — a VM per floor, but one browser helper for all of them | each VM floor sets its own `DSI_PORT`/`DSH_PORT` and the **same** `GLASS_BRAIN_URL` | every floor boots its own host in its sandbox; they share one brain on the Mac (one Chromium instead of *n*) |
@@ -267,13 +267,13 @@ Skills ship with DSI and are ready in your desk sessions (and linked selectively
 
 ```bash
 # DSI-1 — the defaults, nothing to type
-npx @deepseek-insight/dsi@latest dsh --sync --zai --tg
+npx -y @deepseek-insight/dsi@latest dsh --sync --zai --tg
 # DSI-2 — one digit does it: page 5274 · host 3280 · brain 19515 · bot on 4290
-DSI_SLOT=2 npx @deepseek-insight/dsi@latest dsh --sync --zai --tg
+DSI_SLOT=2 npx -y @deepseek-insight/dsi@latest dsh --sync --zai --tg
 # DSI-2 sharing DSI-1's harness — you name the host, the page still follows the slot
-DSI_SLOT=2 DSH_PORT=3180 npx @deepseek-insight/dsi@latest dsh --sync --zai
+DSI_SLOT=2 DSH_PORT=3180 npx -y @deepseek-insight/dsi@latest dsh --sync --zai
 # the long spelling of DSI-2 (what DSI_SLOT=2 fills in for you)
-DSI_PORT=5275 DSH_PORT=3280 GLASS_PORT=19515 npx @deepseek-insight/dsi@latest dsh --sync --zai
+DSI_PORT=5275 DSH_PORT=3280 GLASS_PORT=19515 npx -y @deepseek-insight/dsi@latest dsh --sync --zai
 ```
 
 A bare `dsh web` boot (no floor launcher) writes no stamp: that session's glass drivers die loud naming `DSI_UI` and the fix — launch through a floor, or `export DSI_UI=http://127.0.0.1:<floor-ui-port>` yourself. Full ledger: `dev/kb/open-ports/` Port Ledger KB.
@@ -294,7 +294,7 @@ A bare `dsh web` boot (no floor launcher) writes no stamp: that session's glass 
 <summary><strong>The browser brain.</strong></summary>
 <p>By default the glass browser's assistant (the MCP brain that lets an agent click and type in the browser) runs as its <strong>own separate helper process</strong> — if it fails, you lose only the glass panel. Adding <code>--playwright-mcp</code> moves that brain <strong>inside the DSI page server</strong>: one less background process and a faster start, but a brain failure can now touch the page server itself. DSI prints a banner saying so whenever you use the flag — drop the flag to go back to the helper process.</p>
 <p><strong>Example — a second, self-contained floor beside a live one</strong> (nothing on the running floor is touched):</p>
-<pre><code>DSI_PORT=5176 DSH_PORT=3081 GLASS_PORT=19515 npx @deepseek-insight/dsi@latest dsh --sync --playwright-mcp
+<pre><code>DSI_PORT=5176 DSH_PORT=3081 GLASS_PORT=19515 npx -y @deepseek-insight/dsi@latest dsh --sync --playwright-mcp
 # Page: http://localhost:5176 · host: 3081 · brain: http://127.0.0.1:19515/sse</code></pre>
 </details>
 
@@ -302,7 +302,7 @@ A bare `dsh web` boot (no floor launcher) writes no stamp: that session's glass 
 <summary><strong>DSI in a VM, Glass on the host.</strong></summary>
 <p>Run DSI/DSH inside OrbStack (or any VM) while the Glass brain stays on your Mac — that is where the headed glass can be seen (Shift+Click opens a visible Playwright window, and only the host display can show one). The VM floor boots <strong>brain-less</strong> (no brain flag — never spawn a second, invisible brain) and exports <code>GLASS_BRAIN_URL</code> pointing at the host; OrbStack exposes the Mac to its VMs at <code>host.internal</code>:</p>
 <pre><code># inside the VM — floor lives here, brain dials the host
-DSI_PORT=5171 DSH_PORT=3081 GLASS_BRAIN_URL=http://host.internal:9515/sse npx @deepseek-insight/dsi@latest dsh --sync</code></pre>
+DSI_PORT=5171 DSH_PORT=3081 GLASS_BRAIN_URL=http://host.internal:9515/sse npx -y @deepseek-insight/dsi@latest dsh --sync</code></pre>
 
 ```mermaid
 sequenceDiagram

@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { parse } from 'yaml';
 // The REAL reader, from dist/ — the thing the launcher loads (ADR-0102 D1; ADR-0105 D1).
 import { readWhatsAppBots } from '@deepseek-insight/chat-bridge/bots-config.js';
+import { botPinnedVersion } from '../../bin/lib/bot-door.mjs';
 import {
 	WHATSAPP_BOT_PKG,
 	ensureWhatsAppBot,
@@ -95,6 +96,10 @@ describe('parseWa / readWhatsAppBots / planWhatsAppDoor / the warning — pure (
 		expect(planWhatsAppDoor({ settingsText: LIST, binPath: null, only: '' }).start).toBe(false);
 		const bad = planWhatsAppDoor({ settingsText: 'whatsapp: [unclosed', binPath: '/x/dsi-whatsapp' });
 		expect(bad).toEqual({ install: false, start: false, bots: [], only: null, error: bad.error });
+		// version-mismatch planning (ADR-0118 D3)
+		expect(planWhatsAppDoor({ settingsText: FLAT, binPath: '/usr/local/bin/dsi-whatsapp', installedVersion: '0.9.0', pinnedVersion: '0.9.0' }).install).toBe(false);
+		expect(planWhatsAppDoor({ settingsText: FLAT, binPath: '/usr/local/bin/dsi-whatsapp', installedVersion: '0.8.0', pinnedVersion: '0.9.0' }).install).toBe(true);
+		expect(planWhatsAppDoor({ settingsText: FLAT, binPath: '/usr/local/bin/dsi-whatsapp', installedVersion: null, pinnedVersion: '0.9.0' }).install).toBe(false);
 	});
 
 	it('the warning is two lines: the reader\'s own message with the path, then the named spelling to run', () => {
@@ -107,29 +112,95 @@ describe('parseWa / readWhatsAppBots / planWhatsAppDoor / the warning — pure (
 	});
 });
 
-describe('ensureWhatsAppBot — install only when the bin is missing (D7)', () => {
-	it('bin on PATH → no npm call', () => {
+describe('ensureWhatsAppBot — pinned install, exact match skip, 0.8.0->0.9.0 symlink upgrade, shim safety, and D7 resilience (ADR-0118)', () => {
+	const pin = botPinnedVersion('whatsapp')!;
+
+	it('bin on PATH matching root pin → silent fast path, zero npm calls', () => {
 		const f = fakeSh('/opt/bin/dsi-whatsapp');
-		expect(ensureWhatsAppBot({ sh: f.sh, log: () => {} })).toEqual({ installed: true, path: '/opt/bin/dsi-whatsapp', ranInstall: false });
+		const lines: string[] = [];
+		expect(ensureWhatsAppBot({ sh: f.sh, log: (l) => lines.push(l), readInstalledVersion: () => pin, env: {} })).toEqual({ installed: true, path: '/opt/bin/dsi-whatsapp', ranInstall: false });
 		expect(f.calls.some((c) => String(c.args[1]).startsWith('npm i -g'))).toBe(false);
+		expect(lines).toEqual([]);
 	});
 
-	it('bin missing → `npm i -g @deepseek-insight/whatsapp-bot` with inherited stdio, then found (revealOnInstall)', () => {
+	it('bin missing → `npm i -g @deepseek-insight/whatsapp-bot@<pin>` with inherited stdio, then found (revealOnInstall)', () => {
 		const f = fakeSh('/usr/local/bin/dsi-whatsapp', { revealOnInstall: true });
 		const lines: string[] = [];
-		const r = ensureWhatsAppBot({ sh: f.sh, log: (l) => lines.push(l) });
-		const npm = f.calls.find((c) => c.args[1] === 'npm i -g ' + WHATSAPP_BOT_PKG);
+		const r = ensureWhatsAppBot({ sh: f.sh, log: (l) => lines.push(l), env: {} });
+		const npm = f.calls.find((c) => c.args[1] === 'npm i -g ' + WHATSAPP_BOT_PKG + '@' + pin);
 		expect(npm?.opts).toEqual({});
 		expect(r).toEqual({ installed: true, path: '/usr/local/bin/dsi-whatsapp', ranInstall: true });
-		expect(lines).toEqual(['dsi dsh: --wa — @deepseek-insight/whatsapp-bot not found on PATH, installing it globally (npm i -g)']);
+		expect(lines).toEqual([`dsi dsh: --wa — @deepseek-insight/whatsapp-bot not found on PATH, installing ${WHATSAPP_BOT_PKG}@${pin} globally (npm i -g)`]);
 	});
 
-	it('a failed install is one loud line, never a throw', () => {
+	it('stale 0.8.0 symlink on PATH → real readInstalledBotVersion detects mismatch and installs @<pin> with bounce hint (debian@orb regression)', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'wa-stale-080-'));
+		try {
+			const pkgRoot = join(dir, 'lib', 'node_modules', '@deepseek-insight', 'whatsapp-bot');
+			const pkgBinDir = join(pkgRoot, 'bin');
+			const globalBinDir = join(dir, 'bin');
+			mkdirSync(pkgBinDir, { recursive: true });
+			mkdirSync(globalBinDir, { recursive: true });
+			writeFileSync(join(pkgRoot, 'package.json'), JSON.stringify({ name: WHATSAPP_BOT_PKG, version: '0.8.0' }));
+			const target = join(pkgBinDir, 'dsi-whatsapp.mjs');
+			writeFileSync(target, '#!/usr/bin/env node\n');
+			const link = join(globalBinDir, 'dsi-whatsapp');
+			symlinkSync(target, link);
+
+			const f = fakeSh(link);
+			const lines: string[] = [];
+			// no readInstalledVersion override: exercises the real symlink -> ../package.json reader
+			const r = ensureWhatsAppBot({ sh: f.sh, log: (l) => lines.push(l), env: {} });
+			const npm = f.calls.find((c) => c.args[1] === 'npm i -g ' + WHATSAPP_BOT_PKG + '@' + pin);
+			expect(npm).toBeDefined();
+			expect(npm?.opts).toEqual({});
+			expect(r).toEqual({ installed: true, path: link, ranInstall: true });
+			expect(lines).toEqual([
+				`dsi dsh: --wa — installed ${WHATSAPP_BOT_PKG}@0.8.0 does not match pinned ${pin}, installing ${WHATSAPP_BOT_PKG}@${pin} globally (npm i -g)`,
+				`dsi dsh: --wa — upgraded ${WHATSAPP_BOT_PKG} 0.8.0 → ${pin} (if a bot is already running, bounce it with: dsi-whatsapp off --bot <name>)`
+			]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('upgrade failure is one loud D7 warning keeping the old bin on PATH, never a throw', () => {
+		const f = fakeSh('/usr/local/bin/dsi-whatsapp');
+		const sh = (args: string[], opts: any = {}) => (String(args[1]).startsWith('npm i -g') ? { status: 1, stdout: '' } : f.sh(args, opts));
+		const lines: string[] = [];
+		const r = ensureWhatsAppBot({ sh, log: (l) => lines.push(l), readInstalledVersion: () => '0.8.0', env: {} });
+		expect(r).toEqual({ installed: false, path: '/usr/local/bin/dsi-whatsapp', ranInstall: true });
+		expect(lines).toHaveLength(2);
+		expect(lines[1]).toContain(`npm i -g ${WHATSAPP_BOT_PKG}@${pin} failed (exit 1)`);
+		expect(lines[1]).toContain(`installed ${WHATSAPP_BOT_PKG}@0.8.0 remains on PATH`);
+		expect(lines[1]).toContain('dsi-whatsapp pair --bot <name>');
+	});
+
+	it('unreadable shim (fake non-existent /opt/bin/dsi-whatsapp) → warns once, zero npm calls', () => {
+		const f = fakeSh('/opt/bin/dsi-whatsapp');
+		const lines: string[] = [];
+		const r = ensureWhatsAppBot({ sh: f.sh, log: (l) => lines.push(l), env: {} });
+		expect(r).toEqual({ installed: true, path: '/opt/bin/dsi-whatsapp', ranInstall: false });
+		expect(f.calls.some((c) => String(c.args[1]).startsWith('npm i -g'))).toBe(false);
+		expect(lines).toEqual([`dsi dsh: --wa — found dsi-whatsapp at /opt/bin/dsi-whatsapp but could not verify ${WHATSAPP_BOT_PKG} version (pinned ${pin}) — keeping existing bin; to align: npm i -g ${WHATSAPP_BOT_PKG}@${pin}`]);
+	});
+
+	it('DSI_SKIP_BOT_VERSION_CHECK=1 → logs skip notice and keeps existing bin with zero npm calls', () => {
+		const f = fakeSh('/opt/bin/dsi-whatsapp');
+		const lines: string[] = [];
+		const r = ensureWhatsAppBot({ sh: f.sh, log: (l) => lines.push(l), readInstalledVersion: () => '0.8.0', env: { DSI_SKIP_BOT_VERSION_CHECK: '1' } });
+		expect(r).toEqual({ installed: true, path: '/opt/bin/dsi-whatsapp', ranInstall: false });
+		expect(f.calls.some((c) => String(c.args[1]).startsWith('npm i -g'))).toBe(false);
+		expect(lines).toEqual([`dsi dsh: --wa — skipping ${WHATSAPP_BOT_PKG} version check (DSI_SKIP_BOT_VERSION_CHECK=1); keeping /opt/bin/dsi-whatsapp`]);
+	});
+
+	it('a failed fresh install is one loud line, never a throw', () => {
 		const f = fakeSh(null);
 		const sh = (args: string[], opts: any = {}) => (String(args[1]).startsWith('npm i -g') ? { status: 1, stdout: '' } : f.sh(args, opts));
 		const lines: string[] = [];
-		const r = ensureWhatsAppBot({ sh, log: (l) => lines.push(l) });
+		const r = ensureWhatsAppBot({ sh, log: (l) => lines.push(l), env: {} });
 		expect(r).toEqual({ installed: false, path: null, ranInstall: true });
+		expect(lines[1]).toContain(`npm i -g ${WHATSAPP_BOT_PKG}@${pin} failed (exit 1)`);
 		expect(lines[1]).toContain('failed (exit 1) — the floor boots without the bot');
 		expect(lines[1]).toContain('dsi-whatsapp pair --bot <name>');
 	});
@@ -288,5 +359,6 @@ describe('launcher wiring — --wa / --wa=<name> in both branches (ADR-0107 D2/D
 		expect(src).toMatch(/'\s*--wa\[=<name>]'/);
 		expect(src).toContain('start every declared WhatsApp bot (or just <name>)');
 		expect(src).toContain('whatsapp.bots[]');
+		expect(src).toContain('version differs from the package.json pin (ADR-0118)');
 	});
 });

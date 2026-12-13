@@ -1,3 +1,18 @@
+## 0.19.14
+
+Bumped from 0.19.13 — The Bot Version Pin (ADR-0118): `--tg` and `--wa` compare the globally installed bot binary against exact `bots.*` pins in root `package.json` and automatically install/align on missing or mismatched installs.
+
+### Features
+- **Exact bot version pins & automatic version alignment on `--tg` / `--wa`** (ADR-0118, `15726ebe`, merged `a8b8c060`) — added `"bots": { "telegram": "0.9.1", "whatsapp": "0.9.0" }` beside `dsh.webVersion` in root `package.json` (preserving ADR-0093 D1: neither bot is a root dependency). Added `botPinnedVersion()` and `readInstalledBotVersion()` (`realpathSync(binPath)` → `../package.json` with `manifest.name === pkg` check) in `bin/lib/bot-door.mjs`, extended `planDoor()` with optional installed/pinned versions, and upgraded `ensureBot()` across all 6 branches: pinned fresh install (`npm i -g <pkg>@<pin>`), silent fast path on exact match, `DSI_SKIP_BOT_VERSION_CHECK=1` escape hatch, non-symlink wrapper-shim warning without reinstall loop, and mismatch upgrade with bounce reminder (`stopHint`) plus D7 warn-never-throw resilience. Wired both faces (`bin/lib/telegram-door.mjs`, `bin/lib/whatsapp-door.mjs`) and refreshed `--tg`/`--wa` `USAGE` lines in `bin/dsi.mjs` without altering call sites. Pinned by 84 tests across `tests/unit/dsi-bot-door.test.ts` (28, including root-to-workspace lockstep & real temp-dir symlinks), `tests/unit/dsi-telegram-door.test.ts` (28), and `tests/unit/dsi-whatsapp-door.test.ts` (28), plus Playwright `tests/e2e/whatsapp-pair.spec.ts` (4/4).
+
+### Bug fixes
+- **Stale global bot binaries silently broke new DSI wire contracts (`whatsapp-bot@0.8.0` left `/pair` QR empty on DSI `0.19.13`)** (ADR-0118, `15726ebe`) — root cause: `ensureBot()` checked only `command -v dsi-whatsapp` / `dsi-telegram` and skipped `npm i -g` whenever any older copy sat on `PATH`, leaving returning machines (`debian@orb`, macOS hosts) frozen on day-one bot installs without `/api/dsh/whatsapp/pair` publishing. Now resolves the installed version from the `PATH` symlink and runs `npm i -g <pkg>@<pin>` whenever it differs from root `package.json` `bots.*`. Regressed by the real-symlink `0.8.0` → `0.9.0` test in `tests/unit/dsi-whatsapp-door.test.ts`.
+
+### Notes
+- Updated `README.md` quick-start and multi-floor examples to use `npx -y @deepseek-insight/dsi@latest` (`0787ca8c`).
+- Updated all three copies of `dsi-bump-up/SKILL.md` (`.agents/skills/`, `skills/`, `~/.agents/skills/` — byte-identical, pinned by contract test in `tests/unit/dsi-bot-door.test.ts`) to sync `bots.*` on bot bumps and require publishing bots before root `dsi` (`15726ebe`, `6906ba4e`).
+- ADR-0118 Accepted (`3db36d68`); full ADR, Karpathy context, PRD, `Tasks.md`, `Tasks.json`, `spec-check.md`, and `Completion Notes.md` archived under `dev/specs/2026-12/2026-12-13 - The Bot Version Pin/`.
+
 ## 0.19.13
 
 Bumped from 0.19.12 — The Pairing Screen (ADR-0117): WhatsApp publishes its live QR to DSI's `/pair` page, opens it automatically where a browser lives (or prints a copy-paste hint on SSH/OrbStack/headless hosts), probes live status ports honestly, and defaults private 1:1 chats to `mention`.

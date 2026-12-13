@@ -13,10 +13,15 @@
 //  - a bot name is refused BEFORE any shell unless it is one safe word;
 //  - decisions are pure; the shell and the log line are injected.
 import { spawnSync } from 'node:child_process';
+import { readFileSync, realpathSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { parse } from 'yaml';
 
 import { BotsConfigError } from '@deepseek-insight/chat-bridge/bots-config.js';
+
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /** A name is single-quoted into one shell word; anything outside this set is refused BEFORE any shell (R7). */
 export const DOOR_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
@@ -74,18 +79,57 @@ export function readBots(settingsText, reader, label) {
 }
 
 /**
- * Pure: what the flag has to do, given the settings text, the bin and the optional name.
- * @param {{ settingsText: string, binPath: string | null, reader: Parameters<typeof readBots>[1], label?: string, only?: string | null }} input
+ * Read an exact bot version pin from root package.json (`bots.<key>`), beside `dsh.webVersion`
+ * (ADR-0118 D1). Returns null when the file, `bots` map, or key is missing/blank or unreadable — never throws.
+ * @param {string} key
+ * @param {string} [pkgPath]
+ * @returns {string | null}
+ */
+export function botPinnedVersion(key, pkgPath = path.join(packageRoot, 'package.json')) {
+	try {
+		const doc = JSON.parse(readFileSync(pkgPath, 'utf8'));
+		const v = doc?.bots?.[key];
+		return typeof v === 'string' && v.trim() !== '' ? v.trim() : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Read the installed bot package version by following the PATH binary symlink
+ * (`realpathSync(binPath)` → `../package.json`) and verifying `name === pkg`
+ * (ADR-0118 D2). Returns null on any error or non-symlink wrapper shim — never throws.
+ * @param {string} binPath
+ * @param {string} pkg
+ * @returns {string | null}
+ */
+export function readInstalledBotVersion(binPath, pkg) {
+	try {
+		const real = realpathSync(binPath);
+		const manifestPath = path.resolve(path.dirname(real), '..', 'package.json');
+		const doc = JSON.parse(readFileSync(manifestPath, 'utf8'));
+		if (doc?.name !== pkg) return null;
+		return typeof doc?.version === 'string' && doc.version.trim() !== '' ? doc.version.trim() : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Pure: what the flag has to do, given the settings text, the bin, the optional
+ * name, and optional installed/pinned versions (ADR-0118 D3).
+ * @param {{ settingsText: string, binPath: string | null, reader: Parameters<typeof readBots>[1], label?: string, only?: string | null, installedVersion?: string | null, pinnedVersion?: string | null }} input
  * @returns {{ install: boolean, start: boolean, bots: string[], only: string | null, error: string | null }}
  */
-export function planDoor({ settingsText, binPath, reader, label = 'telegram', only = null }) {
+export function planDoor({ settingsText, binPath, reader, label = 'telegram', only = null, installedVersion = null, pinnedVersion = null }) {
+	const install = binPath === null || (pinnedVersion !== null && installedVersion !== null && installedVersion !== pinnedVersion);
 	const read = readBots(settingsText, reader, label);
-	if ('error' in read) return { install: binPath === null, start: false, bots: [], only, error: read.error };
+	if ('error' in read) return { install, start: false, bots: [], only, error: read.error };
 	const bots = read.bots;
 	if (only !== null && !bots.includes(only)) {
-		return { install: binPath === null, start: false, bots, only, error: `no bot named "${only}" is declared — declared: ${bots.join(', ')}` };
+		return { install, start: false, bots, only, error: `no bot named "${only}" is declared — declared: ${bots.join(', ')}` };
 	}
-	return { install: binPath === null, start: true, bots, only, error: null };
+	return { install, start: true, bots, only, error: null };
 }
 
 /**
@@ -115,24 +159,56 @@ export function findBin(sh, bin) {
 }
 
 /**
- * Step 1 — install the package when the bin is missing. Never throws: a failed
- * install is one loud line and the floor boots without the bot (D7).
- * @param {{ pkg: string, label: string, bin: string, installHint: string, sh?: Sh, log?: (line: string) => void }} opts
+ * Step 1 — install or align the bot package when the bin is missing or its
+ * installed version does not match the pinned version (ADR-0118 D1–D3).
+ * Never throws: a failed install is one loud line and the floor boots without the bot (D7).
+ * @param {{ pkg: string, label: string, bin: string, installHint: string, version?: string | null, stopHint?: string | null, sh?: Sh, log?: (line: string) => void, readInstalledVersion?: (binPath: string, pkg: string) => string | null, env?: Record<string, string | undefined> }} opts
  *   installHint — the command to run by hand once the package is installed
  * @returns {{ installed: boolean, path: string | null, ranInstall: boolean }}
  */
-export function ensureBot({ pkg, label, bin, installHint, sh = defaultSh, log = (line) => console.log(line) }) {
+export function ensureBot({ pkg, label, bin, installHint, version = null, stopHint = null, sh = defaultSh, log = (line) => console.log(line), readInstalledVersion = readInstalledBotVersion, env = process.env }) {
 	const find = () => findBin(sh, bin);
 	const found = find();
-	if (found !== null) return { installed: true, path: found, ranInstall: false };
-	log(`dsi dsh: ${label} — ${pkg} not found on PATH, installing it globally (npm i -g)`);
-	const r = sh(['-c', `npm i -g ${pkg}`]);
-	if (r.status !== 0) {
-		log(`dsi dsh: ${label} — npm i -g ${pkg} failed (exit ${r.status ?? 1}) — the floor boots without the bot; install it by hand, then: ${installHint}`);
-		return { installed: false, path: null, ranInstall: true };
+	const pin = typeof version === 'string' && version.trim() !== '' ? version.trim() : null;
+	if (found === null) {
+		const spec = pin ? `${pkg}@${pin}` : pkg;
+		log(`dsi dsh: ${label} — ${pkg} not found on PATH, installing ${pin ? spec : 'it'} globally (npm i -g)`);
+		const r = sh(['-c', `npm i -g ${spec}`]);
+		if (r.status !== 0) {
+			log(`dsi dsh: ${label} — npm i -g ${spec} failed (exit ${r.status ?? 1}) — the floor boots without the bot; install it by hand, then: ${installHint}`);
+			return { installed: false, path: null, ranInstall: true };
+		}
+		const afterPath = find(); // a fresh install may need a new shell to see the bin
+		return { installed: true, path: afterPath, ranInstall: true };
 	}
-	const path = find(); // a fresh install may need a new shell to see the bin
-	return { installed: true, path, ranInstall: true };
+	if (!pin) return { installed: true, path: found, ranInstall: false };
+	if (env?.DSI_SKIP_BOT_VERSION_CHECK === '1') {
+		log(`dsi dsh: ${label} — skipping ${pkg} version check (DSI_SKIP_BOT_VERSION_CHECK=1); keeping ${found}`);
+		return { installed: true, path: found, ranInstall: false };
+	}
+	/** @type {string | null} */
+	let installed = null;
+	try {
+		installed = readInstalledVersion(found, pkg);
+	} catch {
+		installed = null;
+	}
+	if (installed === pin) return { installed: true, path: found, ranInstall: false };
+	if (installed === null) {
+		log(`dsi dsh: ${label} — found ${bin} at ${found} but could not verify ${pkg} version (pinned ${pin}) — keeping existing bin; to align: npm i -g ${pkg}@${pin}`);
+		return { installed: true, path: found, ranInstall: false };
+	}
+	const spec = `${pkg}@${pin}`;
+	log(`dsi dsh: ${label} — installed ${pkg}@${installed} does not match pinned ${pin}, installing ${spec} globally (npm i -g)`);
+	const r = sh(['-c', `npm i -g ${spec}`]);
+	if (r.status !== 0) {
+		log(`dsi dsh: ${label} — npm i -g ${spec} failed (exit ${r.status ?? 1}) — installed ${pkg}@${installed} remains on PATH; update it by hand: npm i -g ${spec}, then: ${installHint}`);
+		return { installed: false, path: found, ranInstall: true };
+	}
+	const afterPath = find();
+	const bounce = stopHint ?? `${bin} off --bot <name>`;
+	log(`dsi dsh: ${label} — upgraded ${pkg} ${installed} → ${pin} (if a bot is already running, bounce it with: ${bounce})`);
+	return { installed: true, path: afterPath, ranInstall: true };
 }
 
 /**
