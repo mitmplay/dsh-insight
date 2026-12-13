@@ -12,7 +12,7 @@ import type { ConnectionState, WAMessageKey } from 'baileys';
 import YAML from 'yaml';
 
 import { get, loadChatMap, saveChatMap, setCwd, setSession, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
-import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow, type PromptImagePart } from '@deepseek-insight/chat-bridge/dsi-client.ts';
+import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow, type PromptImagePart, type WhatsAppPairReport } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { classifyPromptError, imagesToLandings, noImagesLine, withLandedPaths } from '@deepseek-insight/chat-bridge/prompt-fallback.ts';
 import { ARM_TIMEOUT_MS, LEDGER_HEAD, NO_REPLY, runTurn } from '@deepseek-insight/chat-bridge/turn-loop.ts';
 import { httpGet, parseStatusBody } from '@deepseek-insight/chat-bridge/floor-plan.ts';
@@ -32,8 +32,8 @@ import { createWhatsAppOut, type WhatsAppOut } from './whatsapp-out.ts';
 import { readEnvelope } from './envelope.ts';
 import { cridLine, cridTag, withCridLine } from './crid.ts';
 import { classify, parseNewArg, unknownCommandHint } from './commands.ts';
-import { DEFAULT_WAKEUP, privateGate, splitWake, type PrivateMessageMode } from './private-gate.ts';
-import { onQr } from './qr.ts';
+import { DEFAULT_PRIVATE_MODE, DEFAULT_WAKEUP, privateGate, splitWake, type PrivateMessageMode } from './private-gate.ts';
+import { onQr, qrMatrix } from './qr.ts';
 import { startComposing } from './presence.ts';
 
 export const LOG_PREFIX = '[whatsapp-bot]';
@@ -209,7 +209,7 @@ export function readWhatsAppSettings(path = DEFAULT_SETTINGS_PATH): WhatsAppSett
  */
 export function botSettingsOf(spec: WhatsAppBotSpec, wakeupBot: string = DEFAULT_WAKEUP): BotSettings {
 	const { name: _name, privateMessageRaw: _notUnderstood, ...rest } = spec;
-	return { ...rest, allowJids: normaliseAllowJids(spec.allowJids), privateMessage: spec.privateMessage ?? 'allow', wakeupBot };
+	return { ...rest, allowJids: normaliseAllowJids(spec.allowJids), privateMessage: spec.privateMessage ?? DEFAULT_PRIVATE_MODE, wakeupBot };
 }
 
 /** The Baileys-agnostic update shape 'routeUpdate' consumes (a subset of Baileys' WAMessage). */
@@ -629,6 +629,44 @@ export interface LifecycleDeps {
 	now?: () => number;
 	/** Exit code of the logged-out branch: 1 when the SERVER logged us out, 0 for a --logout run (ADR-0105 D5). */
 	loggedOutExitCode?: number;
+	/** ADR-0117 D2: optional best-effort hook invoked before exit(1) when the pair window elapses. */
+	onPairExpired?: (reason: string) => void | Promise<void>;
+}
+
+/** ADR-0117 D2: max flush wait when publishing terminal pair state before process.exit(1). */
+export const PAIR_PUBLISH_FLUSH_MS = 1_500;
+
+/**
+ * ADR-0117 D2: best-effort pairing lifecycle reporter. Never throws or crashes Baileys;
+ * logs one warning line on failure. When flushMs is provided (before process.exit),
+ * races against flushMs so an unreachable DSI never blocks shutdown.
+ */
+export async function publishPairBestEffort(
+	publish: ((report: WhatsAppPairReport) => Promise<unknown>) | undefined,
+	report: WhatsAppPairReport,
+	log: (line: string) => void,
+	flushMs?: number
+): Promise<void> {
+	if (!publish) return;
+	const call = Promise.resolve()
+		.then(() => publish(report))
+		.then(() => undefined)
+		.catch((err: unknown) => {
+			log(`${LOG_PREFIX} pair publish (${report.state}) failed: ${err instanceof Error ? err.message : String(err)}`);
+		});
+	if (flushMs === undefined) return call;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		await Promise.race([
+			call,
+			new Promise<void>((resolve) => {
+				timer = setTimeout(resolve, flushMs);
+				timer.unref?.();
+			})
+		]);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
 }
 
 /** ADR-0105 D4: no scan inside the window → this line, exit 1. The bot stays declared and unpaired. */
@@ -663,8 +701,15 @@ export function createLifecycle(deps: LifecycleDeps) {
 		pairWindowElapsed(): boolean {
 			if (deps.pairWindowMs === undefined || everOpened) return false;
 			stopped = true;
-			deps.log(pairWindowElapsedLine(deps.pairWindowMs));
-			deps.exit(1);
+			const reason = pairWindowElapsedLine(deps.pairWindowMs);
+			deps.log(reason);
+			if (deps.onPairExpired) {
+				Promise.resolve(deps.onPairExpired(reason))
+					.catch(() => {})
+					.finally(() => deps.exit(1));
+			} else {
+				deps.exit(1);
+			}
 			return true;
 		},
 		onConnectionUpdate(update: Partial<ConnectionState>): void {
@@ -837,13 +882,13 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 		log(MISSING_SLOT_LINE);
 		process.exit(1);
 	}
-	// ADR-0113 D8: one line per boot — the private-chat mode, the wake character, and every default that was taken.
-	const privateMode = botSettings.privateMessage ?? 'allow';
+	// ADR-0113 D8 (amended ADR-0117 D6): one line per boot — the private-chat mode, the wake character, and every default that was taken.
+	const privateMode = botSettings.privateMessage ?? DEFAULT_PRIVATE_MODE;
 	const wakeupUnusable = settings.wakeupBotRaw !== undefined && (typeof settings.wakeupBotRaw !== 'string' || settings.wakeupBotRaw.trim().length === 0);
 	log(
 		`${LOG_PREFIX} private messages: ${privateMode}` +
 			(privateMode === 'mention' ? ` (wake "${botSettings.wakeupBot}")` : '') +
-			(spec.privateMessage === null ? ` — privateMessage ${JSON.stringify(spec.privateMessageRaw ?? null)} not understood, using allow` : '') +
+			(spec.privateMessage === null ? ` — privateMessage ${JSON.stringify(spec.privateMessageRaw ?? null)} not understood, using mention` : '') +
 			(wakeupUnusable ? ` — wakeupBot ${JSON.stringify(settings.wakeupBotRaw)} unusable, using "${DEFAULT_WAKEUP}"` : '')
 	);
 
@@ -871,15 +916,57 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 	let meLid: string | undefined; // ADR-0112 D2: the bot's second name; `me` keeps its type, its value and the number guard's job
 	// ADR-0105 D4: the pair window is set ONLY by the floor command's pair start.
 	const pairWindowMs = logoutRun ? undefined : pairWindowMsFromEnv(env['DSI_WHATSAPP_PAIR_WINDOW_MS']);
+	const pairDeadlineIso = pairWindowMs !== undefined ? new Date(Date.now() + pairWindowMs).toISOString() : undefined;
 	const logoutGuard = logoutRun ? createLogoutGuard({ startedAt: Date.now(), exit: (code) => process.exit(code), log }) : null;
 	const lifecycle = createLifecycle({
 		log,
-		onQr: logoutRun ? () => false : writeQr, // a logout run has no QR to show
+		onQr: logoutRun
+			? () => false
+			: (qr, version) => {
+					const wrote = writeQr(qr, version);
+					if (wrote) {
+						let modules: string[] | undefined;
+						try {
+							modules = qrMatrix(qr);
+						} catch (err) {
+							log(`${LOG_PREFIX} qrMatrix failed: ${err instanceof Error ? err.message : String(err)}`);
+						}
+						const expiresAt = pairDeadlineIso ?? new Date(Date.now() + 180_000).toISOString();
+						void publishPairBestEffort(
+							client.publishWhatsAppPair,
+							{
+								bot: botName,
+								slot,
+								state: 'qr',
+								version,
+								qr,
+								...(modules ? { modules } : {}),
+								expiresAt,
+								allowCount: botSettings.allowJids.length,
+								privateMessage: privateMode,
+								wakeupBot: botSettings.wakeupBot ?? DEFAULT_WAKEUP
+							},
+							log
+						);
+					}
+					return wrote;
+				}, // a logout run has no QR to show
 		moveAside,
 		exit: (code) => process.exit(code),
 		authDir,
 		...(logoutRun ? { loggedOutExitCode: 0 } : {}),
-		...(pairWindowMs !== undefined ? { pairWindowMs } : {}),
+		...(pairWindowMs !== undefined
+			? {
+					pairWindowMs,
+					onPairExpired: (reason: string) =>
+						publishPairBestEffort(
+							client.publishWhatsAppPair,
+							{ bot: botName, slot, state: 'expired', reason },
+							log,
+							PAIR_PUBLISH_FLUSH_MS
+						)
+				}
+			: {}),
 		// ADR-0105 D7 — the number guard, at every open; it only ever ends the process on the first open of a
 		// start (or inside the pair window) — a reconnect is never killed (guardDecision).
 		onOpen: async ({ first }) => {
@@ -893,10 +980,29 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 			if (decision.kind === 'refuse') {
 				log(LOG_PREFIX + ' ' + decision.line);
 				if (decision.moveAside) moveAside(authDir); // its OWN fresh credentials, never a sibling's
+				await publishPairBestEffort(
+					client.publishWhatsAppPair,
+					{ bot: botName, slot, state: 'error', reason: decision.line },
+					log,
+					PAIR_PUBLISH_FLUSH_MS
+				);
 				process.exit(1);
 				return;
 			}
 			status.setStatus({ number: decision.number });
+			void publishPairBestEffort(
+				client.publishWhatsAppPair,
+				{
+					bot: botName,
+					slot,
+					state: 'paired',
+					...(decision.number ? { number: decision.number } : {}),
+					allowCount: botSettings.allowJids.length,
+					privateMessage: privateMode,
+					wakeupBot: botSettings.wakeupBot ?? DEFAULT_WAKEUP
+				},
+				log
+			);
 		},
 		// NOT unref'd: the bot's lifetime IS the socket's — an unref'd reconnect let the process exit 0 on its first drop.
 		reconnect: (delayMs) => {

@@ -57,7 +57,10 @@ const serverOnlyTestFiles = [
 	// The Birth Mark (ADR-0104) W1: registry, the create route's door, the list join.
 	'tests/unit/server/birth-registry.test.ts',
 	'tests/unit/server/sessions-route-door.test.ts',
-	'tests/unit/server/session-directory-birth.test.ts'
+	'tests/unit/server/session-directory-birth.test.ts',
+	// The Pairing Screen (ADR-0117) W1: in-memory pair registry + guarded /api/dsh/whatsapp/pair route.
+	'tests/unit/whatsapp-pair-registry.test.ts',
+	'tests/unit/api-whatsapp-pair.test.ts'
 ];
 
 // Vitest 4 inline test.projects entries do NOT inherit the root vite

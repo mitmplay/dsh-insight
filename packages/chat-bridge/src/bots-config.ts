@@ -55,10 +55,10 @@ export interface WhatsAppBotSpec {
 	agentPreset: string;
 	cwd?: string;
 	/**
-	 * What the bot does with a private (1:1) chat (ADR-0113 D1): `allow` (today's behaviour), `mention` (only a
-	 * message that starts with the wake word wakes the bot) or `disabled` (silence). The mode when the value is one of
-	 * the three; `null` when the key is present with any other value; ABSENT when the key is absent — the bot reads
-	 * absent and `null` as `allow`.
+	 * What the bot does with a private (1:1) chat (ADR-0113 D1, amended ADR-0117 D6): `mention` (default — only a
+	 * message that starts with the wake word or contact chip wakes the bot), `allow` (every allow-listed 1:1 chat),
+	 * or `disabled` (silence). The mode when the value is one of the three; `null` when the key is present with any
+	 * other value; ABSENT when the key is absent — the bot reads absent and `null` as `mention`.
 	 */
 	privateMessage?: 'allow' | 'mention' | 'disabled' | null;
 	/** The file's `privateMessage` as written, set only when it is not one of the three — the bot's boot line names it (ADR-0113 D8). */

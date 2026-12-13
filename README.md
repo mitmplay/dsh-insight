@@ -32,7 +32,7 @@ Screenshot: Sidebar, Workspace-explorer, Agent, Glass-browser, Subagent
 **DSI is both a web desk and a mobile front door for [DeepSeek Harness](https://github.com/mitmplay/dsh-insight).** At your laptop, every conversation (agents and sub-agents) sits side by side in resizable panels alongside a file explorer, terminals, a browser you can watch agents work in, your real Chrome, and managers for prompts, skills and plugins — all in one page. Away from your desk, **Harness-bot** reaches the same live floor over Telegram or WhatsApp through sealed blueprints: an **Ops bot** paired with `browse-url` to help crank through walled web apps (X, DeepSeek, Gmail, etc.), and a **Coder bot** for repo engineering over chat.
 
 - **Nothing to configure to start.** One command fetches DSI, installs the sealed bot blueprints, starts the Harness host and the web desk together, and opens your browser. Stop both with one Ctrl-C.
-- **Three optional flags.** `--zai` wires in the GLM (Z.AI) provider if you have an account — leave it off otherwise. `--tg` opens the Telegram door after a one-time bot token and user-id setup. `--wa` opens the WhatsApp door the same way — its first run ends at a **QR code** you scan with your phone, and the terminal prints where that QR is.
+- **Three optional flags.** `--zai` wires in the GLM (Z.AI) provider if you have an account — leave it off otherwise. `--tg` opens the Telegram door after a one-time bot token and user-id setup. `--wa` opens the WhatsApp door the same way — its first run opens DSI's live **`/pair` QR screen** in your browser (or prints a copy-paste URL on SSH/OrbStack VMs) and walks you through next steps after you scan.
 - **Several floors on one machine?** `DSI_SLOT=2` gives the second floor its own ports and bot slots with one digit; see [Ports & the browser brain](#ports--the-browser-brain-in-plain-words).
 
 # Quick start
@@ -61,7 +61,7 @@ Every flag means the same thing on any command that accepts it:
 | `--sync` | copies the DSH token into DSI's config — **one window, one Ctrl-C stops both** |
 | `--zai` | **optional.** Bootstraps the GLM (Z.AI) provider into the harness settings (`~/.dsh/settings.yaml`). **No GLM account? Leave it off** — DSI uses whatever provider your harness already has |
 | `--tg[=<name>]` | **optional, needs a one-time setup.** Installs the Telegram bot package (`@deepseek-insight/telegram-bot`, once) and starts every bot declared under `telegram.bots[]` in `~/.dsi/settings.yaml` once the page is up — or just `<name>`. Invalid settings → one warning and the floor boots without the bot |
-| `--wa[=<name>]` | **optional, needs a one-time scan.** Installs the WhatsApp bot package (`@deepseek-insight/whatsapp-bot`, once) and starts every bot declared under `whatsapp.bots[]` in `~/.dsi/settings.yaml` once the page is up — or just `<name>`. A bot that is not paired yet is paired for you, **one per run**, and the terminal says where its QR is; the others are named. Invalid settings → one warning and the floor boots without the bot |
+| `--wa[=<name>]` | **optional, needs a one-time scan.** Installs the WhatsApp bot package (`@deepseek-insight/whatsapp-bot`, once) and starts every bot declared under `whatsapp.bots[]` in `~/.dsi/settings.yaml` once the page is up — or just `<name>`. A bot that is not paired yet is paired for you, **one per run**: opens DSI's live `/pair?bot=<name>` QR page in your browser on desktop hosts (or prints a copy-paste URL hint on SSH/OrbStack/headless VMs) alongside the fallback log path. Invalid settings → one warning and the floor boots without the bot |
 | `DSI_SLOT=2` *(env)* | a second floor on this machine with one digit — fills the page, host, browser-brain and bot ports from the slot table. See *Ports* below |
 
 </details>
@@ -131,19 +131,19 @@ npx @deepseek-insight/dsi@latest dsh --sync --zai --wa
 WhatsApp opens the same mobile door on **your own WhatsApp number**, with two differences worth knowing upfront:
 
 - **Unofficial client.** The bot connects through [Baileys](https://github.com/WhiskeySockets/Baileys), a reverse-engineered WhatsApp Web client — not an official Meta product. Automating a personal account is against WhatsApp's Terms of Service and **the number can be banned**. Use a dedicated number, or your own knowing that risk.
-- **One-time QR scan.** A launcher cannot scan for you, so `--wa` starts an unpaired bot in pairing mode and prints which log file holds its QR. Scan it within three minutes and the door is open; every later `--wa` starts directly from the saved credentials.
+- **One-time QR scan in your browser.** A launcher cannot scan for you, so `--wa` starts an unpaired bot in a three-minute pairing window and opens DSI's live **`/pair?bot=<name>`** QR page on desktop hosts (or prints an explicit copy-paste URL hint on OrbStack VMs, SSH, headless Linux, or `DSI_NO_BROWSER=1`). The QR refreshes automatically every ~20 s; once scanned, `/pair` switches to a guided next-steps checklist (`/dsi-whatsapp`, `/id`, `allowJids`, and the `@` mention wake rule). Every later `--wa` starts directly from the saved credentials.
 
 Setup is once per floor:
 1. Add `whatsapp:` to `~/.dsi/settings.yaml` (top-level `dsitoken` directly above `telegram:` is the shared bridge secret — **auto-generated on DSI boot** and before `pair`/`on` spawns; existing configs migrate automatically on restart, ADR-0116). List one entry per WhatsApp number under `whatsapp.bots[]`; quote phone numbers so YAML keeps them as strings:
 2. Start the floor with `--wa` — it installs `@deepseek-insight/whatsapp-bot` the first time and brings the bot up once the page answers:
 3. Send `/id` to the bot from your phone — when it replies with your id, the door is open.
 
-If the bot is not paired yet, the terminal opens a three-minute pairing window and names the log file holding the QR:
+If the bot is not paired yet, the terminal opens a three-minute pairing window and launches DSI's live QR page on desktop hosts (or prints a copy-paste URL hint on SSH / OrbStack VMs / headless hosts, with the log file always available as fallback):
 ```
-dsi dsh: --wa — whatsapp is not paired: starting it for the QR — scan within 3 minutes
-pairing (slot 1, bot whatsapp, pid 4242, log ~/.dsi/logs/whatsapp-bot-1-whatsapp.log) — scan the QR in the log; the bot gives up after 3 minutes
+dsi dsh: --wa — whatsapp-1 is not paired: starting it for the QR — scan within 3 minutes
+pairing (slot 1, bot whatsapp-1, pid 4242, log ~/.dsi/logs/whatsapp-bot-1-whatsapp-1.log) — opened QR in browser: http://localhost:5174/pair?bot=whatsapp-1 (scan within 3 minutes)
 ```
-Inspect that log (`cat ~/.dsi/logs/whatsapp-bot-1-whatsapp.log`) and scan the QR in **WhatsApp → Settings → Linked devices → Link with phone**. With multiple unpaired bots, bare `--wa` pairs one per run and prints the command for the rest (`/dsi-whatsapp --pair --bot <name>`), or target one with `--wa=<name>`.
+On SSH or headless Linux VMs (such as OrbStack `ssh debian@orb`), the CLI skips `xdg-open` and prints the exact URL to paste into your host browser. Scan the live QR in **WhatsApp → Settings → Linked devices → Link a device** (or inspect the fallback log `cat ~/.dsi/logs/whatsapp-bot-1-whatsapp-1.log`). With multiple unpaired bots, bare `--wa` pairs one per run and prints the command for the rest (`/dsi-whatsapp --pair --bot <name>`), or target one with `--wa=<name>`.
 
 Credentials persist per floor in `~/.dsi/whatsapp-auth-<k>/` so scanning is a one-time step. Like Telegram, bots stay detached across Ctrl-C; check them with `dsi-whatsapp` (or `/dsi-whatsapp`) and stop one with `dsi-whatsapp off --bot <name>`. **The floor must be running** when using manual commands (`dsi-whatsapp …`, `/dsi-whatsapp …`), because they read the floor's address from the live page. Full command table and multi-number pairing details live in the `@deepseek-insight/whatsapp-bot` README on npm.
 
@@ -157,7 +157,7 @@ whatsapp:
   bots:
     - name: whatsapp-1             # add more with /dsi-whatsapp --pair --bot <name> (or --wa=<name>)
       agentPreset: bot-ops         # optional: bot-ops | bot-coder | omit for bot-std
-      privateMessage: mention      # optional: allow (default) | mention | disabled (shared inbox)
+      privateMessage: mention      # optional: mention (default) | allow | disabled (shared inbox)
       allowJids: ["628123456789"]  # your WhatsApp number, country code first, no "+"
       allowGroups: false           # true = also reply in a group when @mentioned
 ```

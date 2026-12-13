@@ -1,5 +1,14 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
+## 0.7.0
+
+2026-12-13 — **The Pairing Screen (`browser-launch` module, `DsiClient` pair methods, honest live-port probe, ADR-0117, `deaed2cc`).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi` and `@deepseek-insight/whatsapp-bot`.
+
+- **`browser-launch` is the eleventh bridge module** (`src/browser-launch.ts`) — pure desktop vs SSH / OrbStack Linux VM / headless / `DSI_NO_BROWSER` browser-launch decision policy, `/pair?bot=<name>` URL builder, and platform opener launcher. Pinned by `tests/browser-launch.test.ts`.
+- **WhatsApp pairing RPC methods on `DsiClient`** (`src/dsi-client.ts`) — added `publishWhatsAppPair()` (`POST /api/dsh/whatsapp/pair`) and `getWhatsAppPair()` (`GET /api/dsh/whatsapp/pair`), plus exported `WhatsAppPairState`, `WhatsAppPairPrivateMessage`, `WhatsAppPairReport`, `WhatsAppPairSnapshot`, and `WhatsAppPairGetResult` types. Pinned by `tests/dsi-client.test.ts`.
+- **Honest live-port pairing probe** (`src/floor-plan.ts`) — `runStatus()` reports `paired` when a verified live bot answers its status port with a paired `number`, and `runOn()` checks the live status port before skipping a bot on missing disk credentials. Pinned by `tests/floor-plan.test.ts`.
+- **Documentation alignment** (`src/bots-config.ts`) — updated `WhatsAppBotSpec.privateMessage` JSDoc to reflect ADR-0117 D6 (`mention` default).
+
 ## 0.6.0
 
 2026-12-12 — **The Bridge Secret (`dsitoken` module & `beforeSpawn` seam, ADR-0116, `0d289dcd`, `8fe8162a`).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi`, `@deepseek-insight/whatsapp-bot`, and `@deepseek-insight/telegram-bot`.

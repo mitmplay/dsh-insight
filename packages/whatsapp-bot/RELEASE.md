@@ -1,5 +1,14 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
+## 0.9.0
+
+2026-12-13 — **The Pairing Screen (QR matrix publisher, live pairing lifecycle, desktop/VM browser launch & hint, `privateMessage` default `mention`, ADR-0117, `5ab7b81e`, `b89ac4d7`).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi` and `@deepseek-insight/chat-bridge` 0.7.0.
+
+- **QR matrix & live pairing lifecycle publisher** (`src/qr.ts`, `src/index.ts`) — added `qrMatrix()` using `qrcode-terminal/vendor/QRCode` (zero new runtime dependencies) and best-effort lifecycle publishing (`qr`, `paired`, `expired`, `error`, 1500 ms exit flush cap) to `/api/dsh/whatsapp/pair` via `chat-bridge`. Pinned by `tests/qr.test.ts`, `tests/boot.test.ts`, and `tests/index-coverage.test.ts`.
+- **Honest desktop browser launch & VM/headless URL hint** (`src/floor-cli.ts`) — `pair` opens DSI's live `/pair?bot=<name>` screen on desktop hosts via `chat-bridge/browser-launch.ts` and prints a copy-paste URL hint alongside the fallback log path on SSH, OrbStack Linux VMs, headless hosts, or when `DSI_NO_BROWSER=1`. Pinned by `tests/floor-cli.test.ts` and `tests/floor-cli-coverage.test.ts`.
+- **`privateMessage` defaults to `mention`** (`src/private-gate.ts`, ADR-0117 D6) — changed `DEFAULT_PRIVATE_MODE` from `'allow'` to `'mention'` so newly paired bots sharing the operator's personal WhatsApp number stay silent on bare 1:1 messages unless woken with the wake word or contact chip (`allow` remains opt-in). Pinned by `tests/private-gate.test.ts`, `tests/router.test.ts`, `tests/settings.test.ts`, and `tests/settings-edit.test.ts`.
+- **Docs & manifest lockstep** (`README.md`, `tests/publish/manifest.test.ts`) — documented the `/pair` flow and `mention` default; updated bundled bridge module pin to 11 modules (`browser-launch.js`).
+
 ## 0.8.0
 
 2026-12-12 — **The Bridge Secret (`dsitoken` clean cut, lazy pre-spawn ensure, honest `pair` exit gate, ADR-0116, `ea2ca74d`, `8fe8162a`).** Publish is **operator-gated**. Breaking lockstep upgrade with `@deepseek-insight/dsi` and `@deepseek-insight/chat-bridge`.

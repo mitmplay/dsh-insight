@@ -45,20 +45,20 @@ describe('readWhatsAppSettings / botSettingsOf — wakeupBot and the private-cha
 	/** Taken here, not on the import line: the lines above this block stay as they were written. */
 	const settingsOf = async () => (await import('../src/index.ts')).botSettingsOf;
 
-	it('AC9 — a spec with no privateMessage key and no wake argument → allow and @; a declared mode and a wake argument are carried', async () => {
+	it('AC9 — a spec with no privateMessage key and no wake argument → mention and @ (ADR-0117 D6); a declared mode and a wake argument are carried', async () => {
 		const botSettingsOf = await settingsOf();
 		const bare = botSettingsOf(specOf('  allowJids: ["1@s.whatsapp.net"]\n'));
-		expect(bare.privateMessage).toBe('allow');
+		expect(bare.privateMessage).toBe('mention');
 		expect(bare.wakeupBot).toBe('@');
 		for (const mode of ['allow', 'mention', 'disabled'] as const) {
 			expect(botSettingsOf(specOf(`  allowJids: ["1@s.whatsapp.net"]\n  privateMessage: ${mode}\n`), '!')).toMatchObject({ privateMessage: mode, wakeupBot: '!' });
 		}
 	});
 
-	it('a key that is present but not understood (null on the spec) → allow; the router never sees the raw value', async () => {
+	it('a key that is present but not understood (null on the spec) → mention (ADR-0117 D6); the router never sees the raw value', async () => {
 		const botSettingsOf = await settingsOf();
 		const s = botSettingsOf(specOf('  allowJids: []\n  privateMessage: "alow"\n'));
-		expect(s.privateMessage).toBe('allow');
+		expect(s.privateMessage).toBe('mention');
 		expect('privateMessageRaw' in s).toBe(false);
 		expect(s.allowJids).toEqual([]);
 	});

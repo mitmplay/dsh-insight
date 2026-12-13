@@ -29,10 +29,12 @@ const UP = 'http://127.0.0.1:5175';
 const WA_CMD = (bot: string): string => `node /x/packages/whatsapp-bot/dist/index.js --bot ${bot}`;
 
 /** A face world over a settings text: probes keyed by PORT, the file as a string with the write order recorded, the pair/unpair seams as spies. */
-function world(init: { settings?: string; env?: Record<string, string | undefined>; unpaired?: string[]; answers?: Record<number, Probe>; commands?: Record<number, string | null>; spawnPairSilent?: boolean } = {}) {
+function world(init: { settings?: string; env?: Record<string, string | undefined>; unpaired?: string[]; answers?: Record<number, Probe>; commands?: Record<number, string | null>; spawnPairSilent?: boolean; openBrowserResult?: { opened: true } | { opened: false; reason: string } } = {}) {
 	const events: string[] = [];
 	const said: string[] = [];
 	const notices: string[] = [];
+	const openedUrls: string[] = [];
+	const waitedQr: Array<{ upstream: string; bot: string }> = [];
 	const spawns: OnPlan[] = [];
 	const attached: Array<{ slot: number; bot: string; upstream: string }> = [];
 	const kills: number[] = [];
@@ -96,10 +98,18 @@ function world(init: { settings?: string; env?: Record<string, string | undefine
 			return dir + '.logged-out-x';
 		},
 		notice: (line) => notices.push(line),
+		waitForPairQr: async (upstream, bot) => {
+			waitedQr.push({ upstream, bot });
+			return true;
+		},
+		openBrowser: (url) => {
+			openedUrls.push(url);
+			return init.openBrowserResult ?? { opened: true };
+		},
 		say: (line) => said.push(line)
 	};
 	const state = { text: init.settings ?? FLAT, written: undefined as string | undefined, writeThrows: false, logoutExit: 0, spawnPairSilent: init.spawnPairSilent ?? false };
-	return { e, events, said, notices, spawns, attached, kills, moved, state, unpaired, folders, answers, commands, face };
+	return { e, events, said, notices, openedUrls, waitedQr, spawns, attached, kills, moved, state, unpaired, folders, answers, commands, face };
 }
 
 const row = (text: string, i: number): string => text.split('\n')[i]!.replace(/\s+/g, ' ').trim();
@@ -223,7 +233,27 @@ describe('floor pair — refusals before any write; entry first, then the start 
 		expect(w.state.written).toContain('agentPreset: bot-ops'); // the lifted whatsapp entry is intact
 		expect(w.spawns).toHaveLength(1);
 		expect(w.spawns[0]).toMatchObject({ bot: 'sales', index: 1, port: 4151, slot: 1, upstream: UP });
-		expect(w.said).toEqual(['pairing (slot 1, bot sales, pid 4242, log /home/op/.dsi/logs/whatsapp-bot-1-sales.log) — scan the QR in the log; the bot gives up after 3 minutes'.replace('/home/op', homedir())]);
+		expect(w.waitedQr).toEqual([{ upstream: UP, bot: 'sales' }]);
+		expect(w.openedUrls).toEqual(['http://localhost:5175/pair?bot=sales']);
+		expect(w.said).toEqual([
+			'pairing (slot 1, bot sales, pid 4242, log /home/op/.dsi/logs/whatsapp-bot-1-sales.log) — opened QR in browser: http://localhost:5175/pair?bot=sales (scan within 3 minutes)'.replace('/home/op', homedir())
+		]);
+	});
+
+	it('pair on SSH / OrbStack VM / headless host prints copy-paste URL hint and spawns no opener (ADR-0117 D4)', async () => {
+		spawnCalls.length = 0;
+		const w = world({
+			unpaired: ['sales'],
+			openBrowserResult: { opened: false, reason: 'SSH session detected' }
+		});
+		expect(await main(['pair', '--bot', 'sales', '--slot', '1'], w.e)).toBe(0);
+		expect(w.waitedQr).toEqual([{ upstream: UP, bot: 'sales' }]);
+		expect(w.openedUrls).toEqual(['http://localhost:5175/pair?bot=sales']);
+		expect(spawnCalls).toHaveLength(0);
+		expect(w.said).toEqual([
+			'pairing (slot 1, bot sales, pid 4242, log /home/op/.dsi/logs/whatsapp-bot-1-sales.log) — scan within 3 minutes'.replace('/home/op', homedir()),
+			'browser cannot auto-launch here (SSH session detected) — copy and paste this URL into your browser to see the QR: http://localhost:5175/pair?bot=sales'
+		]);
 	});
 
 	it('pair --bot whatsapp on the flat fixture → the already-paired refusal (its status port names the number); no write, no spawn', async () => {

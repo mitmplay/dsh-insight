@@ -13,7 +13,7 @@ import { join } from 'node:path';
 
 const ME = 'me@s.whatsapp.net';
 const OP = '1@s.whatsapp.net';
-const settings: BotSettings = { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops' }; // a configured bot
+const settings: BotSettings = { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow' }; // a configured bot (explicit allow for pre-ADR-0113 bare-DM suite)
 
 /** A router whose settings came from the REAL reader, the way main() builds them (ADR-0108 D2: the default lives in the reader, so a hand-built fixture cannot show it). */
 function readDeps(yaml: string, over: Partial<Parameters<typeof routeUpdate>[1]> = {}) {
@@ -21,7 +21,7 @@ function readDeps(yaml: string, over: Partial<Parameters<typeof routeUpdate>[1]>
 	writeFileSync(p, yaml);
 	return deps({ settings: botSettingsOf(selectWhatsAppBot(readWhatsAppSettings(p).bots, 'whatsapp').spec), ...over });
 }
-const BARE_YAML = 'whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n  allowGroups: false\n'; // NO agentPreset
+const BARE_YAML = 'whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n  allowGroups: false\n  privateMessage: allow\n'; // NO agentPreset
 
 const KEY = { remoteJid: OP, fromMe: false, id: 'm1' };
 
@@ -590,7 +590,7 @@ describe('router — the commands (W3 3.3-T, ADR-0090 D4/D8 + ADR-0092 D4)', () 
 // ─── ADR-0105 The Second Number — W2 2.2-T / 2.4-T ───────────────────────────
 describe('/new [--coder] on WhatsApp (ADR-0104 D5 → ADR-0105 D10)', () => {
 	it('/new → createSession once with the chat\'s cwd, the bot\'s preset and the whatsapp door; the reply names the cwd', async () => {
-		const { d, client, map } = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops' }, map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
+		const { d, client, map } = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow' }, map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
 		expect(await routeUpdate(msg({ text: '/new' }), d)).toEqual({ action: 'reply', text: 'new session in /w' });
 		expect(client.createSession).toHaveBeenCalledTimes(1);
 		expect(client.createSession).toHaveBeenCalledWith('/w', 'bot-ops', 'whatsapp');
@@ -598,7 +598,7 @@ describe('/new [--coder] on WhatsApp (ADR-0104 D5 → ADR-0105 D10)', () => {
 	});
 
 	it('/new --coder → the preset argument is bot-coder; the map record has no preset field', async () => {
-		const { d, client, map } = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops' }, map: { [keyOf(OP)]: { sessionId: 's-old', cwd: '/w' } } });
+		const { d, client, map } = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow' }, map: { [keyOf(OP)]: { sessionId: 's-old', cwd: '/w' } } });
 		await routeUpdate(msg({ text: '/new --coder' }), d);
 		expect(client.createSession).toHaveBeenCalledWith('/w', 'bot-coder', 'whatsapp');
 		expect(JSON.stringify(d.map[keyOf(OP)])).not.toMatch(/preset/);
@@ -646,7 +646,7 @@ describe('/new [--coder] on WhatsApp (ADR-0104 D5 → ADR-0105 D10)', () => {
 	});
 
 	it('a bot with a configured cwd → every create uses it, not the chat map\'s (ADR-0105 A6)', async () => {
-		const { d, client } = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', cwd: '/srv/sales' }, map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
+		const { d, client } = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', cwd: '/srv/sales', privateMessage: 'allow' }, map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
 		await routeUpdate(msg({ text: '/new' }), d);
 		expect(client.createSession).toHaveBeenCalledWith('/srv/sales', 'bot-ops', 'whatsapp');
 		await routeUpdate(msg({ text: 'hello' }), d); // the first-message create too
@@ -656,8 +656,8 @@ describe('/new [--coder] on WhatsApp (ADR-0104 D5 → ADR-0105 D10)', () => {
 
 describe('one bot per number: each bot answers only its OWN allow-list (ADR-0105 D3/A6)', () => {
 	it('a sender on bot A\'s list and not bot B\'s is refused under B and answered under A', async () => {
-		const a = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops' } });
-		const b = deps({ settings: { allowJids: ['9@s.whatsapp.net'], allowGroups: false, agentPreset: 'bot-ops' } });
+		const a = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow' } });
+		const b = deps({ settings: { allowJids: ['9@s.whatsapp.net'], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow' } });
 		expect(await routeUpdate(msg({ text: 'hello' }), b.d)).toEqual({ action: 'reply', text: NOT_AUTHORIZED });
 		expect(b.client.createSession).not.toHaveBeenCalled();
 		expect(b.client.prompt).not.toHaveBeenCalled();
@@ -881,20 +881,27 @@ describe('router — the private gate (ADR-0113 D1–D7): the §6 control matrix
 		expect(photo.client.prompt).toHaveBeenCalledTimes(1);
 	});
 
-	it('AC17b — a bot whose file declares NO privateMessage key, read through the REAL reader → answered as today, mode allow, wake @', async () => {
+	it('AC17b — a bot whose file declares NO privateMessage key, read through the REAL reader → mode mention, wake @ (ADR-0117 D6)', async () => {
 		const yaml = 'whatsapp:\n  wakeupBot: "@"\n  allowJids: ["1@s.whatsapp.net"]\n  allowGroups: false\n';
-		const x = readDeps(yaml);
-		expect(x.d.settings.privateMessage).toBe('allow');
-		expect(x.d.settings.wakeupBot).toBe('@');
-		expect(await routeUpdate(msg({ text: 'woi' }), x.d)).toEqual({ action: 'turn', sessionId: expect.stringMatching(/^s-/), chunks: [] });
-		expect(x.client.prompt).toHaveBeenCalledWith(expect.stringMatching(/^s-/), { text: 'woi' });
-		expect(x.d.log).not.toHaveBeenCalledWith(expect.stringContaining('private message ignored'));
+		const bare = readDeps(yaml);
+		expect(bare.d.settings.privateMessage).toBe('mention');
+		expect(bare.d.settings.wakeupBot).toBe('@');
+		expect(await routeUpdate(msg({ text: 'woi' }), bare.d)).toEqual({ action: 'ignored' });
+		expect(bare.client.prompt).not.toHaveBeenCalled();
+
+		const woken = readDeps(yaml);
+		expect(await routeUpdate(msg({ text: '@bot woi' }), woken.d)).toEqual({ action: 'turn', sessionId: expect.stringMatching(/^s-/), chunks: [] });
+		expect(woken.client.prompt).toHaveBeenCalledWith(expect.stringMatching(/^s-/), { text: 'woi' });
 	});
 
-	it('AC17c — a bot whose file declares a value that is not one of the three (read through the REAL reader) → allow', async () => {
-		const x = readDeps('whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n  privateMessage: "alow"\n', {});
-		expect(x.d.settings.privateMessage).toBe('allow');
-		expect(await routeUpdate(msg({ text: 'woi' }), x.d)).toEqual({ action: 'turn', sessionId: expect.stringMatching(/^s-/), chunks: [] });
+	it('AC17c — a bot whose file declares a value that is not one of the three (read through the REAL reader) → mention (ADR-0117 D6)', async () => {
+		const bare = readDeps('whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n  privateMessage: "alow"\n', {});
+		expect(bare.d.settings.privateMessage).toBe('mention');
+		expect(await routeUpdate(msg({ text: 'woi' }), bare.d)).toEqual({ action: 'ignored' });
+
+		const woken = readDeps('whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n  privateMessage: "alow"\n', {});
+		expect(await routeUpdate(msg({ text: '@bot woi' }), woken.d)).toEqual({ action: 'turn', sessionId: expect.stringMatching(/^s-/), chunks: [] });
+		expect(woken.client.prompt).toHaveBeenCalledWith(expect.stringMatching(/^s-/), { text: 'woi' });
 	});
 
 	it('AC18 — mention: a photo with NO caption is left for the human (no wake word); the same photo captioned @Widi look is admitted with look', async () => {
@@ -964,7 +971,7 @@ describe('router — the chip is an address (ADR-0114 D1–D5)', () => {
 	const noDsi = (x: ReturnType<typeof deps>) => expect(Object.values(x.client).some((fn) => vi.mocked(fn).mock.calls.length > 0)).toBe(false);
 	const groupDeps = (over: Over = {}) => deps({ settings: { ...settings, allowGroups: true }, chatId: GROUP, downloadMediaMessage: DL, ...over });
 	/** A private router whose mode came from the REAL reader; `allow` unless the yaml says otherwise. */
-	const privateDeps = (text: string, mentions: string[], over: Over = {}, yaml = 'whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n') => {
+	const privateDeps = (text: string, mentions: string[], over: Over = {}, yaml = 'whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n  privateMessage: allow\n') => {
 		const x = readDeps(yaml, over);
 		return { ...x, m: msg({ text, message: { conversation: text }, ...(mentions.length > 0 ? { mentions } : {}) }) };
 	};
@@ -1140,10 +1147,11 @@ describe('router — a group chip is stripped once the gate has named this bot (
 		expect(prompts(c)).toEqual(['@999 @888']);
 	});
 
-	it('G6 — the private rows are unchanged by the group strip: a private @999 /new --coder with the list still runs, without the list still does not', async () => {
-		const run = (mentions?: string[]) => readDeps('whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n', { map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } }).d && routeUpdate(msg({ text: '@999 /new --coder', ...(mentions ? { mentions } : {}) }), readDeps('whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n', { map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } }).d);
+	it('G6 — the private rows are unchanged by the group strip: a private @999 /new --coder with the list still runs, without the list still does not (in allow mode)', async () => {
+		const allowYaml = 'whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n  privateMessage: allow\n';
+		const run = (mentions?: string[]) => readDeps(allowYaml, { map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } }).d && routeUpdate(msg({ text: '@999 /new --coder', ...(mentions ? { mentions } : {}) }), readDeps(allowYaml, { map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } }).d);
 		expect(await run([ME])).toEqual({ action: 'reply', text: 'new session in /w' });
-		const bare = readDeps('whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n');
+		const bare = readDeps(allowYaml);
 		expect((await routeUpdate(msg({ text: '@999 /new --coder' }), bare.d)).action).toBe('turn');
 	});
 });

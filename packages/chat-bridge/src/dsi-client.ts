@@ -104,6 +104,52 @@ export interface DsiCatalog {
 	skills: DsiSkillRow[];
 }
 
+/** Lifecycle states for WhatsApp live browser QR pairing (ADR-0117 D1–D2). */
+export type WhatsAppPairState = 'qr' | 'paired' | 'expired' | 'error';
+
+/** Effective private-chat mode reported alongside pairing state so /pair tailors post-pair guidance. */
+export type WhatsAppPairPrivateMessage = 'allow' | 'mention' | 'disabled';
+
+/** Payload POSTed by whatsapp-bot to /api/dsh/whatsapp/pair (Bearer dsitoken). */
+export interface WhatsAppPairReport {
+	bot: string;
+	slot: number;
+	state: WhatsAppPairState;
+	version?: number;
+	qr?: string;
+	modules?: string[];
+	expiresAt?: string;
+	number?: string;
+	allowCount?: number;
+	privateMessage?: WhatsAppPairPrivateMessage;
+	wakeupBot?: string;
+	reason?: string;
+}
+
+/** Normalized pairing record returned by GET /api/dsh/whatsapp/pair (qr/modules wiped on terminal states). */
+export interface WhatsAppPairSnapshot {
+	bot: string;
+	slot: number;
+	state: WhatsAppPairState;
+	version: number | null;
+	qr: string | null;
+	modules: string[] | null;
+	expiresAt: string | null;
+	updatedAt: string;
+	number: string | null;
+	allowCount: number | null;
+	privateMessage: WhatsAppPairPrivateMessage | null;
+	wakeupBot: string | null;
+	reason: string | null;
+}
+
+/** Response envelope from GET /api/dsh/whatsapp/pair (single ?bot= or list). */
+export interface WhatsAppPairGetResult {
+	ok: true;
+	record?: WhatsAppPairSnapshot | null;
+	records?: WhatsAppPairSnapshot[];
+}
+
 export interface DsiClient {
 	/** `agentPreset` absent → no key in the body, byte-identical to a preset-less create (ADR-0100 D3).
 	 *  A bot never calls it so: the settings reader defaults the key to `bot-std` (ADR-0108 D2). */
@@ -121,6 +167,10 @@ export interface DsiClient {
 	turn(sessionId: string): Promise<{ ok: boolean; running: boolean }>;
 	/** The composer's catalog route, read per invocation (ADR-0092 D5). */
 	catalog(sessionId: string): Promise<DsiCatalog>;
+	/** Publish WhatsApp pairing lifecycle state (QR, paired, expired, error) to DSI (ADR-0117 D1–D2). */
+	publishWhatsAppPair(report: WhatsAppPairReport): Promise<{ ok: true }>;
+	/** Read active WhatsApp pairing snapshot for one bot or all bots newest-first (ADR-0117 D1, D4). */
+	getWhatsAppPair(bot?: string): Promise<WhatsAppPairGetResult>;
 }
 
 type Method = 'GET' | 'POST';
@@ -170,6 +220,9 @@ export function createDsiClient(options: DsiClientOptions): DsiClient {
 		cancel: (id) => call('POST', `${session(id)}/cancel`, {}),
 		file: (id, { name, mediaType, data }) => call('POST', `${session(id)}/file`, { name, mediaType, data }),
 		turn: (id) => call('GET', `${session(id)}/turn`),
-		catalog: (id) => call('GET', `${session(id)}/catalog`)
+		catalog: (id) => call('GET', `${session(id)}/catalog`),
+		publishWhatsAppPair: (report) => call('POST', `${API_ROOT}/whatsapp/pair`, report),
+		getWhatsAppPair: (bot) =>
+			call('GET', bot === undefined ? `${API_ROOT}/whatsapp/pair` : `${API_ROOT}/whatsapp/pair?bot=${enc(bot)}`)
 	};
 }

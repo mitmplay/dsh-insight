@@ -149,7 +149,8 @@ const ME_LID = '777888:12@lid';
 const BASE_SETTINGS: BotSettings = {
 	allowJids: [OP],
 	allowGroups: false,
-	agentPreset: 'bot-ops'
+	agentPreset: 'bot-ops',
+	privateMessage: 'allow'
 };
 
 interface MsgInput {
@@ -183,7 +184,9 @@ function makeDsiClientMock() {
 		cancel: vi.fn(async () => ({ ok: true, accepted: true })),
 		catalog: vi.fn(async () => ({ ok: true as const, commands: [], skills: [] as Array<{ name: string; description: string }> })),
 		turn: vi.fn(async () => ({ ok: true, running: false })),
-		file: vi.fn(async (_s: string, input: { name: string }) => ({ ok: true, path: `/ws/.telegram-inbox/${input.name}` }))
+		file: vi.fn(async (_s: string, input: { name: string }) => ({ ok: true, path: `/ws/.telegram-inbox/${input.name}` })),
+		publishWhatsAppPair: vi.fn(async () => ({ ok: true as const })),
+		getWhatsAppPair: vi.fn(async () => ({ ok: true as const, record: null }))
 	};
 }
 
@@ -712,6 +715,7 @@ describe('main(env) — boot guards, lifecycle, messages, pair window, and --log
 		'  bots:',
 		'    - name: whatsapp',
 		'      allowJids: ["1@s.whatsapp.net"]',
+		'      privateMessage: allow',
 		'    - name: sales',
 		'      allowJids: []',
 		'      allowGroups: true',
@@ -791,7 +795,7 @@ describe('main(env) — boot guards, lifecycle, messages, pair window, and --log
 
 		const stderrLines = errSpy.mock.calls.map((c) => String(c[0]));
 		expect(stderrLines.some((l) => l.includes('pairing mode: bot sales has an empty allowJids'))).toBe(true);
-		expect(stderrLines.some((l) => l.includes('private messages: allow') && l.includes('not understood, using allow') && l.includes('unusable, using "@"'))).toBe(true);
+		expect(stderrLines.some((l) => l.includes('private messages: mention (wake "@")') && l.includes('not understood, using mention') && l.includes('unusable, using "@"'))).toBe(true);
 		expect(logSpy.mock.calls[0]?.[0]).toContain('status: http://127.0.0.1:4251/');
 		expect(logSpy.mock.calls[0]?.[0]).toContain('(slot 2; bot: sales;');
 

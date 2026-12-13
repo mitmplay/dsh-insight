@@ -1,3 +1,20 @@
+## 0.19.13
+
+Bumped from 0.19.12 — The Pairing Screen (ADR-0117): WhatsApp publishes its live QR to DSI's `/pair` page, opens it automatically where a browser lives (or prints a copy-paste hint on SSH/OrbStack/headless hosts), probes live status ports honestly, and defaults private 1:1 chats to `mention`.
+
+### Features
+- **Live `/pair` QR screen and guarded `/api/dsh/whatsapp/pair` endpoint** (ADR-0117 W1/W3, `deaed2cc`, `2dbf6650`, merged `dd7e46f6`) — added HMR-safe `src/lib/server/whatsapp-pair-registry.ts` (bearer `dsitoken`-guarded `POST`, `no-store` `GET`, terminal-state QR/modules secret wipe), `src/routes/api/dsh/whatsapp/pair/+server.ts`, pure `src/lib/utils/qr-svg.ts`, `src/lib/components/pair/QrCard.svelte` (high-contrast white SVG card, version badge, live expiry countdown, raw QR copy fallback), `src/lib/components/pair/NextStepsCard.svelte` (post-pair tailored next steps), thin-shell `src/routes/pair/+page.svelte` (live 1 s polling across `waiting`/`qr`/`paired`/`expired`/`error`/`idle` states), and 4-locale Paraglide `pair_*` copy (`messages/{en,es,id,zh}.json`). Pinned by `tests/unit/whatsapp-pair-registry.test.ts` (5), `tests/unit/api-whatsapp-pair.test.ts` (5), `tests/unit/qr-svg.test.ts`, Playwright E2E `tests/e2e/whatsapp-pair.spec.ts` (4/4), and five DOM unit suites added in this release (`tests/unit/components/pair/{qr-card,next-steps-card-states,next-steps-card-clipboard}.test.ts` and `tests/unit/routes/{pair-page-states,pair-page-runtime}.test.ts` — 83 tests).
+- **WhatsApp live QR matrix publisher, honest browser launch, and `mention` default for private chats** (ADR-0117 W1/W2, `deaed2cc`, `5ab7b81e`) — `bin/dsi.mjs` and `whatsapp-bot`'s `floor-cli.ts` now share `chat-bridge`'s `browser-launch.ts` policy (opens `/pair?bot=<name>` on desktop macOS/Linux/Windows; prints a copy-paste URL hint on SSH, OrbStack Linux VMs, headless Linux, or `DSI_NO_BROWSER=1`), `whatsapp-bot` publishes QR matrices via `qrMatrix()` (`qrcode-terminal/vendor/QRCode`, zero new deps) and lifecycle transitions (`qr`/`paired`/`expired`/`error`) to DSI, `floor-plan.ts` checks a bot's live status port before treating missing disk creds as unpaired, and `DEFAULT_PRIVATE_MODE` changes from `allow` to `mention` (`template/dsi-preset/settings.yaml` comment aligned). Ships in `chat-bridge` 0.7.0 and `whatsapp-bot` 0.9.0.
+
+### Notes
+- Refreshed root `README.md` (`de08c8ba`, `41dd440d`, `b89ac4d7`) to lead with `--tg`/`--wa` commands, fold secondary sections into `<details>` blocks, and document the live `/pair` screen; updated `packages/whatsapp-bot/README.md`, `dev/kb/whatsapp/whatsapp-bridge.md`, ADR-0113 post-implementation amendment, and all three copies of `dsi-whatsapp/SKILL.md` (`b89ac4d7`).
+- ADR-0117 Accepted (`2b3252f4`); full ADR, Karpathy context, PRD, Tasks, `Tasks.json`, `spec-check.md`, and Live-Verify `Completion Notes.md` (5/5 probes on `:5201`) archived under `dev/specs/2026-12/2026-12-13 - The Pairing Screen/`.
+
+### Sub-packages
+- chat-bridge 0.6.0 → 0.7.0 — added 11th bridge module `src/browser-launch.ts`, `publishWhatsAppPair`/`getWhatsAppPair` on `DsiClient`, and honest live-port pairing probe in `src/floor-plan.ts` (published separately; the installed dsi requires it through its range)
+- telegram-bot 0.9.0 → 0.9.1 — lockstep test updates (`manifest.test.ts`, `install.test.ts`, `index-coverage.test.ts`) and bundled `chat-bridge` 0.7.0 refresh (installed by `--tg`, unpinned)
+- whatsapp-bot 0.8.0 → 0.9.0 — live QR matrix publisher (`src/qr.ts` + `src/index.ts`), desktop/VM browser-launch CLI & hint (`src/floor-cli.ts`), and `DEFAULT_PRIVATE_MODE = 'mention'` (`src/private-gate.ts`) (installed by `--wa`, unpinned)
+
 ## 0.19.12
 
 Bumped from 0.19.11 — The Bridge Secret (ADR-0116): top-level `dsitoken` replaces `telegram.token`, auto-mints on greenfield boot and auto-migrates on restart, template refreshed to current `bots[]` schema, and `dsi-whatsapp pair` stops reporting false success on early bot crash.

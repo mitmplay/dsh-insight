@@ -58,7 +58,7 @@ telegram:
 whatsapp:
   # WhatsApp Bridge (ADR-0098, ADR-0105, ADR-0113) — Baileys on your own number; opened by
   # `dsi dsh ... --wa` or `/dsi-whatsapp`. One bot per WhatsApp number (up to seven).
-  # privateMessage: allow | mention | disabled (mention wakes on whatsapp.wakeupBot, default "@").
+  # privateMessage: mention (default) | allow | disabled (mention wakes on whatsapp.wakeupBot, default "@").
   # allowJids: your WhatsApp number(s), country code without "+" (e.g. "628123456789"); empty = pairing mode (/id only).
   # agentPreset: sealed bot blueprint (bot-std | bot-ops | bot-coder; absent -> bot-std).
   bots:

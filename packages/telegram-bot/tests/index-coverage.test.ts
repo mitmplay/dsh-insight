@@ -223,7 +223,9 @@ function makeRouterHarness(opts: { chatId?: number; sessionId?: string | null; m
 		cancel: vi.fn(async () => ({ ok: true, accepted: true })),
 		file: vi.fn(async (_sid: string, input: { name: string }) => ({ ok: true, path: `/tmp/${input.name}` })),
 		turn: vi.fn(async () => ({ ok: true, running: false })),
-		catalog: vi.fn(async () => ({ ok: true as const, commands: [], skills: [] }))
+		catalog: vi.fn(async () => ({ ok: true as const, commands: [], skills: [] })),
+		publishWhatsAppPair: vi.fn(async () => ({ ok: true as const })),
+		getWhatsAppPair: vi.fn(async () => ({ ok: true as const, record: null }))
 	};
 	const map: ChatMap = opts.map ?? (opts.sessionId !== undefined ? { [String(chatId)]: { sessionId: opts.sessionId, cwd: '/ws' } } : {});
 	const save = vi.fn();

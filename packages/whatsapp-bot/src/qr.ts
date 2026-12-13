@@ -5,7 +5,20 @@
  * Baileys re-emits `qr` while it waits; the version counter drops stale re-emits (login.ts:73-86).
  * Pure over injected effects — no socket, no timers.
  */
+import { createRequire } from 'node:module';
 import qrcode from 'qrcode-terminal';
+
+interface VendorQrCode {
+	addData(data: string): void;
+	make(): void;
+	getModuleCount(): number;
+	isDark(row: number, col: number): boolean;
+}
+type VendorQrCodeCtor = new (typeNumber: number, errorCorrectLevel: number) => VendorQrCode;
+
+const require = createRequire(import.meta.url);
+const QRCode = require('qrcode-terminal/vendor/QRCode') as VendorQrCodeCtor;
+const QRErrorCorrectLevel = require('qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel') as { L: number };
 
 export const LOG_PREFIX = '[whatsapp-bot]';
 
@@ -18,6 +31,26 @@ export interface QrOut {
 	stdout: { write(chunk: string): unknown };
 	/** Seam for tests; defaults to the terminal block. */
 	render?: QrRenderer;
+}
+
+/**
+ * Exact N x N QR module rows ('1' = dark, '0' = light) using qrcode-terminal's bundled encoder
+ * at QRErrorCorrectLevel.L — zero additional npm dependencies (ADR-0117 D2).
+ */
+export function qrMatrix(qr: string): string[] {
+	const code = new QRCode(-1, QRErrorCorrectLevel.L);
+	code.addData(qr);
+	code.make();
+	const n = code.getModuleCount();
+	const rows: string[] = [];
+	for (let r = 0; r < n; r++) {
+		let line = '';
+		for (let c = 0; c < n; c++) {
+			line += code.isDark(r, c) ? '1' : '0';
+		}
+		rows.push(line);
+	}
+	return rows;
 }
 
 /** The QR as a small terminal block (half-height characters) — a string, so the caller decides where it goes. */

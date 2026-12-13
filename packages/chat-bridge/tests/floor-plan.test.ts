@@ -897,3 +897,40 @@ describe('ADR-0116 D5 — FloorEffects.beforeSpawn lazy pre-spawn gate', () => {
 	});
 });
 
+describe('ADR-0117 D5 — honest live-port pairing probe in runOn and runStatus', () => {
+	it('named runOn returns already running (exit 0) when live verified port is up despite missing disk creds', async () => {
+		const f = fakePorts({ env: { DSI_UI: UP }, unpaired: ['whatsapp'] });
+		upBot(f, 'whatsapp', 0, 777);
+		expect(await runOn(f.e, null, WAM, 'whatsapp')).toBe(0);
+		expect(f.spawns).toHaveLength(0);
+		expect(f.said).toEqual(['already running (slot 1, bot whatsapp, pid 777, upstream http://127.0.0.1:5175)']);
+	});
+
+	it('bare runOn returns already running (exit 0) for a live verified bot whose disk creds disappeared while still skipping down unpaired bots', async () => {
+		const f = fakePorts({ env: { DSI_UI: UP }, unpaired: ['whatsapp', 'ops'] });
+		upBot(f, 'whatsapp', 0, 777);
+		f.e.spawnBot = (plan) => {
+			f.spawns.push(plan);
+			upBot(f, plan.bot, plan.index, 500 + plan.index);
+			return 500 + plan.index;
+		};
+		expect(await runOn(f.e, null, WAM, null)).toBe(0);
+		expect(f.spawns.map((p) => p.bot)).toEqual(['sales']);
+		expect(f.said).toContain('slot 1, bot whatsapp: already running (slot 1, bot whatsapp, pid 777, upstream http://127.0.0.1:5175)');
+		expect(f.said).toContain('skipped (slot 1, bot ops) — not paired — /dsi-whatsapp --pair --bot ops');
+	});
+
+	it('runStatus marks a live up bot with a non-empty number as paired even if disk pairingFor returns unpaired', async () => {
+		const f = fakePorts({ env: { DSI_UI: UP }, unpaired: ['whatsapp', 'sales', 'ops'] });
+		upBot(f, 'whatsapp', 0, 700); // status.number = '62810'
+		// Live bot still in pairing mode (number: null) remains unpaired
+		f.answers[whatsappPortForSlot(1, 1)] = { kind: 'status', status: body(701, { bot: 'sales', number: null }) };
+		f.commands[701] = WA_CMD('sales');
+		expect(await runStatus(f.e, 1, WAM, null)).toBe(0);
+		const [, , r1, r2, r3] = f.said[0]!.split('\n');
+		expect(r1!.replace(/\s+/g, ' ')).toMatch(/^1 whatsapp paired up 700 /);
+		expect(r2!.replace(/\s+/g, ' ')).toMatch(/^1 sales unpaired up 701 /);
+		expect(r3!.replace(/\s+/g, ' ')).toBe('1 ops unpaired down — — —');
+	});
+});
+

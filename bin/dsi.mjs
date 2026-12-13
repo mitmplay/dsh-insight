@@ -54,6 +54,7 @@ import { dsiConfigPath, dsiTemplatePath, ensureDsiConfig, ensureDsiToken, setDsh
 import { runOvPlugin } from './lib/ov-plugin.mjs';
 import { ensureBlueprints, waitForBlueprints, REQUIRED_BLUEPRINTS } from './lib/blueprint-shelf.mjs';
 import { applyDshPathSugar, applyDshVersionSugar, dshWebVersion, dshPackageCached, warnIfFirstRunDownload, hostPortFromArgs } from './lib/host-launch.mjs';
+import { canAutoOpenBrowser, defaultBrowserLaunchContext } from '@deepseek-insight/chat-bridge/browser-launch.js';
 
 // Layman-facing help: wrapped near 76 columns, continuation lines indented,
 // the recommended one-liner first. --zai is optional on purpose — no GLM
@@ -453,10 +454,11 @@ async function preflightPort(port, label) {
  *  the URL is already on screen in the logs. Detached + unref: the opener
  *  is fire-and-forget and must not hold this process alive. */
 function openBrowser(url, delayMs = 2000) {
+	const decision = canAutoOpenBrowser(defaultBrowserLaunchContext());
+	if (!decision.open) return;
 	setTimeout(() => {
-		const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
 		try {
-			spawn(opener, [url], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+			spawn(decision.cmd, decision.args(url), { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
 		} catch {
 			// no opener on this host — the printed URL is the fallback
 		}

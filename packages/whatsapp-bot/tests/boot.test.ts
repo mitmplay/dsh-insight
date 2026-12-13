@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 
-import { MISSING_DSI_URL_LINE, MISSING_SLOT_LINE, MISSING_WHATSAPP_LINE, LOGOUT_NOT_REACHED_LINE, baileysLogger, createLifecycle, createLogoutGuard, parseBaileysLogLevel, pairWindowElapsedLine, pairWindowMsFromEnv, siblingNumbersOnFloor } from '../src/index.ts';
+import { MISSING_DSI_URL_LINE, MISSING_SLOT_LINE, MISSING_WHATSAPP_LINE, LOGOUT_NOT_REACHED_LINE, PAIR_PUBLISH_FLUSH_MS, baileysLogger, createLifecycle, createLogoutGuard, parseBaileysLogLevel, pairWindowElapsedLine, pairWindowMsFromEnv, publishPairBestEffort, siblingNumbersOnFloor } from '../src/index.ts';
 import { guardDecision } from '../src/number-guard.ts';
 
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -410,7 +410,7 @@ describe('boot — the shared inbox (ADR-0113): the boot line, and the one place
 	it('AC20 — the boot path logs ONE line containing "private messages:": the mode, the wake character for mention, and every default it took (D8)', () => {
 		expect(main).toContain(' private messages: ');				// the mode
 		expect(main).toContain('(wake "');								// … and the wake character, for mention only
-		expect(main).toContain('not understood, using allow');			// a privateMessage that is not one of the three
+		expect(main).toContain('not understood, using mention');		// a privateMessage that is not one of the three (ADR-0117 D6)
 		expect(main).toContain('unusable, using "');						// a wakeupBot that is not a non-blank string
 		expect(main.match(/ private messages: /g)).toHaveLength(1);		// ONE line, never two
 		// it sits after the slot check, so every exit-1 line above it is still the single line its test pins
@@ -480,5 +480,71 @@ describe('the messages.upsert handler — the bot signs its prompts (ADR-0115 D3
 		const line = src.split('\n').find((l) => l.includes('LOG_PREFIX} message from'));
 		expect(line).toContain("${cridSuffix.length > 0 ? ' ' + cridSuffix : ''}");
 		expect(src).not.toMatch(/\[crid:/); // the bracket tag is spelled in crid.ts only
+	});
+});
+
+// ─── ADR-0117 D2 — best-effort pairing lifecycle publisher (Task 2.1-T) ──
+describe('pairing lifecycle publisher (ADR-0117 D2)', () => {
+	it('publishPairBestEffort swallows errors with one warning line and never throws', async () => {
+		const logs: string[] = [];
+		await expect(
+			publishPairBestEffort(
+				async () => {
+					throw new Error('ECONNREFUSED');
+				},
+				{ bot: 'whatsapp-1', slot: 1, state: 'qr', version: 1, qr: '2@x' },
+				(l) => logs.push(l)
+			)
+		).resolves.toBeUndefined();
+		expect(logs).toEqual(['[whatsapp-bot] pair publish (qr) failed: ECONNREFUSED']);
+	});
+
+	it('publishPairBestEffort respects the 1500 ms exit flush cap when DSI hangs', async () => {
+		vi.useFakeTimers();
+		try {
+			const never = () => new Promise<void>(() => {});
+			let settled = false;
+			const p = publishPairBestEffort(never, { bot: 'whatsapp-1', slot: 1, state: 'expired', reason: 'timeout' }, () => {}, PAIR_PUBLISH_FLUSH_MS).then(() => {
+				settled = true;
+			});
+			await vi.advanceTimersByTimeAsync(PAIR_PUBLISH_FLUSH_MS - 1);
+			expect(settled).toBe(false);
+			await vi.advanceTimersByTimeAsync(1);
+			await p;
+			expect(settled).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('createLifecycle invokes onPairExpired before exit(1) when pairWindowElapsed fires', async () => {
+		const order: string[] = [];
+		const life = createLifecycle({
+			log: () => {},
+			onQr: () => true,
+			moveAside: () => '',
+			reconnect: () => {},
+			exit: (code) => order.push(`exit:${code}`),
+			authDir: '/tmp/auth',
+			pairWindowMs: 60_000,
+			onPairExpired: async (reason) => {
+				order.push(`expired:${reason}`);
+			}
+		});
+		expect(life.pairWindowElapsed()).toBe(true);
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(order).toEqual([`expired:${pairWindowElapsedLine(60_000)}`, 'exit:1']);
+	});
+
+	it('source pin: main() wires publishWhatsAppPair on qr, paired, expired, and error with PAIR_PUBLISH_FLUSH_MS', () => {
+		const src = readFileSync(join(pkgRoot, 'src/index.ts'), 'utf8');
+		const mainSrc = src.slice(src.indexOf('export async function main'));
+		expect(mainSrc).toContain('qrMatrix(qr)');
+		expect(mainSrc).toContain("state: 'qr'");
+		expect(mainSrc).toContain("state: 'paired'");
+		expect(mainSrc).toContain("state: 'expired'");
+		expect(mainSrc).toContain("state: 'error'");
+		expect(mainSrc.match(/PAIR_PUBLISH_FLUSH_MS/g)).toHaveLength(2);
 	});
 });

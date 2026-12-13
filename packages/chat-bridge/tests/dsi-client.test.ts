@@ -220,3 +220,40 @@ describe('createDsiClient — catalog (ADR-0092 D5)', () => {
 		expect(calls[0]?.url).toBe('http://dsi/api/dsh/session/a%2Fb/catalog');
 	});
 });
+
+describe('createDsiClient — WhatsApp pairing (ADR-0117 D1–D2)', () => {
+	it('publishWhatsAppPair posts JSON to /api/dsh/whatsapp/pair with Bearer token', async () => {
+		const { calls, fetch } = fetchDouble({ ok: true });
+		const c = createDsiClient({ baseUrl: 'http://127.0.0.1:5174/', token: 'sekret', fetch });
+		const report = {
+			bot: 'whatsapp-1',
+			slot: 1,
+			state: 'qr' as const,
+			version: 1,
+			qr: '2@abc,def',
+			modules: ['101', '010', '101'],
+			expiresAt: '2026-12-13T08:03:00.000Z',
+			allowCount: 0,
+			privateMessage: 'mention' as const,
+			wakeupBot: '@'
+		};
+		await expect(c.publishWhatsAppPair(report)).resolves.toEqual({ ok: true });
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.url).toBe('http://127.0.0.1:5174/api/dsh/whatsapp/pair');
+		expect(calls[0]?.init?.method).toBe('POST');
+		expect(new Headers(calls[0]?.init?.headers).get(HEADER)).toBe('Bearer sekret');
+		expect(JSON.parse(String(calls[0]?.init?.body))).toEqual(report);
+	});
+
+	it('getWhatsAppPair hits /api/dsh/whatsapp/pair?bot=<encoded> when named and bare path when omitted', async () => {
+		const { calls, fetch } = fetchDouble({ ok: true, record: null });
+		const c = createDsiClient({ baseUrl: 'http://127.0.0.1:5174', token: 'sekret', fetch });
+		await c.getWhatsAppPair('whatsapp-1');
+		await c.getWhatsAppPair();
+		expect(calls[0]?.url).toBe('http://127.0.0.1:5174/api/dsh/whatsapp/pair?bot=whatsapp-1');
+		expect(calls[0]?.init?.method).toBe('GET');
+		expect(calls[0]?.init?.body).toBeUndefined();
+		expect(calls[1]?.url).toBe('http://127.0.0.1:5174/api/dsh/whatsapp/pair');
+		expect(calls[1]?.init?.method).toBe('GET');
+	});
+});

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { LOG_PREFIX, onQr, renderQr } from '../src/qr.ts';
+import { LOG_PREFIX, onQr, qrMatrix, renderQr } from '../src/qr.ts';
 
 function harness(render = (qr: string) => `[block for ${qr}]`) {
 	const stdout = { write: vi.fn() };
@@ -52,5 +52,18 @@ describe('qr — pairing render and version gate (W2 2.3-T)', () => {
 		expect(line.startsWith(`${LOG_PREFIX} QR version 7`)).toBe(true);
 		expect(line).toContain('RAW-QR-STRING');
 		expect(line).toMatch(/Linked devices/);
+	});
+
+	it('qrMatrix returns a square N x N (21..177) matrix of 0/1 strings matching the real QR payload (ADR-0117 D2)', () => {
+		const matrix = qrMatrix('2@abc,def,ghi,jkl,');
+		expect(matrix.length).toBeGreaterThanOrEqual(21);
+		expect(matrix.length).toBeLessThanOrEqual(177);
+		for (const row of matrix) {
+			expect(row).toHaveLength(matrix.length);
+			expect(row).toMatch(/^[01]+$/);
+		}
+		// Standard QR 7x7 finder pattern starts with 7 dark modules on row 0
+		expect(matrix[0]!.startsWith('1111111')).toBe(true);
+		expect(matrix[0]!.endsWith('1111111')).toBe(true);
 	});
 });

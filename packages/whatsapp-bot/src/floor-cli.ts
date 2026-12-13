@@ -25,6 +25,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { readWhatsAppBots } from '@deepseek-insight/chat-bridge/bots-config.ts';
+import { canAutoOpenBrowser, defaultBrowserLaunchContext, pairUrlFor } from '@deepseek-insight/chat-bridge/browser-launch.ts';
+import { createDsiClient } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { ensureDsiTokenInText, formatDsiTokenNotice } from '@deepseek-insight/chat-bridge/dsi-token.ts';
 import { httpGet, main as planMain, parseStatusBody, runOff, slotForThisFloor, startBot, type FaceConfig, type FloorEffects, type OnPlan } from '@deepseek-insight/chat-bridge/floor-plan.ts';
 import { WHATSAPP_BOTS_PER_FLOOR, whatsappPortForSlot, whatsappStatusUrl } from '@deepseek-insight/chat-bridge/slot.ts';
@@ -48,6 +50,9 @@ export const IDENTITY_NOTE = 'One WhatsApp number = one live bot (ADR-0105 D7)';
 /** ADR-0105 D4: the pair window the face starts a bot with; the bot gives up after it. */
 export const PAIR_WINDOW_MS = 180_000;
 export const PAIR_WINDOW_ENV = 'DSI_WHATSAPP_PAIR_WINDOW_MS';
+/** ADR-0117 D4: brief pre-open poll budget waiting for QR v1 to land on DSI. */
+export const PAIR_QR_WAIT_MS = 4_000;
+export const PAIR_QR_POLL_MS = 250;
 
 /** The one file the face writes — and only through pair/unpair (ADR-0105 D4). */
 export const DEFAULT_SETTINGS_PATH = join(homedir(), '.dsi', 'settings.yaml');
@@ -79,6 +84,10 @@ export interface WhatsAppFaceEffects extends FloorEffects {
 	spawnAttached(plan: { slot: number; bot: string; upstream: string }): Promise<number>;
 	/** ADR-0116 D5: diagnostic/migration notice sink — defaults to `console.error` (`stderr`), NEVER `stdout`. */
 	notice?(line: string): void;
+	/** ADR-0117 D4: brief poll waiting for QR v1 to appear on DSI before opening/printing the /pair URL. */
+	waitForPairQr?(upstream: string, bot: string): Promise<boolean>;
+	/** ADR-0117 D4: launch desktop browser at /pair URL or return { opened: false, reason } on headless/SSH/VM. */
+	openBrowser?(url: string): { opened: true } | { opened: false; reason: string };
 }
 
 export type FaceEffectsInput = FloorEffects & Partial<WhatsAppFaceEffects>;
@@ -227,6 +236,32 @@ export function defaultEffects(env: NodeJS.ProcessEnv = process.env): WhatsAppFa
 		identityNote: IDENTITY_NOTE,
 		beforeSpawn: () => ensureTokenBeforeSpawn(fx),
 		notice: (line) => console.error(line),
+		waitForPairQr: async (upstream, bot) => {
+			const client = createDsiClient({ baseUrl: upstream, token: '' });
+			const deadline = Date.now() + PAIR_QR_WAIT_MS;
+			for (;;) {
+				try {
+					const res = await client.getWhatsAppPair(bot);
+					if (res.record?.state === 'qr') return true;
+				} catch {
+					// DSI may be booting or briefly unreachable — never fail pair
+				}
+				if (Date.now() >= deadline) return false;
+				await new Promise((r) => setTimeout(r, PAIR_QR_POLL_MS));
+			}
+		},
+		openBrowser: (url) => {
+			const decision = canAutoOpenBrowser({ ...defaultBrowserLaunchContext(), env });
+			if (!decision.open) return { opened: false, reason: decision.reason };
+			try {
+				const child = spawn(decision.cmd, decision.args(url), { stdio: 'ignore', detached: true });
+				child.on('error', () => {});
+				child.unref();
+				return { opened: true };
+			} catch (err) {
+				return { opened: false, reason: err instanceof Error ? err.message : String(err) };
+			}
+		},
 		say: (line) => console.log(line)
 	};
 	return fx;
@@ -269,7 +304,9 @@ export function withFaceEffects(e: FaceEffectsInput): WhatsAppFaceEffects {
 		...prod,
 		...e,
 		pairingFor: e.pairingFor ?? prod.pairingFor,
-		notice: e.notice ?? prod.notice ?? ((line: string) => console.error(line))
+		notice: e.notice ?? prod.notice ?? ((line: string) => console.error(line)),
+		...(e.waitForPairQr !== undefined ? { waitForPairQr: e.waitForPairQr } : prod.waitForPairQr !== undefined ? { waitForPairQr: prod.waitForPairQr } : {}),
+		...(e.openBrowser !== undefined ? { openBrowser: e.openBrowser } : prod.openBrowser !== undefined ? { openBrowser: prod.openBrowser } : {})
 	};
 	if (e.beforeSpawn === undefined) {
 		merged.beforeSpawn = () => ensureTokenBeforeSpawn(merged);
@@ -342,7 +379,20 @@ export async function pairOrUnpair(e: WhatsAppFaceEffects, args: { verb: string;
 		if (code === 0) {
 			const live = said.find((line) => /^(running|already running)/.test(line));
 			const p = Number(/pid (\d+)/.exec(live ?? '')?.[1] ?? pid ?? -1);
-			e.say(`pairing (slot ${slot}, bot ${bot}, pid ${p}, log ${e.logPathFor(slot, bot)}) — scan the QR in the log; the bot gives up after ${Math.round(PAIR_WINDOW_MS / 60_000)} minutes`);
+			const upstream = /upstream ([^,)]+)/.exec(live ?? '')?.[1]?.trim() || e.env['DSI_UI']?.trim() || 'http://127.0.0.1:5174';
+			const mins = Math.round(PAIR_WINDOW_MS / 60_000);
+			const logPath = e.logPathFor(slot, bot);
+			const url = pairUrlFor(upstream, bot);
+			if (e.waitForPairQr) {
+				await e.waitForPairQr(upstream, bot).catch(() => false);
+			}
+			const launched = e.openBrowser ? e.openBrowser(url) : { opened: false as const, reason: 'browser opener unavailable' };
+			if (launched.opened) {
+				e.say(`pairing (slot ${slot}, bot ${bot}, pid ${p}, log ${logPath}) — opened QR in browser: ${url} (scan within ${mins} minutes)`);
+			} else {
+				e.say(`pairing (slot ${slot}, bot ${bot}, pid ${p}, log ${logPath}) — scan within ${mins} minutes`);
+				e.say(`browser cannot auto-launch here (${launched.reason}) — copy and paste this URL into your browser to see the QR: ${url}`);
+			}
 			return 0;
 		}
 		for (const line of said) e.say(line);

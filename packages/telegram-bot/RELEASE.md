@@ -1,5 +1,12 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.9.1
+
+2026-12-13 — **Lockstep bundled `chat-bridge` 0.7.0 refresh & test pins (ADR-0117 D4, `e96c60e7`, `2b3252f4`).** Publish is **operator-gated**.
+
+- **Bundled `chat-bridge` 0.7.0 lockstep** (`tests/publish/manifest.test.ts`, `tests/publish/install.test.ts`, `tests/index-coverage.test.ts`) — updated tarball module pins to include the 11th shared bridge module (`dist/chat-bridge/src/browser-launch.js`), updated the `DsiClient` test harness with `publishWhatsAppPair`/`getWhatsAppPair`, and rebuilt `dist/` against `chat-bridge` 0.7.0.
+- No Telegram runtime source changes in `src/`.
+
 ## 0.9.0
 
 2026-12-12 — **The Bridge Secret (`dsitoken` clean cut & lazy pre-spawn ensure, ADR-0116, `ea2ca74d`, `8fe8162a`).** Publish is **operator-gated**. Breaking lockstep upgrade with `@deepseek-insight/dsi` and `@deepseek-insight/chat-bridge`.

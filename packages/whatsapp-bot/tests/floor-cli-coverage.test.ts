@@ -146,6 +146,8 @@ function makeEffects(init: {
 			return dir + '.logged-out-x';
 		},
 		identityNote: IDENTITY_NOTE,
+		waitForPairQr: async () => true,
+		openBrowser: () => ({ opened: true }),
 		say: (line) => said.push(line),
 	};
 	return { e, said, attached, moved, folders, answers, commands, unpaired };

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { DEFAULT_WAKEUP, privateGate, splitWake, type PrivateMessageMode } from '../src/private-gate.ts';
+import { DEFAULT_PRIVATE_MODE, DEFAULT_WAKEUP, privateGate, splitWake, type PrivateMessageMode } from '../src/private-gate.ts';
 
 const mode = (privateMessage: PrivateMessageMode | undefined, wakeupBot?: string) => ({ ...(privateMessage === undefined ? {} : { privateMessage }), ...(wakeupBot === undefined ? {} : { wakeupBot }) });
 
@@ -82,9 +82,10 @@ describe('privateGate — the three modes (ADR-0113 D1, D3, D5)', () => {
 		expect(privateGate(mode('mention', '.'), '.Widi look')).toEqual({ verdict: 'admit', text: 'look' });
 	});
 
-	it('the defaults live here too (BC-4): no mode → allow; mention with no wake → the default wake @; a blank wake → @', () => {
-		expect(privateGate(mode(undefined), 'woi')).toEqual({ verdict: 'admit', text: 'woi' });
-		expect(privateGate({}, '@Widi woi')).toEqual({ verdict: 'admit', text: '@Widi woi' });
+	it('the defaults live here too (ADR-0117 D6): no mode → mention; mention with no wake → the default wake @; a blank wake → @', () => {
+		expect(DEFAULT_PRIVATE_MODE).toBe('mention');
+		expect(privateGate(mode(undefined), 'woi')).toEqual({ verdict: 'no-wake' });
+		expect(privateGate({}, '@Widi woi')).toEqual({ verdict: 'admit', text: 'woi' });
 		expect(privateGate(mode('mention'), '@Widi woi')).toEqual({ verdict: 'admit', text: 'woi' });
 		expect(privateGate(mode('mention', '   '), '@Widi woi')).toEqual({ verdict: 'admit', text: 'woi' });
 		expect(DEFAULT_WAKEUP).toBe('@');

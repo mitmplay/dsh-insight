@@ -344,42 +344,64 @@ export function formatUptime(ms: number): string {
 	return `${h}h${String(m % 60).padStart(2, '0')}m`;
 }
 
-export async function rowFor(e: FloorEffects, slot: number, face: FaceConfig, bot: DeclaredBot): Promise<StatusRow> {
+async function probeRowFor(
+	e: FloorEffects,
+	slot: number,
+	face: FaceConfig,
+	bot: DeclaredBot
+): Promise<{ row: StatusRow; livePaired: boolean }> {
 	const p = await e.probe(slot, bot.index);
 	const row = (over: Omit<StatusRow, 'slot' | 'bot'>): StatusRow => ({ slot, bot: bot.name, ...over });
-	if (p.kind === 'down') return row({ state: 'down', pid: null, uptimeMs: null, upstream: null, note: '' });
+	if (p.kind === 'down') return { row: row({ state: 'down', pid: null, uptimeMs: null, upstream: null, note: '' }), livePaired: false };
 	if (p.kind === 'foreign') {
-		return row({ state: 'foreign', pid: null, uptimeMs: null, upstream: null, note: `port held by something that is not the bot: ${p.detail}` });
+		return {
+			row: row({ state: 'foreign', pid: null, uptimeMs: null, upstream: null, note: `port held by something that is not the bot: ${p.detail}` }),
+			livePaired: false
+		};
 	}
 	const cmd = e.psCommand(p.status.pid);
 	if (p.status.bot !== undefined && p.status.bot !== bot.name) {
-		return row({
-			state: 'foreign',
-			pid: p.status.pid,
-			uptimeMs: null,
-			upstream: p.status.upstream,
-			note: `status port answers for bot "${p.status.bot}" but this row is bot "${bot.name}" -- --off will refuse`
-		});
+		return {
+			row: row({
+				state: 'foreign',
+				pid: p.status.pid,
+				uptimeMs: null,
+				upstream: p.status.upstream,
+				note: `status port answers for bot "${p.status.bot}" but this row is bot "${bot.name}" -- --off will refuse`
+			}),
+			livePaired: false
+		};
 	}
 	if (!isBotCommand(cmd, face.pkgName, bot.name)) {
 		return {
-			slot,
-			bot: bot.name,
-			state: 'foreign',
-			pid: p.status.pid,
-			uptimeMs: null,
-			upstream: p.status.upstream,
-			note: `status port names pid ${p.status.pid} but its command is not the bot command (${cmd ?? 'no such process'}) -- --off will refuse`
+			row: {
+				slot,
+				bot: bot.name,
+				state: 'foreign',
+				pid: p.status.pid,
+				uptimeMs: null,
+				upstream: p.status.upstream,
+				note: `status port names pid ${p.status.pid} but its command is not the bot command (${cmd ?? 'no such process'}) -- --off will refuse`
+			},
+			livePaired: false
 		};
 	}
 	const started = Date.parse(p.status.startedAt);
-	return row({
-		state: 'up',
-		pid: p.status.pid,
-		uptimeMs: Number.isNaN(started) ? 0 : Math.max(0, e.now() - started),
-		upstream: p.status.upstream,
-		note: ''
-	});
+	const livePaired = typeof p.status.number === 'string' && p.status.number.trim().length > 0;
+	return {
+		row: row({
+			state: 'up',
+			pid: p.status.pid,
+			uptimeMs: Number.isNaN(started) ? 0 : Math.max(0, e.now() - started),
+			upstream: p.status.upstream,
+			note: ''
+		}),
+		livePaired
+	};
+}
+
+export async function rowFor(e: FloorEffects, slot: number, face: FaceConfig, bot: DeclaredBot): Promise<StatusRow> {
+	return (await probeRowFor(e, slot, face, bot)).row;
 }
 
 /**
@@ -420,8 +442,11 @@ export async function runStatus(e: FloorEffects, slotArg: number | null, face: F
 				declaredBots(face, e.env, s)
 					.filter((b) => botArg === null || b.name === botArg)
 					.map(async (b) => {
-						const row = await rowFor(e, s, face, b);
-						return showPairing ? { ...row, pairing: await e.pairingFor!(s, b.name) } : row;
+						const { row, livePaired } = await probeRowFor(e, s, face, b);
+						if (!showPairing) return row;
+						// ADR-0117 D5: a live verified bot serving a paired number is paired even if disk creds were reset.
+						const diskPairing = await e.pairingFor!(s, b.name);
+						return { ...row, pairing: livePaired ? 'paired' : diskPairing };
 					})
 			)
 		);
@@ -487,6 +512,12 @@ async function isUnpaired(e: FloorEffects, slot: number, bot: string): Promise<b
 	return e.pairingFor !== undefined && (await e.pairingFor(slot, bot)) === 'unpaired';
 }
 
+/** ADR-0117 D5: probe the bot's own status port before skipping on missing disk creds. */
+async function isLiveVerified(e: FloorEffects, slot: number, index: number, face: FaceConfig, bot: string): Promise<boolean> {
+	const own = await e.probe(slot, index);
+	return own.kind === 'status' && (await verifiedBot(e, own.status, face, bot));
+}
+
 /** Run one bot's verb with its lines captured, then say each one prefixed "slot k, bot name: ". */
 async function prefixed(e: FloorEffects, slot: number, bot: string, run: (say: (line: string) => void) => Promise<number>): Promise<number> {
 	const lines: string[] = [];
@@ -511,7 +542,7 @@ export async function runOn(e: FloorEffects, slotArg: number | null, face: FaceC
 		if (!floor) return 1;
 		let worst = 0;
 		for (const b of floor.bots) {
-			if (await isUnpaired(e, floor.slot, b.name)) {
+			if ((await isUnpaired(e, floor.slot, b.name)) && !(await isLiveVerified(e, floor.slot, b.index, face, b.name))) {
 				e.say(skipLine(floor.slot, b.name));
 				continue;
 			}
@@ -525,9 +556,19 @@ export async function runOn(e: FloorEffects, slotArg: number | null, face: FaceC
 	}
 	// The pairing check needs the floor; an unstamped floor is startBot's die-loud, not a second message.
 	try {
-		if (await isUnpaired(e, slotForThisFloor(e.env, slotArg), bot)) {
-			e.say(skipLine(slotForThisFloor(e.env, slotArg), bot));
-			return 0;
+		const slot = slotForThisFloor(e.env, slotArg);
+		if (await isUnpaired(e, slot, bot)) {
+			let live = false;
+			try {
+				const index = botIndexFor(face, e.env, slot, bot);
+				live = await isLiveVerified(e, slot, index, face, bot);
+			} catch {
+				// Undeclared bot name — skip line / startBot behavior unchanged.
+			}
+			if (!live) {
+				e.say(skipLine(slot, bot));
+				return 0;
+			}
 		}
 	} catch {
 		// unstamped: fall through — startBot names DSI_UI

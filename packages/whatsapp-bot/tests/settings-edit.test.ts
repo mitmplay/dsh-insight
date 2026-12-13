@@ -146,7 +146,7 @@ describe('settings-edit — pair, add and off keep wakeupBot and the privateMess
 		expect(parse(repaired).whatsapp.bots[0]!.allowJids).toEqual(['me@s.whatsapp.net']); // the pair did its own job …
 		const added = upsertWhatsAppBot(repaired, { name: 'two', allowJids: ['me@s.whatsapp.net'] });
 		expectKept(added, ['one', 'two']);
-		expect(parse(added).whatsapp.bots[1]!.privateMessage).toBeUndefined(); // … and touched nothing else; a new bot gets no mode (absent = allow)
+		expect(parse(added).whatsapp.bots[1]!.privateMessage).toBeUndefined(); // … and touched nothing else; a new bot gets no mode (absent = mention, ADR-0117 D6)
 	});
 
 	it('AC19 — add (the pair path for a new name) keeps both keys', () => {
