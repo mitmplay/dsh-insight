@@ -7,13 +7,17 @@
  * transport per request so concurrent calls never collide.
  *
  * Module boundary: MUST NOT import `node:child_process` or `node:fs` directly;
- * all bot CLI execution delegates to `../bots/floor-runner`.
+ * all bot CLI execution delegates to `../bots/floor-runner`, and the Face's
+ * `browse mcp` child is owned by `./browse-client` (ADR-0124) — THIS file only
+ * forwards `{tool, args}` to it and returns the child's result verbatim.
  */
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 
+import { callBrowse } from './browse-client';
 import { runBotFloorCli, type BotCliResult, type BotFace } from '../bots/floor-runner';
 
 export const DSI_FACE_SERVER_INFO = {
@@ -84,12 +88,35 @@ export const DSI_MCP_TOOLS: readonly Tool[] = [
 				}
 			},
 			additionalProperties: false
+			}
+		},
+		{
+			name: 'browse',
+			description:
+				'Drives the Chrome on this DSI Face machine through @opencode/browse (tools: status, tabs, execute). Use when this session holds no mcp__browse__* of its own — the Brain and the Face are different machines. Results pass through verbatim, images included.',
+			inputSchema: {
+				type: 'object',
+				properties: {
+					tool: {
+						type: 'string',
+						description: 'A tool name from the Face browse child (status, tabs, execute).'
+					},
+					args: {
+						type: 'object',
+						description: 'Arguments forwarded unchanged as the tool call arguments.',
+						additionalProperties: true
+					}
+				},
+				required: ['tool'],
+				additionalProperties: false
+			}
 		}
-	}
-];
+	];
 
 export interface DsiFaceServerDeps {
 	runBot?: (face: BotFace, input: unknown) => Promise<BotCliResult>;
+	/** ADR-0124: seam over the Face `browse mcp` child; tests inject a spy. */
+	callBrowse?: typeof callBrowse;
 }
 
 function isBotFace(name: string): name is BotFace {
@@ -99,6 +126,7 @@ function isBotFace(name: string): name is BotFace {
 /** Construct a stateless DSI Face MCP `Server` with injectable bot runner seam. */
 export function createDsiFaceServer(deps: DsiFaceServerDeps = {}): Server {
 	const runBot = deps.runBot ?? ((face, input) => runBotFloorCli(face, input));
+	const browse = deps.callBrowse ?? callBrowse;
 	const server = new Server(DSI_FACE_SERVER_INFO, {
 		capabilities: {
 			tools: {}
@@ -111,6 +139,15 @@ export function createDsiFaceServer(deps: DsiFaceServerDeps = {}): Server {
 
 	server.setRequestHandler(CallToolRequestSchema, async (request) => {
 		const { name, arguments: args } = request.params;
+		// ADR-0124: the Face door to the Mac's Chrome. Sits BEFORE the bot-face
+		// check so `browse` never falls into the CLI path. The result is returned
+		// AS-IS — content (text + image blocks), structuredContent, isError.
+		if (name === 'browse') {
+ 			const result = await browse(args ?? {});
+ 			// Same wire shape as the SDK's CallToolResult; the handler's declared
+ 			// union is narrower about `_meta` than the verbatim child result is.
+ 			return result as CallToolResult;
+		}
 		if (!isBotFace(name)) {
 			return {
 				content: [{ type: 'text', text: `Unknown DSI Face tool: ${name}` }],

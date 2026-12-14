@@ -63,7 +63,10 @@ describe('/api/mcp route (ADR-0122 D1/D5)', () => {
 			expect(listRes.status).toBe(200);
 			expect(listRes.headers.get('cache-control')).toBe('no-store');
 			const listJson = (await listRes.json()) as { result: { tools: Array<{ name: string }> } };
-			expect(listJson.result.tools.map((t) => t.name)).toEqual(['whatsapp', 'telegram']);
+			// ADR-0124: the Face door advertises `browse` beside the two bot tools.
+			// No `browse` CALL is made through the route here — that would spawn a real
+			// child on this machine (Risk R4); the call path is covered by dsi-face-server.test.ts.
+			expect(listJson.result.tools.map((t) => t.name)).toEqual(['whatsapp', 'telegram', 'browse']);
 		});
 	}
 

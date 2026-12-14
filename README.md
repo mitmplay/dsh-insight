@@ -358,6 +358,7 @@ OrbStack forwards the VM's `:5174` back to your Mac browser, and `--wa` prints t
 - **What stays on the DSH machine (`~/.dsh`):** editing DSH settings (`/dshsettings`), installing/removing DSH plugins (`/dsi-plugins`), installing skills, and restarting DSH belong to the DSH machine. An attached `dsi web` refuses those local-disk actions cleanly so a click on one machine never edits or restarts the other.
 - **What stays on the DSI machine (`~/.dsi`):** DSI UI settings (`/dsi-settings`), saved prompts, `dsitoken`, Telegram/WhatsApp bot settings, pairings, and the live `/pair` QR screen.
 - **Sending files over WhatsApp/Telegram:** chat text and photos work over HTTP on every workspace path. Non-image documents (like PDFs or zips) are saved into `<workspace>/.telegram-inbox/` by DSI, so they work seamlessly when the workspace lives on a shared OrbStack path (`/Users/...`) and return a clear explanation if the workspace only exists privately inside the VM (`/home/...`).
+- **Your real Chrome (`@opencode/browse`) is a Face capability:** a VM agent or phone bot loads it with `mcp__dsi__load_tools([browse])` and calls `mcp__dsi__browse({ tool, args })` (`status`, `tabs`, `execute`); nothing is installed in the VM. On Setup 5 the door runs where DSI runs, so the Face has no Chrome unless it is paired there.
 
 ### Setup 6: Whole floor in a VM, visible Glass browser on your Mac
 

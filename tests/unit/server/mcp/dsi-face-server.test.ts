@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DSI_MCP_TOOLS, handleDsiMcpRequest } from '$lib/server/mcp/dsi-face-server';
+import type { BrowseToolResult } from '$lib/server/mcp/browse-client';
 import type { BotCliResult, BotFace } from '$lib/server/bots/floor-runner';
 
 function mcpPost(body: unknown): Request {
@@ -33,7 +34,7 @@ describe('dsi-face-server — Stateless Streamable-HTTP MCP server (ADR-0122 D1)
 		expect(json.result.capabilities.tools).toBeDefined();
 	});
 
-	it('handles tools/list returning whatsapp and telegram schemas with expected verbs and properties', async () => {
+	it('handles tools/list returning whatsapp, telegram and browse schemas with expected verbs and properties', async () => {
 		const res = await handleDsiMcpRequest(
 			mcpPost({
 				jsonrpc: '2.0',
@@ -44,14 +45,22 @@ describe('dsi-face-server — Stateless Streamable-HTTP MCP server (ADR-0122 D1)
 		);
 		expect(res.status).toBe(200);
 		const json = (await res.json()) as { result: { tools: typeof DSI_MCP_TOOLS } };
-		expect(json.result.tools.map((t) => t.name)).toEqual(['whatsapp', 'telegram']);
-		const [wa, tg] = json.result.tools;
+		expect(json.result.tools.map((t) => t.name)).toEqual(['whatsapp', 'telegram', 'browse']);
+		const [wa, tg, browse] = json.result.tools;
 		const waProps = wa.inputSchema.properties as Record<string, { enum?: string[] }>;
 		const tgProps = tg.inputSchema.properties as Record<string, { enum?: string[] }>;
 		expect(waProps.verb.enum).toEqual(['status', 'on', 'off', 'pair', 'unpair']);
 		expect(Object.keys(waProps)).toEqual(expect.arrayContaining(['verb', 'bot', 'slot', 'allow', 'preset']));
 		expect(tgProps.verb.enum).toEqual(['status', 'on', 'off']);
 		expect(Object.keys(tgProps)).toEqual(expect.arrayContaining(['verb', 'bot', 'slot']));
+
+		// ADR-0124 Task 1.2: the browse tool's exact contract.
+		expect(browse.description).toBe(
+			'Drives the Chrome on this DSI Face machine through @opencode/browse (tools: status, tabs, execute). Use when this session holds no mcp__browse__* of its own — the Brain and the Face are different machines. Results pass through verbatim, images included.'
+		);
+		expect(browse.inputSchema.required).toEqual(['tool']);
+		expect(browse.inputSchema.additionalProperties).toBe(false);
+		expect(Object.keys(browse.inputSchema.properties as Record<string, unknown>)).toEqual(['tool', 'args']);
 	});
 
 	it('dispatches tools/call whatsapp to runBot and returns verbatim text with falsy isError', async () => {
@@ -100,6 +109,55 @@ describe('dsi-face-server — Stateless Streamable-HTTP MCP server (ADR-0122 D1)
 		const json = (await res.json()) as { result: { content: Array<{ type: string; text: string }>; isError?: boolean } };
 		expect(json.result.isError).toBeFalsy();
 		expect(json.result.content[0]?.text).toBe('slot 1  ops  up  pid 1234');
+	});
+
+	it('ADR-0124: dispatches tools/call browse to callBrowse with {tool,args} and returns the child result VERBATIM (image block, structuredContent, isError)', async () => {
+		const IMAGE = { type: 'image', data: 'iVBORw0KGgoAAAANSUhEUg==', mimeType: 'image/png' } as const;
+		const childResult: BrowseToolResult = {
+			content: [{ type: 'text', text: 'shot' }, IMAGE],
+			structuredContent: { tab: 7, w: 1200 },
+			isError: undefined
+		};
+		const callBrowse = vi.fn(async (): Promise<BrowseToolResult> => childResult);
+
+		// (a) status: args omitted → the seam receives exactly { tool: 'status' }.
+		const status = await handleDsiMcpRequest(
+			mcpPost({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'browse', arguments: { tool: 'status' } } }),
+			{ callBrowse }
+		);
+		expect(callBrowse).toHaveBeenCalledWith({ tool: 'status' });
+		const statusJson = (await status.json()) as { result: { isError?: boolean } };
+		expect(statusJson.result.isError).toBeFalsy();
+
+		// (b) execute: args forwarded unchanged; image block + structuredContent intact by deep equality.
+		const execArgs = { tool: 'execute', args: { tab: 7, code: 'return document.title' } };
+		const exec = await handleDsiMcpRequest(
+			mcpPost({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'browse', arguments: execArgs } }),
+			{ callBrowse }
+		);
+		expect(callBrowse).toHaveBeenLastCalledWith(execArgs);
+		const execJson = (await exec.json()) as { result: BrowseToolResult };
+		expect(execJson.result.content).toEqual([expect.objectContaining({ type: 'text', text: 'shot' }), IMAGE]);
+		expect(execJson.result.content[1]).toEqual(IMAGE);
+		expect(execJson.result.structuredContent).toEqual({ tab: 7, w: 1200 });
+
+		// (c) isError from the child is preserved as-is (the door never masks it).
+		callBrowse.mockResolvedValueOnce({ content: [{ type: 'text', text: 'browse is not installed on this DSI Face machine' }], isError: true });
+		const err = await handleDsiMcpRequest(
+			mcpPost({ jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'browse', arguments: { tool: 'status' } } }),
+			{ callBrowse }
+		);
+		const errJson = (await err.json()) as { result: BrowseToolResult };
+		expect(errJson.result.isError).toBe(true);
+		expect(errJson.result.content).toEqual([{ type: 'text', text: 'browse is not installed on this DSI Face machine' }]);
+
+		// (d) `browse` is NOT a bot face: runBot must never be touched for it.
+		const runBot = vi.fn();
+		await handleDsiMcpRequest(
+			mcpPost({ jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'browse', arguments: { tool: 'status' } } }),
+			{ runBot, callBrowse }
+		);
+		expect(runBot).not.toHaveBeenCalled();
 	});
 
 	it('returns isError=true with verbatim text on CLI refusal, cli-missing, and unknown tool', async () => {

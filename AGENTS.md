@@ -32,11 +32,10 @@ or forget where it is:
   SESSION whose first prompt is: "load the dsi-task skill → execute
   {spec-folder path from dev/specs/} → report completion + verification
   evidence". Auto-spawn it MECHANICALLY with `schedule_create` target
-  `new_once` — a one-shot rule (`DTSTART` in the past,
-  `RRULE:FREQ=DAILY;COUNT=1`) delivers the dispatch prompt to the new
-  session at creation. When the operator asks for near-immediate execution
-  (e.g. "schedule it 1 minute before exec"), COMPUTE the fire time from the
-  clock — `TZ=Asia/Singapore date '+%Y%m%dT%H%M%S'` plus 1 minute — and
+  `new_once` with `RRULE:FREQ=DAILY;COUNT=1`. ⛔ A `DTSTART` in the past is
+  REJECTED (`not_future`, 2026-12-15) — ALWAYS compute the fire time from the
+  clock: `TZ=Asia/Singapore date -v+1M '+%Y%m%dT%H%M%S'` plus
+  `DTSTART;TZID=Asia/Singapore:<that>` (now + 1 minute), and
   never hand-pick a round clock time: hand-picked DTSTARTs waited 5½ and
   then 21 minutes instead of the asked 1 (2026-11-16, twice in one
   morning). It MUST be a normal
@@ -57,7 +56,12 @@ or forget where it is:
   server, `src/lib/server/**` edits, or parallel tasks) runs in its own lane —
   the planner creates `git worktree add .worktrees/{spec-name} -b {branch}` +
   pnpm install BEFORE the dispatch, and the executor session runs its own
-  `vite dev --port 5200+N` inside it (HMR-live, SSR blast radius contained).
+  `pnpm exec vite dev --port 5200+N --strictPort --host 0.0.0.0` inside it
+  (NOT `pnpm dev -- --port N`: the `dev` script pins `--port 5175`, so the
+  flag is ignored and `--strictPort` kills the lane — 2026-12-15; `--host`
+  is what lets `debian@orb` reach it as `host.internal:520N`; a fresh
+  worktree also needs `pnpm --filter @deepseek-insight/chat-bridge run build`
+  before the `/api/mcp` suites import) (HMR-live, SSR blast radius contained).
   The dispatch prompt names the spec folder AND the worktree path + port;
   the Live-Verify Gate probes `http://127.0.0.1:520{N}`. On DoD pass + merge
   the lane closes: server killed, `git worktree remove` — port freed. Full

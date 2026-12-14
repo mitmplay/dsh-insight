@@ -253,7 +253,7 @@ describe('template bot-presets — the Blueprint Shelf (ADR-0111)', () => {
 		expect(browse?.failOnStartupError).toBe(false);
 	});
 
-	it('registers the DSI Face MCP server row (mcp-server-dsi) while keeping the 3 blueprint rows intact (ADR-0122 D3)', () => {
+	it('registers the DSI Face MCP server row (mcp-server-dsi) with toolCallTimeoutMs 300000 (ADR-0122 D3, ADR-0124 D3) while keeping the 3 blueprint rows intact', () => {
 		const rows = rowsOf('bot-presets').insert ?? [];
 		expect(blueprintRows().map((row) => row.config?.id)).toEqual(['bot-ops', 'bot-coder', 'bot-std']);
 		const dsiMcp = rows.find((row) => row.id === 'mcp-server-dsi');
@@ -262,7 +262,7 @@ describe('template bot-presets — the Blueprint Shelf (ADR-0111)', () => {
 		expect(dsiMcp?.config?.serverName).toBe('dsi');
 		expect(dsiMcp?.config?.transport).toBe('streamable-http');
 		expect(dsiMcp?.config?.toolLoading).toBe('on-demand');
-		expect(dsiMcp?.config?.toolCallTimeoutMs).toBe(50000);
+		expect(dsiMcp?.config?.toolCallTimeoutMs).toBe(300000);
 		expect(dsiMcp?.config?.url).toEqual({
 			__jsExpr: "(process.env.DSI_UI ?? 'http://127.0.0.1:5174') + '/api/mcp'"
 		});

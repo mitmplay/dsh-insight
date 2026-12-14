@@ -202,11 +202,13 @@
     # ADR-0122 D3: the DSI Face MCP door — connects DSH dsh-mcp-manager to
     # DSI stateless /api/mcp with on-demand tool loading (zero per-turn cost,
     # boot-order safe via failOnStartupError: false + mcpManager/restart).
+    # ADR-0124 D3: 300 s because `browse` handoff() waits for a human; the
+    # whatsapp/telegram tools cap themselves at 45 s inside floor-runner.
     - id: mcp-server-dsi
       name: '@deepseek-ai/dsh-mcp-manager/server'
       config:
         serverName: dsi
         transport: streamable-http
         toolLoading: on-demand
-        toolCallTimeoutMs: 50000
+        toolCallTimeoutMs: 300000
         url: !!js (process.env.DSI_UI ?? 'http://127.0.0.1:5174') + '/api/mcp'

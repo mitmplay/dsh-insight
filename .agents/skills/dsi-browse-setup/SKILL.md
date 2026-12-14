@@ -10,6 +10,28 @@ WHY (where the install lands, where the pairing code is born, the SC#0/SC#1
 diagrams). This skill is the DO-path: gate → install → patch → pair → verify,
 stopping at any gate and reporting.
 
+## Step 0 — which machine am I on? (ADR-0124, HARD STOP)
+
+Browse is a **Face** capability: the `browse mcp` child, the relay and the
+Chrome extension all live on the machine that runs `dsi web` and the Chrome.
+A Brain on another machine (Setup 4: an OrbStack VM, a bot floor) reaches
+that Chrome through the DSI Face door — it must never build a second relay.
+
+If this session holds `mcp__dsi__*` tools, call
+`mcp__dsi__load_tools([browse])` then `mcp__dsi__browse({ tool: "status" })`
+FIRST, before any gate below:
+
+- The door reports a connected/paired browser (or `paired-offline` with a
+  relay endpoint) → browse IS installed on the Face. **STOP.** Say: Chrome
+  is served by the Face door; nothing to install on this machine. Do not
+  install the package, do not patch a `browser-browse` row, do not pair.
+- The door answers `isError` that browse is not installed on the Face →
+  the install belongs on the Face, not here. Tell the operator to run this
+  skill on the machine running `dsi web`; do not install in the Brain.
+
+No `mcp__dsi__*` held → this machine is the Face itself (Setup 1/2):
+continue to Gate 1.
+
 ## Gate 1 — the --playwright-mcp conflict (HARD STOP)
 
 The dev floor has ONE browser brain at a time (ADR-0029 D7):

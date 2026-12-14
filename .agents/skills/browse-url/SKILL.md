@@ -1,6 +1,6 @@
 ---
 name: browse-url
-description: "Open and drive an ARBITRARY URL in a NEW tab of the operator's REAL Chrome via @opencode/browse (mcp__browse__* tools): search, click, screenshot, read, with their logins, in a named Chrome profile. Use when the prompt says my Chrome, real browser, logged in as me, a Chrome profile name, asks to add, pair or switch one, or names no browser while mcp__browse__* tools are held. NOT for a glass panel (glass-url, glass-dsi) or setup (dsi-browse-setup). Reserved keyword /browse-url."
+description: "Open and drive an ARBITRARY URL in a NEW tab of the operator's REAL Chrome via @opencode/browse (mcp__browse__* tools directly, or through the DSI Face door as mcp__dsi__browse when this session is on another machine): search, click, screenshot, read, with their logins, in a named Chrome profile. Use when the prompt says my Chrome, real browser, logged in as me, a Chrome profile name, asks to add, pair or switch one, or names no browser while mcp__browse__* or mcp__dsi__* tools are held. NOT for a glass panel (glass-url, glass-dsi) or setup (dsi-browse-setup). Reserved keyword /browse-url."
 ---
 
 # browse-url — drive a URL in the operator's real Chrome
@@ -17,17 +17,34 @@ when the prompt left it open.**
 
 1. **Which browser tools does this session hold?** Only that makes a driver
    available.
-   - `mcp__browse__*` held → browse is available (this skill).
-   - `mcp__glass-browser__browser_*` held → glass-by-tools is available.
-   - Neither → browse is not wired (`dsi-browse-setup`), and glass is
-     reachable only by the `glass-url` scripts after the operator opens a
-     panel. Say so; do not work around it.
+  - `mcp__browse__*` held → browse is available (this skill).
+  - `mcp__glass-browser__browser_*` held → glass-by-tools is available.
+   - `mcp__dsi__*` held and neither browser driver held → you are on a
+     Brain that is not the Face (Setup 4: a VM or a bot floor; the Chrome
+     lives on the Mac). Load the Face door: `mcp__dsi__load_tools([browse])`,
+     then `mcp__dsi__browse({ tool: "status" })`.
+     - Reports a connected/paired browser → say the driver in one line,
+       **"browse, via the Face door"**, and make every
+       `mcp__browse__X(...)` call in the rest of this skill as
+       `mcp__dsi__browse({ tool: "X", args: {...} })` (same tool
+       names, same arguments; results come back verbatim, screenshots
+       included).
+     - Answers `isError` that browse is not installed on the Face → that is
+       *not installed*, and only then name `dsi-browse-setup` (run it on
+       the Face — the machine running `dsi web` — never on this Brain).
+     - `paired-offline` / no browser connected → the Face's Chrome is closed
+       or the extension is asleep: hand the operator the one step (open
+       Chrome / click the browse toolbar). Do not install anything here.
+   - Neither browser driver and no `mcp__dsi__*` → browse is not wired on
+     this machine (`dsi-browse-setup`), and glass is reachable only by the
+     `glass-url` scripts after the operator opens a panel. Say so; do not
+     work around it.
 2. **What does the prompt ask for?**
 
 | The prompt says | Skill |
 |---|---|
 | my Chrome, real browser, logged in as me, my tabs, a Chrome profile name, or a login the page needs | `browse-url` (this skill) |
-| a URL and nothing else, in a session that holds only `mcp__browse__*` | `browse-url`: the only driver there |
+| a URL and nothing else, in a session that holds only `mcp__browse__*` or only `mcp__dsi__*` | `browse-url`: the only driver there |
 | glass, a glass panel, a disposable browser | `glass-url` (needs a panel: the operator's Browser chip) |
 | the DSI workspace, "verify it live on the glass" | `glass-dsi` |
 | both drivers held and nothing said | ask once which browser; do not guess (KB Q6) |

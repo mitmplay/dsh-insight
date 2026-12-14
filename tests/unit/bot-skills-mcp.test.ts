@@ -45,4 +45,35 @@ describe('bot skills MCP contract & README Setup 4/5 stamps (ADR-0122 D4/D5)', (
 		expect(readme).toContain('slot: 2');
 		expect(readme).toContain('Face MCP');
 	});
+
+	it('browse-url routes through the Face door when mcp__dsi__* is held and no browser driver is, keeping the direct mcp__browse__ branch (ADR-0124)', () => {
+		const text = read('.agents/skills/browse-url/SKILL.md');
+		expect(text).toContain('mcp__dsi__load_tools([browse])');
+		expect(text).toContain('mcp__dsi__browse({ tool: "status" })');
+		expect(text).toContain('browse, via the Face door');
+		// The direct driver is NOT removed: Setup 1/2 floors still hold mcp__browse__*.
+		expect(text).toContain('mcp__browse__');
+		// The glass branch stays too (compat matrix: glass-url glass branch kept).
+		expect(text).toContain('mcp__glass-browser__browser_*');
+		// Honesty: the two meanings of not-wired are distinguished.
+		expect(text).toMatch(/not installed on the Face/i);
+	});
+
+	it('dsi-browse-setup probes topology (mcp__dsi__browse) BEFORE its first install step and never builds a second relay on a Brain (ADR-0124)', () => {
+		const text = read('.agents/skills/dsi-browse-setup/SKILL.md');
+		const probeAt = text.indexOf('mcp__dsi__browse');
+		const installAt = text.indexOf('npm install -g @opencode/browse');
+		expect(probeAt).toBeGreaterThan(-1);
+		expect(installAt).toBeGreaterThan(-1);
+		expect(probeAt).toBeLessThan(installAt);
+		expect(text).toContain('nothing to install on this machine');
+	});
+
+	it('README names the Face-door browse call inside the split-setup Good-to-know block (ADR-0124)', () => {
+		const readme = read('README.md');
+		const block = readme.slice(readme.indexOf('**Good to know on any split setup'), readme.indexOf('### Setup 6:'));
+		expect(block).toContain('mcp__dsi__browse');
+		expect(block).toContain('mcp__dsi__load_tools([browse])');
+		expect(block).toContain('@opencode/browse');
+	});
 });

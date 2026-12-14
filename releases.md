@@ -1,3 +1,16 @@
+## 0.20.0
+
+Bumped from 0.19.18 — The Face Door Learns to Browse (ADR-0124): a DSH running in a VM (Setup 4) can now drive the Mac's real Chrome through `@opencode/browse` via the `/api/mcp` Face door — nothing installed in the VM, no relay token copied, no env var on `dsh web`.
+
+### Features
+- **`browse` tool on the Face MCP door** (ADR-0124 W1, `ada3e200`) — `src/lib/server/mcp/browse-client.ts` owns ONE lazy, single-flight, long-lived `browse mcp` stdio child on the Face machine (SDK `StdioClientTransport` only, `BROWSE_CALL_TIMEOUT_MS = 240_000`, binary resolution `BROWSE_BIN` → `~/.local/bin/browse` → `PATH`); `dsi-face-server.ts` exposes it as `mcp__dsi__browse({ tool, args })` with results passed through verbatim — text AND image blocks, `structuredContent`, `isError`. Pinned by `tests/unit/server/mcp/browse-client.test.ts` (8 cases over an `InMemoryTransport` fake child), `dsi-face-server.test.ts`, `api-mcp.test.ts`.
+- **`browse-url` skill learns the Face door** (ADR-0124 W2, `091c1b3e`) — rule 1 gains a third branch: `mcp__dsi__*` held and no local driver → `mcp__dsi__load_tools([browse])` then `mcp__dsi__browse({ tool: "status" })`, driver line *"browse, via the Face door"*; it now tells *not installed* from *installed on the Face*. `dsi-browse-setup` probes topology first and never builds a second relay on a Brain. `~/.agents/skills` mirrors re-copied byte-identical. Pinned by `bot-skills-mcp.test.ts` (+3).
+- **`mcp-server-dsi` row timeout 50000 → 300000** (ADR-0124 D3, `091c1b3e`) — browse `handoff()` waits for a human; the Brain no longer gives up at 50 s. Pin moved in `template-pack-gate.test.ts`.
+- **README Setup 4/5** — your real Chrome is a Face capability: a VM agent or phone bot loads it with `mcp__dsi__load_tools([browse])`; nothing is installed in the VM.
+
+### Docs
+- RCA `dev/kb/rca/2026-12/2026-12-15 - RCA — The Browser That Stayed Home …`, ADR-0124 (Accepted, Live-Verified from `debian@orb`: HN top story read in the Mac's Chrome through the door, host DSH's own browse alive on the same relay), spec + Completion Notes (`35c276be`, `ab50bea0`).
+- AGENTS.md: split-session dispatch computes `DTSTART` from the clock (a past `DTSTART` is rejected `not_future`); lane dev recipe is `pnpm exec vite dev --port 5200+N --strictPort --host 0.0.0.0` (`aa796f39`).
 ## 0.19.18
 
 Bumped from 0.19.17 — The Self-Healing Notebook (ADR-0123): WhatsApp and Telegram bots now verify `session/not-found` against DSH's full session ledger (`events?since=-1&full=1`), perform strictly one-shot stale-session recovery without re-downloading media, clear dead pointers on `/cancel`, and stamp `dtime` + `crid` audit keys onto every chat-map record; root `bots.*` pins advance to `telegram-bot` `0.10.0` and `whatsapp-bot` `0.10.0`.
