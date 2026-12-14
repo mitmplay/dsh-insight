@@ -109,7 +109,7 @@ export function ensureTelegramBot({ sh = defaultSh, log = (line) => console.log(
  * @param {{ uiPort: string | number, settingsPath?: string, env?: Record<string, string | undefined>, sh?: Sh, log?: (line: string) => void, pageUp?: boolean, only?: string | null }} opts
  * @returns {{ verdicts: { bot: string, verdict: 'started' | 'refused' }[] } | 'warned' | 'unknown' | 'no-page' | 'no-bin' | 'none'}
  */
-export function startTelegramBot({ uiPort, settingsPath = join(homedir(), '.dsi', 'settings.yaml'), env = process.env, sh = defaultSh, log = (line) => console.log(line), pageUp = true, only = null }) {
+export function startTelegramBot({ uiPort, env = process.env, settingsPath = env.DSI_CONFIG_PATH || join(homedir(), '.dsi', 'settings.yaml'), sh = defaultSh, log = (line) => console.log(line), pageUp = true, only = null }) {
 	const plan = doorTargets({ settingsText: readFileSync(settingsPath, 'utf8'), settingsPath, reader, ...FACE, only, pageUp, uiPort, sh, log });
 	if (!('targets' in plan)) return plan.verdict;
 	const { targets } = plan;

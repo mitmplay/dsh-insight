@@ -23,18 +23,20 @@ describe('dsi.mjs — Skill Mirror wiring (Wave 2)', () => {
 		expect(cli).toContain("from './lib/mirror-skills.mjs'");
 	});
 
-	it('calls the mirror step BEFORE both child spawns (web and sync paths)', () => {
-		// The mirror call must precede each path's actual spawn CALL SITE:
-		// the sync path spawns via runSyncedPair(...), the web path via the
-		// 'const child =' line (both variants resolve there).
+	it('calls the mirror step BEFORE child spawns and blueprint provisioning (sync, blueprints, and web paths)', () => {
+		// The mirror call must precede each path's actual work CALL SITE:
+		// dsh --sync spawns via runSyncedPair(...), dsh --blueprints runs
+		// ensureBlueprints(...), and web spawns via 'const child ='.
 		const def = cli.indexOf('function runSkillsMirror');
 		const calls = [...cli.matchAll(/\trunSkillsMirror\(\);/g)].map((m) => m.index ?? -1);
 		const syncSpawn = cli.indexOf('runSyncedPair('); // first occurrence = the call
+		const bpEnsure = cli.indexOf('ensureBlueprints({ templateRoot:'); // first occurrence = dsh --blueprints
 		const webSpawn = cli.indexOf('const child ='); // the web branch's spawn line
 		expect(def).toBeGreaterThan(-1);
-		expect(calls.length).toBe(2); // wired on BOTH paths (web + dsh --sync)
-		const [syncCall, webCall] = calls;
+		expect(calls.length).toBe(3); // wired on dsh --sync, dsh --blueprints, and web
+		const [syncCall, bpCall, webCall] = calls;
 		expect(syncCall).toBeLessThan(syncSpawn); // mirror runs before the pair
+		expect(bpCall).toBeLessThan(bpEnsure); // mirror runs before --blueprints installs
 		expect(webCall).toBeLessThan(webSpawn); // mirror runs before the child
 	});
 });
@@ -232,27 +234,32 @@ describe('dsi.mjs — The Blueprint Shelf wiring (ADR-0111)', () => {
 		expect(cli).toContain("from './lib/mirror-skills.mjs'"); // the shared mirror, not a second copier
 	});
 
-	it('ensureBlueprints() sits after the skills mirror and before the children, on BOTH paths', () => {
+	it('ensureBlueprints() sits after the skills mirror on dsh --blueprints and runSyncedPair, and NOT on attached dsi web (ADR-0119 D3)', () => {
 		const mirrors = all('\trunSkillsMirror();');
 		const ensures = all('ensureBlueprints({ templateRoot:');
-		expect(mirrors).toHaveLength(2);
+		expect(mirrors).toHaveLength(3);
 		expect(ensures).toHaveLength(2);
+		// dsh --blueprints path: mirror then ensure inside the --blueprints branch
+		const bpBranchStart = cli.indexOf("else if (flag === '--blueprints')");
+		expect(bpBranchStart).toBeGreaterThan(-1);
+		expect(mirrors[1]).toBeGreaterThan(bpBranchStart);
+		expect(ensures[0]).toBeGreaterThan(mirrors[1]);
 		// pair path: the mirror call, then the ensure inside runSyncedPair, then the host spawn
 		expect(mirrors[0]).toBeLessThan(cli.indexOf('runSyncedPair(hostArgs'));
-		expect(ensures[0]).toBeGreaterThan(cli.indexOf('async function runSyncedPair('));
-		expect(ensures[0]).toBeLessThan(cli.indexOf("spawn('/bin/sh', [script, ...hostSpawnArgs]"));
-		// web path: the mirror call, the ensure, the child
-		expect(mirrors[1]).toBeLessThan(ensures[1]);
-		expect(ensures[1]).toBeLessThan(cli.indexOf('const child ='));
+		expect(ensures[1]).toBeGreaterThan(cli.indexOf('async function runSyncedPair('));
+		expect(ensures[1]).toBeLessThan(cli.indexOf("spawn('/bin/sh', [script, ...hostSpawnArgs]"));
+		// web path: mirror before child, NEVER ensureBlueprints (attached Face never touches ~/.dsh)
+		const webStart = cli.indexOf("if (command === 'web')");
+		expect(mirrors[2]).toBeGreaterThan(webStart);
+		expect(mirrors[2]).toBeLessThan(cli.indexOf('const child ='));
+		expect(cli.slice(webStart)).not.toContain('ensureBlueprints(');
 		// it is read from the package template, one level above the template home
 		expect(cli).toContain("ensureBlueprints({ templateRoot: path.resolve(dsiTemplatePath(), '..'), webVersion: dshWebVersion() });");
 	});
 
-	it('ensureBlueprints runs on every start: neither call sits under a bot flag', () => {
-		for (const line of cli.split('\n').filter((text) => text.includes('ensureBlueprints({ templateRoot:'))) {
-			expect(line).toMatch(/^\tensureBlueprints\(/); // one tab: function-body level, not inside an `if`
-		}
-		const pair = cli.slice(cli.indexOf('async function runSyncedPair('), cli.indexOf('function startDoorGated('));
+	it('ensureBlueprints runs unconditionally in runSyncedPair and dsh --blueprints (not gated on a bot flag)', () => {
+		const pair = cli.slice(cli.indexOf('async function runSyncedPair('), cli.indexOf('async function killOrphans('));
+		expect(pair).toMatch(/^\tensureBlueprints\(\{ templateRoot:/m); // one tab: function-body level, not inside an `if`
 		expect(pair).not.toMatch(/if \((opts\.telegram|opts\.whatsapp|tg\.flag|wa\.flag)[^\n]*\n[^\n]*ensureBlueprints/);
 	});
 
@@ -317,17 +324,19 @@ describe('dsi.mjs — dsitoken bootstrap wiring (ADR-0116 D3/D4)', () => {
 		expect(tok).toBeLessThan(hostSpawn);
 	});
 
-	it('dsi web calls ensureDsiConfig() before setDshAuthToken() and ensureDsiToken() before server spawn', () => {
+	it('dsi web calls ensureDsiConfig() and ensureDsiToken() before server spawn, never writes setDshAuthToken, and passes target.baseUrl + hostOwnership attached', () => {
 		const webStart = cli.indexOf("if (command === 'web')");
 		expect(webStart).toBeGreaterThan(-1);
-		const seed = cli.indexOf('\tensureDsiConfig();', webStart);
-		const setTok = cli.indexOf('setDshAuthToken(token)', webStart);
-		const tok = cli.indexOf('\tensureDsiToken();', webStart);
-		const childSpawn = cli.indexOf('const child = withDev ? startDsiDevServer() : startDsiServer();', webStart);
-		expect(seed).toBeGreaterThan(webStart);
-		expect(setTok).toBeGreaterThan(seed);
-		expect(tok).toBeGreaterThan(setTok);
+		const webBranch = cli.slice(webStart);
+		const seed = webBranch.indexOf('ensureDsiConfig();');
+		const tok = webBranch.indexOf('ensureDsiToken();');
+		const childSpawn = webBranch.indexOf('const child =');
+		expect(seed).toBeGreaterThan(-1);
+		expect(tok).toBeGreaterThan(seed);
 		expect(childSpawn).toBeGreaterThan(tok);
+		expect(webBranch).not.toContain('setDshAuthToken');
+		expect(webBranch).toContain("hostOwnership: 'attached'");
+		expect(webBranch).toContain('startDsiDevServer(uiPort, target.baseUrl');
+		expect(webBranch).toContain('startDsiServer(uiPort, target.baseUrl');
 	});
 });
-

@@ -16,9 +16,15 @@
 // number; migrated off the accidental 3080 on 2026-12-01).
 export const DSH_DEFAULT_BASE_URL = 'http://127.0.0.1:3180';
 
-/** DSH Host base URL; override with DSH_BASE_URL (tests, alternate hosts). */
+/** DSH Host base URL; override with DSH_BASE_URL or loopback DSH_PORT (ADR-0119 D1). */
 export function dshBaseUrl(): string {
-	return process.env.DSH_BASE_URL || DSH_DEFAULT_BASE_URL;
+	if (process.env.DSH_BASE_URL) return process.env.DSH_BASE_URL;
+	const rawPort = process.env.DSH_PORT;
+	if (rawPort && /^\d+$/.test(rawPort)) {
+		const port = Number(rawPort);
+		if (port >= 1 && port <= 65535) return `http://127.0.0.1:${port}`;
+	}
+	return DSH_DEFAULT_BASE_URL;
 }
 
 /** This app's dev port (OCI convention; the README quick start promises :5174). */

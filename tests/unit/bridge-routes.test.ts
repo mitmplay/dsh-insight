@@ -11,7 +11,7 @@
  * GET session/:id/turn — 401; idle → immediate running:false; busy → held
  * open and running:true at the 25 s timeout; busy-then-idle → running:false.
  */
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -60,6 +60,7 @@ beforeEach(() => {
 	const dir = mkdtempSync(join(tmpdir(), 'dsi-bridge-routes-'));
 	settingsPath = join(dir, 'settings.yaml');
 	workspace = join(dir, 'ws');
+	mkdirSync(workspace, { recursive: true });
 	writeFileSync(settingsPath, 'dsitoken: ' + TOKEN + '\n');
 	process.env.DSI_CONFIG_PATH = settingsPath;
 	fake = {
@@ -129,6 +130,35 @@ describe('POST session/:id/file', () => {
 		const res = await file.POST({ params: { sessionId: 's1' }, request: post({ name: 'a.txt', mediaType: 'text/plain', data: 'aGk=' }, auth.authorization) } as never);
 		expect(res.status).toBe(409);
 		expect(((await res.json()) as { error: { code: string } }).error.code).toBe('no-workspace');
+	});
+
+	it('422 workspace-not-local when the host session workspace does not exist on the DSI host (writes nothing)', async () => {
+		const remoteWorkspace = '/nonexistent-vm-home/work';
+		fake.listSessions = async () => ({ items: [{ sessionId: 's1', workspace: remoteWorkspace }] });
+		const { file } = await importRoutesFresh();
+		const res = await file.POST({ params: { sessionId: 's1' }, request: post({ name: 'report.pdf', mediaType: 'application/pdf', data: 'aGk=' }, auth.authorization) } as never);
+		expect(res.status).toBe(422);
+		const body = (await res.json()) as { ok: boolean; error: { code: string; message: string } };
+		expect(body.ok).toBe(false);
+		expect(body.error.code).toBe('workspace-not-local');
+		expect(body.error.message).toContain('images still work over RPC');
+		expect(existsSync(remoteWorkspace)).toBe(false);
+	});
+
+	it('422 workspace-not-local when the workspace is not writable (EACCES)', async () => {
+		if (process.getuid?.() === 0) return;
+		chmodSync(workspace, 0o555);
+		try {
+			const { file } = await importRoutesFresh();
+			const res = await file.POST({ params: { sessionId: 's1' }, request: post({ name: 'a.txt', mediaType: 'text/plain', data: 'aGk=' }, auth.authorization) } as never);
+			expect(res.status).toBe(422);
+			const body = (await res.json()) as { ok: boolean; error: { code: string } };
+			expect(body.ok).toBe(false);
+			expect(body.error.code).toBe('workspace-not-local');
+			expect(existsSync(join(workspace, '.telegram-inbox'))).toBe(false);
+		} finally {
+			chmodSync(workspace, 0o755);
+		}
 	});
 
 	it('503 host-unreachable when listSessions throws a transport error', async () => {

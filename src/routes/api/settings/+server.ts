@@ -38,6 +38,7 @@ import {
 	saveSettingsDocument,
 	type SettingsTarget
 } from '$lib/server/settings-document';
+import { requireOwnedHost } from '$lib/server/host-ownership';
 
 import type { RequestHandler } from './$types';
 
@@ -73,6 +74,10 @@ function parseTarget(url: URL): { target: SettingsTarget } | { error: ReturnType
 export const GET: RequestHandler = async ({ url }) => {
 	const parsed = parseTarget(url);
 	if ('error' in parsed) return parsed.error;
+	if (parsed.target === 'dsh') {
+		const denied = requireOwnedHost('DSH settings');
+		if (denied) return denied;
+	}
 	const { text, missing } = readSettingsDocument(parsed.target);
 	return json({
 		ok: true,
@@ -86,6 +91,10 @@ export const GET: RequestHandler = async ({ url }) => {
 export const PUT: RequestHandler = async ({ url, request }) => {
 	const parsed = parseTarget(url);
 	if ('error' in parsed) return parsed.error;
+	if (parsed.target === 'dsh') {
+		const denied = requireOwnedHost('DSH settings');
+		if (denied) return denied;
+	}
 	let body: unknown;
 	try {
 		body = await request.json();

@@ -52,7 +52,7 @@ import { profileHasBundle } from './ov-plugin.mjs';
 /** @typedef {{ name: string, exit: number | null }} InstallFailure */
 /** @typedef {{ ok: boolean, seal: SealReport | null, installs: string[], failed: InstallFailure[], foreign: Mount[], already: Mount[], error: string | null }} EnsureReport */
 /** @typedef {{ ok: boolean, missing: string[], advisoryMissing: string[] }} VerifyVerdict */
-/** @typedef {VerifyVerdict & { unreachable: string | null, presets: string[] }} ReadinessVerdict */
+/** @typedef {VerifyVerdict & { unreachable: string | null, presets: string[], authRejected: boolean }} ReadinessVerdict */
 
 /** The message of an unknown thrown value. @param {unknown} error @returns {string} */
 function messageOf(error) {
@@ -427,7 +427,8 @@ export async function blueprintsReady(uiPort, fetch = /** @type {(url: string) =
 	const judged = (presets, unreachable = null) => ({
 		...verifyPresets(presets, manifest ?? { bundles: [], skills: {} }),
 		presets: presets.map((preset) => preset.id),
-		unreachable
+		unreachable,
+		authRejected: false
 	});
 	if (manifest === undefined) {
 		let templateRoot;
@@ -446,7 +447,13 @@ export async function blueprintsReady(uiPort, fetch = /** @type {(url: string) =
 	} catch (error) {
 		return judged([], `GET /api/dsh/presets failed: ${/** @type {{ cause?: { code?: string } }} */ (error)?.cause?.code ?? messageOf(error)}`);
 	}
-	if (!response.ok) return judged([], `GET /api/dsh/presets answered HTTP ${response.status}`);
+	if (!response.ok) {
+		const errBody = await response.json().catch(() => null);
+		if (isRecord(errBody) && isRecord(errBody.error) && typeof errBody.error.message === 'string' && /HTTP 401\b/.test(errBody.error.message)) {
+			return { ...judged([], 'DSH host rejected authentication (HTTP 401)'), authRejected: true };
+		}
+		return judged([], `GET /api/dsh/presets answered HTTP ${response.status}`);
+	}
 	let body;
 	try {
 		body = await response.json();
@@ -462,15 +469,22 @@ export async function blueprintsReady(uiPort, fetch = /** @type {(url: string) =
 /**
  * Poll `blueprintsReady` until the page answers with a preset list (or the
  * budget runs out). The page listens before DSI has dialled the host, so a
- * single shot would refuse a healthy door.
+ * single shot would refuse a healthy door. When `failFastOnAuth` is true
+ * (attached `dsi web`), an auth rejection (HTTP 401) stops after at most
+ * `authRetries` retry instead of waiting out the full budget.
  * @param {string | number} uiPort
- * @param {{ fetch?: ((url: string) => Promise<Response>), manifest?: BlueprintManifest, budgetMs?: number, stepMs?: number }} [opts]
+ * @param {{ fetch?: ((url: string) => Promise<Response>), manifest?: BlueprintManifest, budgetMs?: number, stepMs?: number, failFastOnAuth?: boolean, authRetries?: number }} [opts]
  */
-export async function waitForBlueprints(uiPort, { fetch = /** @type {(url: string) => Promise<Response>} */ (globalThis.fetch), manifest, budgetMs = 60_000, stepMs = 1_000 } = {}) {
+export async function waitForBlueprints(uiPort, { fetch = /** @type {(url: string) => Promise<Response>} */ (globalThis.fetch), manifest, budgetMs = 60_000, stepMs = 1_000, failFastOnAuth = false, authRetries = 1 } = {}) {
 	const deadline = Date.now() + budgetMs;
+	let authHits = 0;
 	for (;;) {
 		const verdict = await blueprintsReady(uiPort, fetch, manifest);
 		if (verdict.unreachable === null || Date.now() >= deadline) return verdict;
+		if (failFastOnAuth && verdict.authRejected) {
+			if (authHits >= authRetries) return verdict;
+			authHits += 1;
+		}
 		await new Promise((done) => setTimeout(done, stepMs));
 	}
 }

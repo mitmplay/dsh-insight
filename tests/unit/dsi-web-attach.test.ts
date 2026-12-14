@@ -1,0 +1,122 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const bin = join(import.meta.dirname, '..', '..', 'bin', 'dsi.mjs');
+
+const tempDirs: string[] = [];
+
+function makeTempSettings(initialContent: string): string {
+	const dir = mkdtempSync(join(tmpdir(), 'dsi-web-attach-'));
+	tempDirs.push(dir);
+	const file = join(dir, 'settings.yaml');
+	writeFileSync(file, initialContent, 'utf8');
+	return file;
+}
+
+function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+	const env: NodeJS.ProcessEnv = { ...process.env };
+	for (const key of ['DSH_PORT', 'DSH_BASE_URL', 'DSI_SLOT', 'DSI_PORT', 'DSI_AUTH_TOKEN', 'DSI_CONFIG_PATH', 'DSI_HOST_OWNERSHIP']) {
+		delete env[key];
+	}
+	return { ...env, ...extra };
+}
+
+function runCli(args: string[], extraEnv: Record<string, string> = {}) {
+	return spawnSync(process.execPath, [bin, ...args], {
+		env: cleanEnv(extraEnv),
+		encoding: 'utf8',
+		timeout: 20_000
+	});
+}
+
+function listenEphemeral(): Promise<{ server: net.Server; port: number }> {
+	return new Promise((resolve, reject) => {
+		const server = net.createServer();
+		server.once('error', reject);
+		server.listen(0, '127.0.0.1', () => {
+			const addr = server.address();
+			if (!addr || typeof addr === 'string') {
+				server.close();
+				reject(new Error('failed to bind ephemeral TCP port'));
+				return;
+			}
+			resolve({ server, port: addr.port });
+		});
+	});
+}
+
+afterEach(() => {
+	while (tempDirs.length > 0) {
+		const dir = tempDirs.pop();
+		if (dir) rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+describe('dsi web & dsh --blueprints behavioral CLI contract (ADR-0119)', () => {
+	it('dsi web --zai refuses with exit 64 and directs operator to dsh --blueprints', () => {
+		const r = runCli(['web', '--zai']);
+		expect(r.status).toBe(64);
+		expect(r.stderr).toContain('--blueprints');
+	});
+
+	it('dsi web --ov refuses with exit 64 and directs operator to dsh --blueprints', () => {
+		const r = runCli(['web', '--ov']);
+		expect(r.status).toBe(64);
+		expect(r.stderr).toContain('--blueprints');
+	});
+
+	it('DSH_PORT=abc dsi web exits 64 naming DSH_PORT', () => {
+		const r = runCli(['web'], { DSH_PORT: 'abc' });
+		expect(r.status).toBe(64);
+		expect(r.stderr).toContain('DSH_PORT');
+	});
+
+	it('dsi web --port 3080 --dsh-url http://127.0.0.1:3080 refuses contradictory targets with exit 64', () => {
+		const r = runCli(['web', '--port', '3080', '--dsh-url', 'http://127.0.0.1:3080']);
+		expect(r.status).toBe(64);
+		expect(r.stderr).toContain('--dsh-url');
+		expect(r.stderr).toContain('--port');
+	});
+
+	it('dsi dsh --blueprints --bogus refuses unknown flags with exit 64', () => {
+		const r = runCli(['dsh', '--blueprints', '--bogus']);
+		expect(r.status).toBe(64);
+		expect(r.stderr).toContain('--bogus');
+	});
+
+	it('dsi web --token with invalid DSH_PORT leaves settings.yaml untouched and never echoes the token', () => {
+		const initial = 'dsh:\n  authToken: original-token\n';
+		const cfg = makeTempSettings(initial);
+		const secret = 'SECRET_DO_NOT_WRITE';
+		const r = runCli(['web', '--token', secret], { DSH_PORT: 'abc', DSI_CONFIG_PATH: cfg });
+		expect(r.status).toBe(64);
+		expect(readFileSync(cfg, 'utf8')).toBe(initial);
+		expect(r.stderr).not.toContain(secret);
+		expect(r.stdout).not.toContain(secret);
+	});
+
+	it('dsi web --token on a busy UI port exits 64 with DSI_SLOT=2 hint, leaves settings.yaml untouched, and never echoes the token', async () => {
+		const initial = 'dsh:\n  authToken: original-token\n';
+		const cfg = makeTempSettings(initial);
+		const secret = 'SECRET_DO_NOT_WRITE';
+		const { server, port } = await listenEphemeral();
+		try {
+			const r = runCli(['web', '--token', secret], {
+				DSI_PORT: String(port),
+				DSI_SKIP_ORPHAN_SWEEP: '1',
+				DSI_CONFIG_PATH: cfg
+			});
+			expect(r.status).toBe(64);
+			expect(r.stderr).toContain('DSI_SLOT=2');
+			expect(readFileSync(cfg, 'utf8')).toBe(initial);
+			expect(r.stderr).not.toContain(secret);
+			expect(r.stdout).not.toContain(secret);
+		} finally {
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+		}
+	}, 20_000);
+});

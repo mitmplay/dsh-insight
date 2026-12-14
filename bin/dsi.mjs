@@ -4,7 +4,7 @@
 // prepares the artifacts, this launcher only runs them. The build is resolved
 // relative to this file, not the cwd, so a globally installed or npx-run
 // package serves its own bundled build from any directory.
-// `--zai` (on `dsi web` / `dsi dsh --sync`) bootstraps a fresh DSH install:
+// `--zai` (on `dsi dsh --sync` / `dsi dsh --blueprints`) bootstraps a fresh DSH install:
 // it adds the ZAI provider and the default model as patch entries in the
 // active profile's ~/.dsh/profiles/<profile>/cordis.patch.yml — the file the
 // host composes entry config from (idempotent — existing entries win). The
@@ -17,7 +17,7 @@
 // script AND serves the dsi build — one foreground pair, one Ctrl-C.
 // `--dev` serves the Vite dev server instead of the build (sources only).
 // `dsi dsh --sync-kills` sweeps orphans a lost previous run left behind.
-// `dsi dsh --ov` (or --sync --ov, or web --ov) installs the OpenViking
+// `dsi dsh --ov` (or --sync --ov, or --blueprints --ov) installs the OpenViking
 // memory plugin into
 // the active dsh profile by delegating to `dsh plugin ... add` (idempotent).
 // DSH_PATH (2026-11-11): point --sync at a DSH SOURCE CHECKOUT instead of
@@ -54,6 +54,7 @@ import { dsiConfigPath, dsiTemplatePath, ensureDsiConfig, ensureDsiToken, setDsh
 import { runOvPlugin } from './lib/ov-plugin.mjs';
 import { ensureBlueprints, waitForBlueprints, REQUIRED_BLUEPRINTS } from './lib/blueprint-shelf.mjs';
 import { applyDshPathSugar, applyDshVersionSugar, dshWebVersion, dshPackageCached, warnIfFirstRunDownload, hostPortFromArgs } from './lib/host-launch.mjs';
+import { parseWebTargetArgs, resolveHostTarget } from './lib/host-target.mjs';
 import { canAutoOpenBrowser, defaultBrowserLaunchContext } from '@deepseek-insight/chat-bridge/browser-launch.js';
 
 // Layman-facing help: wrapped near 76 columns, continuation lines indented,
@@ -85,8 +86,9 @@ const USAGE = [
 	'              on another machine is a legal break of the pattern.',
 	'',
 	'      --token <token>',
-	'               store the dsh launch token as dsh.authToken in',
-	'               ~/.dsi/settings.yaml, then serve',
+	'               on `dsi dsh --token`, store the launch token as dsh.authToken',
+	'               in ~/.dsi/settings.yaml; on `dsi web`, pass it in memory to',
+	'               the DSI server without modifying ~/.dsi/settings.yaml',
 	'      --dev    serve the Vite dev server instead of the built page (takes',
 	'               port 5175; needs a full checkout: pnpm install). Optional',
 	'               value: --dev in-process boots the DSH host INSIDE the dev',
@@ -138,9 +140,14 @@ const USAGE = [
 	'',
 	'  All commands (flags — see above):',
 	'',
-	'      dsi web [--zai] [--ov] [--dev] [--token <token>]',
-	'                   serve the DSI page alone (DSI_PORT env default 5174,',
-	'                   HOST env default 127.0.0.1)',
+	'      dsi web [--port <n> | --dsh-url <url>] [--token <token>] [--dev] [--tg[=<name>]] [--wa[=<name>]]',
+	'                   attach the DSI Face to an existing DSH host over HTTP',
+	'                   (in-memory token; never touches ~/.dsh; DSI_PORT default',
+	'                   5174 / 5175 with --dev, HOST default 127.0.0.1)',
+	'      dsi dsh --blueprints [--zai] [--ov]',
+	'                   one-shot Brain provisioning on the DSH machine: installs',
+	'                   bot blueprints, sealed skills, and optional --zai/--ov',
+	'                   into ~/.dsh without starting a host or page',
 	'      dsi dsh --token <token>',
 	'                   store the dsh launch token in ~/.dsi/settings.yaml',
 	'      dsi dsh --sync [--zai] [--dev] [--ov]',
@@ -369,8 +376,33 @@ if (command === 'dsh') {
 	} else if (flag === '--sync-kills') {
 		await killOrphans({ takeover: true }); // the explicit kill verb consents to freeing the floor ports
 		process.exit(0);
+	} else if (flag === '--blueprints') {
+		// ADR-0119 D3: one-shot Brain provisioning on the DSH machine — installs
+		// blueprints, sealed skills, and optional --zai / --ov into ~/.dsh without
+		// spawning a DSH host, DSI server, or bots.
+		const rest = process.argv.slice(4);
+		const withZai = rest.includes('--zai');
+		const withOv = rest.includes('--ov');
+		const unknown = rest.filter((arg) => arg !== '--zai' && arg !== '--ov');
+		if (unknown.length > 0) {
+			console.error(`dsi dsh --blueprints: unknown flag "${unknown[0]}"`);
+			console.error(USAGE);
+			process.exit(64);
+		}
+		applyDshPathSugar();
+		applyDshVersionSugar();
+		if (withZai) addZaiProvider();
+		if (withOv) runOvPlugin();
+		runSkillsMirror();
+		const report = ensureBlueprints({ templateRoot: path.resolve(dsiTemplatePath(), '..'), webVersion: process.env.DSH_WEB_VERSION ?? dshWebVersion() });
+		if (report.ok) {
+			console.log('dsi dsh: blueprints ready on this machine — restart dsh web if it is already running');
+		} else {
+			console.error(`dsi dsh: blueprints provisioning incomplete${report.error ? ` — ${report.error}` : ''}`);
+		}
+		process.exit(report.ok ? 0 : 70);
 	} else {
-		console.error(flag === undefined ? 'dsi dsh: missing flag (--token <token> | --sync | --sync-kills)' : `dsi dsh: unknown flag "${flag}"`);
+		console.error(flag === undefined ? 'dsi dsh: missing flag (--token <token> | --sync | --sync-kills | --blueprints)' : `dsi dsh: unknown flag "${flag}"`);
 		console.error(USAGE);
 		process.exit(64);
 	}
@@ -435,7 +467,7 @@ async function waitPortListening(port, budgetMs) {
  *  bounce chain and the --sync-kills verb only. Until that amendment this
  *  preflight reached the takeover through killOrphans and SIGTERMed
  *  whatever listened on 3080/5174/5175, a live foreign floor included. */
-async function preflightPort(port, label) {
+async function preflightPort(port, label, hint = undefined) {
 	if (!(await portInUse(port))) return;
 	console.log(`dsi dsh: port ${port} (${label}) is busy — sweeping orphaned dsh/dsi processes`);
 	await killOrphans();
@@ -447,7 +479,8 @@ async function preflightPort(port, label) {
 		await new Promise((resolve) => setTimeout(resolve, 250));
 	}
 	const holder = listeningPids(port).join(', ') || 'unknown';
-	console.error(`dsi dsh: port ${port} (${label}) is still in use by a process the sweep does not own (pid ${holder}) — stop its owner yourself (a leftover from a crashed run clears with dsi dsh --sync-kills), then re-run`);
+	const suffix = hint ? `; or ${hint}` : '';
+	console.error(`dsi dsh: port ${port} (${label}) is still in use by a process the sweep does not own (pid ${holder}) — stop its owner yourself (a leftover from a crashed run clears with dsi dsh --sync-kills)${suffix}, then re-run`);
 	process.exit(64);
 }
 
@@ -474,21 +507,29 @@ function openBrowser(url, delayMs = 2000) {
  *  is missing, and the floor's eventual exit code becomes 70; the page keeps
  *  serving. `local-chat` is reported and never gates. */
 let doorRefused = false;
-function startDoorGated(door, uiPort, start) {
+function startDoorGated(door, uiPort, start, gateOpts = {}) {
+	const { dshBase, failFastOnAuth = false, prefix = 'dsi dsh' } = gateOpts;
 	void waitPortListening(Number(uiPort), 60_000).then(async (up) => {
-		const verdict = await waitForBlueprints(uiPort);
+		const verdict = await waitForBlueprints(uiPort, { failFastOnAuth });
 		if (!verdict.ok) {
 			doorRefused = true;
 			process.exitCode = 70;
-			console.error(verdict.unreachable !== null
-				? `dsi dsh: ${door} not started — blueprint check unreachable: ${verdict.unreachable}`
-				: `dsi dsh: ${door} not started — blueprint(s) missing from the host: ${verdict.missing.join(', ')}`);
+			if (verdict.authRejected === true) {
+				const hostLabel = dshBase ? ` (${dshBase})` : '';
+				console.error(`${prefix}: ${door} not started — DSH host${hostLabel} rejected authentication (HTTP 401) — pass the host's launch token via DSI_AUTH_TOKEN=<token>, --token <token>, or --dsh-url`);
+			} else if (verdict.unreachable !== null) {
+				console.error(`${prefix}: ${door} not started — blueprint check unreachable: ${verdict.unreachable}`);
+			} else {
+				console.error(`${prefix}: ${door} not started — blueprint(s) missing from the host: ${verdict.missing.join(', ')}`);
+				const hostLabel = dshBase ? ` (${dshBase})` : '';
+				console.error(`${prefix}: host${hostLabel} needs the bot blueprints — on the machine running dsh web, run once: npx -y @deepseek-insight/dsi@latest dsh --blueprints (then restart dsh web)`);
+			}
 			return;
 		}
 		if (verdict.advisoryMissing.length > 0) {
-			console.log(`dsi dsh: preset(s) the host does not list (reported only, a door does not wait for them): ${verdict.advisoryMissing.join(', ')}`);
+			console.log(`${prefix}: preset(s) the host does not list (reported only, a door does not wait for them): ${verdict.advisoryMissing.join(', ')}`);
 		}
-		console.log(`dsi dsh: blueprints verified on the host — ${verdict.presets.filter((id) => REQUIRED_BLUEPRINTS.includes(id)).join(', ')}; ${door} may start`);
+		console.log(`${prefix}: blueprints verified on the host — ${verdict.presets.filter((id) => REQUIRED_BLUEPRINTS.includes(id)).join(', ')}; ${door} may start`);
 		start(up);
 	});
 }
@@ -791,7 +832,9 @@ function startDsiDevServer(defaultPort = '5175', dshBase = undefined, mode = 'pa
 			// boot via ps -E, the delayed re-serve via inherited env) can put
 			// them back exactly as launched.
 			...(execArgv.length ? { DSI_INSPECT_ARGS: execArgv.join(' ') } : {}),
-			...(dshBase !== undefined ? { DSH_BASE_URL: dshBase } : {})
+			...(dshBase !== undefined ? { DSH_BASE_URL: dshBase } : {}),
+			...(typeof opts.authToken === 'string' && opts.authToken.length > 0 ? { DSI_AUTH_TOKEN: opts.authToken } : {}),
+			...(opts.hostOwnership === 'attached' ? { DSI_HOST_OWNERSHIP: 'attached' } : {})
 		}
 	});
 }
@@ -816,7 +859,9 @@ function startDsiServer(defaultPort = '5174', dshBase = undefined, opts = {}) {
 			// built server was silently dropping it (caught by the live gate).
 			...devModeEnv('build', { playwrightMcp: opts.playwrightMcp === true }),
 			...stampedFloorEnv(process.env.DSI_PORT ?? defaultPort),
-			...(dshBase !== undefined ? { DSH_BASE_URL: dshBase } : {})
+			...(dshBase !== undefined ? { DSH_BASE_URL: dshBase } : {}),
+			...(typeof opts.authToken === 'string' && opts.authToken.length > 0 ? { DSI_AUTH_TOKEN: opts.authToken } : {}),
+			...(opts.hostOwnership === 'attached' ? { DSI_HOST_OWNERSHIP: 'attached' } : {})
 		}
 	});
 }
@@ -828,70 +873,65 @@ function startDsiServer(defaultPort = '5174', dshBase = undefined, opts = {}) {
 // EADDRINUSE, the crash child's exit handler killed this launcher, and the
 // fresh pair was orphaned in the background (RCA 2026-09-14).
 if (command === 'web') {
-	// Optional dsi-side flags, the same meanings as `dsi dsh --sync`: --zai
-	// bootstraps the ZAI provider BEFORE anything boots (so this run picks it
-	// up), --token stores the dsh launch token before the page serves, --ov
-	// installs the OpenViking memory plugin, --dev swaps the built server for
-	// the Vite dev server. Everything is done
-	// first, then the one child spawns and the script falls off the end.
-	const rest = process.argv.slice(3);
-	const withZai = rest.includes('--zai');
-	const withDev = rest.includes('--dev');
-	const withOv = rest.includes('--ov');
-	const tg = parseTg(rest);
-	const wa = parseWa(rest); // ADR-0107: the second face of the same door
-	const tokenIdx = rest.indexOf('--token');
-	let token;
-	if (tokenIdx !== -1) {
-		token = rest[tokenIdx + 1];
-		if (token === undefined || token === '' || token.startsWith('--')) {
-			console.error('dsi web: --token needs the launch token as its value');
+	// ADR-0119 The Split Floor: `dsi web` attaches the DSI Face to an existing
+	// DSH host over HTTP — never touches ~/.dsh, passes any auth token in
+	// memory only, and stamps DSI_HOST_OWNERSHIP=attached on the UI child.
+	void (async () => {
+		const rest = process.argv.slice(3);
+		if (rest.includes('--zai') || rest.includes('--ov')) {
+			console.error('dsi web: --zai/--ov mutate ~/.dsh on the Brain machine — run `npx -y @deepseek-insight/dsi@latest dsh --blueprints --zai [--ov]` on the machine running dsh web instead');
 			process.exit(64);
 		}
-	}
-	const unknown = rest.filter((arg, i) =>
-		arg !== '--zai' && arg !== '--ov' && arg !== '--dev' && arg !== '--tg' && !arg.startsWith('--tg=')
-			&& arg !== '--wa' && !arg.startsWith('--wa=')
-		&& arg !== '--token' && !(tokenIdx !== -1 && i === tokenIdx + 1)
-	);
-	if (unknown.length > 0) {
-		console.error(`dsi web: unknown flag "${unknown[0]}"`);
-		console.error(USAGE);
-		process.exit(64);
-	}
-	if (withZai) addZaiProvider();
-	if (withOv) runOvPlugin();
-	if (tg.flag) ensureTelegramBot();
-	if (wa.flag) ensureWhatsAppBot();
-	if (!applySlotSugar(withDev ? 'pair' : 'build')) process.exit(64);
-	ensureDsiConfig();
-	if (token !== undefined) setDshAuthToken(token);
-	ensureDsiToken();
-	runSkillsMirror();
-	// ADR-0111 D2: same ensure step as the pair, after the mirror, before the child.
-	ensureBlueprints({ templateRoot: path.resolve(dsiTemplatePath(), '..'), webVersion: dshWebVersion() });
-	const child = withDev ? startDsiDevServer() : startDsiServer();
-	// ADR-0093 D7 (--tg): same contract as the pair — the bot follows the page.
-	if (tg.flag) {
+		const targetArgs = parseWebTargetArgs(rest);
+		if (targetArgs.error) {
+			console.error(`dsi web: ${targetArgs.error}`);
+			process.exit(64);
+		}
+		const tg = parseTg(rest);
+		const wa = parseWa(rest); // ADR-0107: the second face of the same door
+		const withDev = targetArgs.rest.includes('--dev');
+		const unknown = targetArgs.rest.filter((arg) =>
+			arg !== '--dev' && arg !== '--tg' && !arg.startsWith('--tg=')
+				&& arg !== '--wa' && !arg.startsWith('--wa=')
+		);
+		if (unknown.length > 0) {
+			console.error(`dsi web: unknown flag "${unknown[0]}"`);
+			console.error(USAGE);
+			process.exit(64);
+		}
+		if (!applySlotSugar(withDev ? 'pair' : 'build')) process.exit(64);
+		const target = resolveHostTarget({ args: targetArgs, env: process.env });
+		if (!target.ok) {
+			console.error(`dsi web: ${target.error}`);
+			process.exit(64);
+		}
 		const uiPort = process.env.DSI_PORT ?? (withDev ? '5175' : '5174');
-		startDoorGated('telegram', uiPort, (up) => startTelegramBot({ uiPort, pageUp: up, only: tg.only }));
-	}
-	// ADR-0107 D2/D3: same contract for the WhatsApp face — it follows the page.
-	if (wa.flag) {
-		const uiPort = process.env.DSI_PORT ?? (withDev ? '5175' : '5174');
-		startDoorGated('whatsapp', uiPort, (up) => startWhatsAppBots({ uiPort, pageUp: up, only: wa.only }));
-	}
-	// Same browser-follows-the-UI contract as the pair (runSyncedPair): open
-	// the default browser at the serving port — --dev's Vite server takes
-	// 5175, the built server 5174; PORT/HOST overrides apply.
-	openBrowser(`http://${process.env.HOST ?? '127.0.0.1'}:${process.env.DSI_PORT ?? (withDev ? '5175' : '5174')}/`);
+		const host = process.env.HOST ?? '127.0.0.1';
+		await preflightPort(uiPort, 'DSI page', 'use DSI_SLOT=2 or DSI_PORT=<n> to run beside another floor');
+		if (tg.flag) ensureTelegramBot();
+		if (wa.flag) ensureWhatsAppBot();
+		ensureDsiConfig();
+		ensureDsiToken();
+		runSkillsMirror();
+		console.log(`dsi web: serving http://${host}:${uiPort} → DSH host ${target.baseUrl} (auth: ${target.authSource})`);
+		const serverOpts = { authToken: target.authToken, hostOwnership: 'attached' };
+		const child = withDev ? startDsiDevServer(uiPort, target.baseUrl, 'pair', [], serverOpts) : startDsiServer(uiPort, target.baseUrl, serverOpts);
+		// ADR-0093 D7 (--tg) / ADR-0119 D5: gated door follows the page, failing fast on HTTP 401.
+		if (tg.flag) startDoorGated('telegram', uiPort, (up) => startTelegramBot({ uiPort, pageUp: up, only: tg.only }), { dshBase: target.baseUrl, failFastOnAuth: true, prefix: 'dsi web' });
+		// ADR-0107 D2/D3 / ADR-0119 D5: WhatsApp face follows the page the same way.
+		if (wa.flag) startDoorGated('whatsapp', uiPort, (up) => startWhatsAppBots({ uiPort, pageUp: up, only: wa.only }), { dshBase: target.baseUrl, failFastOnAuth: true, prefix: 'dsi web' });
+		// Same browser-follows-the-UI contract as the pair (runSyncedPair): open
+		// the default browser at the serving port — --dev's Vite server takes
+		// 5175, the built server 5174; PORT/HOST overrides apply.
+		openBrowser(`http://${host}:${uiPort}/`);
 
-	for (const signal of ['SIGINT', 'SIGTERM']) {
-		process.on(signal, () => {
-			child.kill(signal);
+		for (const signal of ['SIGINT', 'SIGTERM']) {
+			process.on(signal, () => {
+				child.kill(signal);
+			});
+		}
+		child.on('exit', (code, signal) => {
+			process.exit(signal ? 1 : doorRefused ? 70 : (code ?? 1)); // ADR-0111 D5: a refused door makes the floor's exit code 70
 		});
-	}
-	child.on('exit', (code, signal) => {
-		process.exit(signal ? 1 : doorRefused ? 70 : (code ?? 1)); // ADR-0111 D5: a refused door makes the floor's exit code 70
-	});
+	})();
 }

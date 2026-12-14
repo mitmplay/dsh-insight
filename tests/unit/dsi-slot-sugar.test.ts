@@ -70,7 +70,7 @@ describe('launcher wiring — DSI_SLOT in both branches (ADR-0094 D1)', () => {
 		expect(sugarAt).toBeGreaterThan(syncBranch.indexOf('parseDevArg(restNoMcp)')); // the mode decides 5k74 vs 5k75
 		expect(sugarAt).toBeLessThan(syncBranch.indexOf('runSyncedPair('));
 		const webBranch = src.slice(src.indexOf("if (command === 'web')"));
-		expect(webBranch.indexOf("if (!applySlotSugar(withDev ? 'pair' : 'build')) process.exit(64)")).toBeLessThan(webBranch.indexOf('startDsiServer()'));
+		expect(webBranch.indexOf("if (!applySlotSugar(withDev ? 'pair' : 'build')) process.exit(64)")).toBeLessThan(webBranch.indexOf('startDsiServer('));
 		expect(webBranch.indexOf("arg !== '--tg'")).toBeGreaterThan(-1);
 		expect(src).toMatch(/DSI_SLOT=<k>\s+one digit for the whole floor/);
 	});
@@ -81,4 +81,3 @@ describe('launcher wiring — DSI_SLOT in both branches (ADR-0094 D1)', () => {
 		expect(r.stderr).toContain('DSI_SLOT=0');
 	});
 });
-

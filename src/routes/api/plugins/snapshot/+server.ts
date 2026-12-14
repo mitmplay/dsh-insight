@@ -7,9 +7,12 @@ import { json } from '@sveltejs/kit';
 
 import { getRackEngine } from '$lib/server/plugins/engine';
 import { fetchRackStars } from '$lib/server/plugins/stars';
+import { requireOwnedHost } from '$lib/server/host-ownership';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async () => {
+	const denied = requireOwnedHost('Plugin snapshot');
+	if (denied) return denied;
 	try {
 		const engine = getRackEngine();
 		const { present } = await engine.snapshotStatus();

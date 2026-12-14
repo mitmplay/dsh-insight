@@ -315,6 +315,14 @@ describe('startWhatsAppBots — paired bots, the first run, the one-pair rule (A
 		expect(lines[0]).toMatch(/name must match/);
 	});
 
+	it('reads env.DSI_CONFIG_PATH when settingsPath is omitted', () => {
+		const cfg = settingsWith(LIST);
+		const f = fakeSh('/usr/local/bin/dsi-whatsapp');
+		const r = startWhatsAppBots({ uiPort: '5174', env: { DSI_CONFIG_PATH: cfg }, sh: f.sh, log: () => {} });
+		expect(r).toEqual({ verdicts: [{ bot: 'sales', verdict: 'started' }, { bot: 'support', verdict: 'started' }] });
+		expect(f.ons().map((c) => c.args[1])).toEqual(["dsi-whatsapp on --bot 'sales'", "dsi-whatsapp on --bot 'support'"]);
+	});
+
 	it('the face names no settings key, writes no file, and shells out only by name', () => {
 		expect(doorSrc).not.toContain('allowJids');
 		expect(doorSrc).not.toContain('allowGroups');
@@ -351,7 +359,7 @@ describe('launcher wiring — --wa / --wa=<name> in both branches (ADR-0107 D2/D
 		const webBranch = src.slice(src.indexOf("if (command === 'web')"));
 		expect(webBranch).toContain('const wa = parseWa(rest)');
 		expect(webBranch).toContain("arg !== '--wa' && !arg.startsWith('--wa=')");
-		expect(webBranch.indexOf('if (wa.flag) ensureWhatsAppBot()')).toBeLessThan(webBranch.indexOf('startDsiServer()'));
+		expect(webBranch.indexOf('if (wa.flag) ensureWhatsAppBot()')).toBeLessThan(webBranch.indexOf('startDsiServer('));
 		expect(webBranch).toContain('startWhatsAppBots({ uiPort, pageUp: up, only: wa.only })');
 	});
 

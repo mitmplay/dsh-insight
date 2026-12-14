@@ -60,7 +60,9 @@ const serverOnlyTestFiles = [
 	'tests/unit/server/session-directory-birth.test.ts',
 	// The Pairing Screen (ADR-0117) W1: in-memory pair registry + guarded /api/dsh/whatsapp/pair route.
 	'tests/unit/whatsapp-pair-registry.test.ts',
-	'tests/unit/api-whatsapp-pair.test.ts'
+	'tests/unit/api-whatsapp-pair.test.ts',
+	// The Split Floor (ADR-0119) W2: attached-mode host-ownership route fence.
+	'tests/unit/host-ownership-routes.test.ts'
 ];
 
 // Vitest 4 inline test.projects entries do NOT inherit the root vite

@@ -12,6 +12,7 @@ import {
 	SettingsHomeRefusal,
 	isSettingsHome
 } from '$lib/server/settings-home.js';
+import { requireOwnedHost } from '$lib/server/host-ownership';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async ({ request }) => {
@@ -23,6 +24,10 @@ export const POST: RequestHandler = async ({ request }) => {
 	}
 	if (!isSettingsHome(body.home)) {
 		return json({ ok: false, error: { code: 'bad-home', message: 'home must be dsi or dsh' } }, { status: 400 });
+	}
+	if (body.home === 'dsh') {
+		const denied = requireOwnedHost('DSH settings write');
+		if (denied) return denied;
 	}
 	if (typeof body.path !== 'string' || body.path.length === 0) {
 		return json({ ok: false, error: { code: 'bad-path', message: 'path is required' } }, { status: 400 });

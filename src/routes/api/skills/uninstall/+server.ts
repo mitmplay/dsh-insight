@@ -7,9 +7,12 @@ import { json } from '@sveltejs/kit';
 
 import { getEngine } from '$lib/server/skills/engine';
 import { EngineFailedError, EngineMissingError } from '$lib/server/skills/types';
+import { requireOwnedHost } from '$lib/server/host-ownership';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async ({ request }) => {
+	const denied = requireOwnedHost('Skill uninstall');
+	if (denied) return denied;
 	let ids: unknown;
 	try {
 		ids = (await request.json()).ids;

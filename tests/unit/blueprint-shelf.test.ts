@@ -455,7 +455,7 @@ describe('ensureBlueprints — installs only what the plan says, never throws', 
 	});
 });
 
-type Verdict = { ok: boolean; missing: string[]; advisoryMissing: string[]; unreachable: string | null; presets: string[] };
+type Verdict = { ok: boolean; missing: string[]; advisoryMissing: string[]; unreachable: string | null; presets: string[]; authRejected: boolean };
 const json = (body: unknown, status = 200) =>
 	(async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch;
 const ALL = [{ id: 'standard' }, { id: 'bot-std' }, { id: 'bot-ops' }, { id: 'bot-coder' }];
@@ -528,5 +528,66 @@ describe('blueprintsReady / waitForBlueprints — the page\'s own route decides'
 		expect(verdict.ok).toBe(false);
 		expect(verdict.unreachable).toBe('GET /api/dsh/presets answered HTTP 503');
 	});
-});
 
+	it('503 JSON with HTTP 401 in error.message sets authRejected: true and a clear auth verdict', async () => {
+		const verdict = await blueprintsReady(
+			5175,
+			json({ ok: false, error: { code: 'dsh/unavailable', message: 'DSH connection failed: HTTP 401 Unauthorized' } }, 503),
+			manifest
+		);
+		expect(verdict.ok).toBe(false);
+		expect(verdict.authRejected).toBe(true);
+		expect(verdict.unreachable).toBe('DSH host rejected authentication (HTTP 401)');
+	});
+
+	it('503 JSON without HTTP 401 and plain-text 503 keep authRejected: false and byte-identical unreachable message', async () => {
+		const jsonBusy = await blueprintsReady(
+			5175,
+			json({ ok: false, error: { code: 'dsh/unavailable', message: 'upstream not connected yet' } }, 503),
+			manifest
+		);
+		expect(jsonBusy.ok).toBe(false);
+		expect(jsonBusy.authRejected).toBe(false);
+		expect(jsonBusy.unreachable).toBe('GET /api/dsh/presets answered HTTP 503');
+
+		const textBusy = await blueprintsReady(
+			5175,
+			(async () => new Response('service unavailable', { status: 503 })) as unknown as typeof fetch,
+			manifest
+		);
+		expect(textBusy.ok).toBe(false);
+		expect(textBusy.authRejected).toBe(false);
+		expect(textBusy.unreachable).toBe('GET /api/dsh/presets answered HTTP 503');
+	});
+
+	it('waitForBlueprints with failFastOnAuth: true stops after 2 calls (initial + 1 retry) on 401, while failFastOnAuth: false keeps polling', async () => {
+		let fastCalls = 0;
+		const always401 = (async () => {
+			fastCalls += 1;
+			return new Response(
+				JSON.stringify({ ok: false, error: { code: 'dsh/unavailable', message: 'HTTP 401 rejected' } }),
+				{ status: 503, headers: { 'content-type': 'application/json' } }
+			);
+		}) as unknown as typeof fetch;
+		const fastVerdict = await waitForBlueprints(5175, { manifest, failFastOnAuth: true, budgetMs: 5_000, stepMs: 1, fetch: always401 });
+		expect(fastCalls).toBe(2);
+		expect(fastVerdict.ok).toBe(false);
+		expect(fastVerdict.authRejected).toBe(true);
+		expect(fastVerdict.unreachable).toBe('DSH host rejected authentication (HTTP 401)');
+
+		let recoverCalls = 0;
+		const recovering = (async () => {
+			recoverCalls += 1;
+			if (recoverCalls <= 3) {
+				return new Response(
+					JSON.stringify({ ok: false, error: { code: 'dsh/unavailable', message: 'HTTP 401 still syncing' } }),
+					{ status: 503, headers: { 'content-type': 'application/json' } }
+				);
+			}
+			return new Response(JSON.stringify({ ok: true, presets: ALL }), { status: 200, headers: { 'content-type': 'application/json' } });
+		}) as unknown as typeof fetch;
+		const recovered = await waitForBlueprints(5175, { manifest, failFastOnAuth: false, budgetMs: 5_000, stepMs: 1, fetch: recovering });
+		expect(recoverCalls).toBe(4);
+		expect(recovered).toMatchObject({ ok: true, unreachable: null, authRejected: false });
+	});
+});

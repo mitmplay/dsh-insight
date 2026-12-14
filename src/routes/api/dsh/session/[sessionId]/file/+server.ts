@@ -11,7 +11,7 @@
  * only ever land under <workspace>/.telegram-inbox/<ts>/<name>.
  */
 
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
 import { json } from '@sveltejs/kit';
 import { getDshConnection } from '$lib/server/dsh-connection';
@@ -26,6 +26,9 @@ import type { RequestHandler } from './$types';
 const TELEGRAM_INBOX_DIR = '.telegram-inbox';
 
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+const WORKSPACE_NOT_LOCAL_CODES = new Set(['EACCES', 'EROFS', 'ENOENT', 'EPERM']);
+const WORKSPACE_NOT_LOCAL_MSG =
+	'session workspace is not accessible on the DSI host — non-image file uploads need a local or shared workspace path (images still work over RPC)';
 
 function bad(code: string, message: string, status = 400): Response {
 	return json({ ok: false, error: { code, message } }, { status });
@@ -85,6 +88,9 @@ export const POST: RequestHandler = async ({ params, request }) => {
 	if (typeof workspace !== 'string' || !isAbsolute(workspace)) {
 		return bad('no-workspace', 'session ' + sessionId + ' has no workspace', 409);
 	}
+	if (!existsSync(workspace)) {
+		return bad('workspace-not-local', WORKSPACE_NOT_LOCAL_MSG, 422);
+	}
 
 	const inboxRoot = join(workspace, TELEGRAM_INBOX_DIR);
 	const dir = join(inboxRoot, inboxStamp());
@@ -93,7 +99,15 @@ export const POST: RequestHandler = async ({ params, request }) => {
 	if (!target.startsWith(inboxRoot + sep)) {
 		return bad('bad-name', 'refusing to write outside the inbox');
 	}
-	mkdirSync(dir, { recursive: true });
-	writeFileSync(target, Buffer.from(rec.data, 'base64'));
+	try {
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(target, Buffer.from(rec.data, 'base64'));
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException)?.code;
+		if (code && WORKSPACE_NOT_LOCAL_CODES.has(code)) {
+			return bad('workspace-not-local', WORKSPACE_NOT_LOCAL_MSG, 422);
+		}
+		throw err;
+	}
 	return json({ ok: true, path: target });
 };

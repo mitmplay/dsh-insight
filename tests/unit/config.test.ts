@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
 	DSH_DEFAULT_BASE_URL,
 	DSI_DEV_PORT,
@@ -15,15 +15,38 @@ import {
 } from '$lib/config';
 
 describe('config', () => {
+	afterEach(() => {
+		delete process.env.DSH_BASE_URL;
+		delete process.env.DSH_PORT;
+	});
+
 	it('defaults DSH base URL to the loopback host', () => {
 		delete process.env.DSH_BASE_URL;
-	expect(dshBaseUrl()).toBe('http://127.0.0.1:3180');
+		delete process.env.DSH_PORT;
+		expect(dshBaseUrl()).toBe('http://127.0.0.1:3180');
 	});
 
 	it('DSH_BASE_URL env overrides the default', () => {
 		process.env.DSH_BASE_URL = 'http://localhost:3081';
 		expect(dshBaseUrl()).toBe('http://localhost:3081');
-		delete process.env.DSH_BASE_URL;
+	});
+
+	it('DSH_PORT env builds a loopback DSH base URL when DSH_BASE_URL is unset', () => {
+		process.env.DSH_PORT = '3080';
+		expect(dshBaseUrl()).toBe('http://127.0.0.1:3080');
+	});
+
+	it('DSH_BASE_URL beats DSH_PORT when both are set', () => {
+		process.env.DSH_BASE_URL = 'http://host.internal:3180';
+		process.env.DSH_PORT = '3080';
+		expect(dshBaseUrl()).toBe('http://host.internal:3180');
+	});
+
+	it('falls back to DSH_DEFAULT_BASE_URL on invalid DSH_PORT values', () => {
+		for (const bad of ['0', '65536', 'abc', '-1', '3080.5']) {
+			process.env.DSH_PORT = bad;
+			expect(dshBaseUrl()).toBe(DSH_DEFAULT_BASE_URL);
+		}
 	});
 
 	it('exposes the dev port as a constant', () => {

@@ -8,10 +8,11 @@
  * it reveals nothing but the floor's own mode.
  */
 import { json } from '@sveltejs/kit';
+import { hostOwnership } from '$lib/server/host-ownership';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async () => {
 	const dev = process.env.DSI_DEV === '1';
 	const mode = dev ? (process.env.DSI_DEV_MODE ?? 'dev') : 'build';
-	return json({ dev, mode });
+	return json({ dev, mode, hostOwnership: hostOwnership() });
 };

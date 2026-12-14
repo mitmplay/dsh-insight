@@ -12,6 +12,7 @@ import { json } from '@sveltejs/kit';
 import { getRackEngine } from '$lib/server/plugins/engine';
 import { RackEngineFailedError, RackEngineMissingError } from '$lib/server/plugins/types';
 import { spawnRestartChain } from '$lib/server/plugins/restart-chain';
+import { requireOwnedHost } from '$lib/server/host-ownership';
 import type { RequestHandler } from './$types';
 
 /** Single-flight (the shelf's reload precedent): a second concurrent apply
@@ -19,6 +20,8 @@ import type { RequestHandler } from './$types';
 let inFlight = false;
 
 export const POST: RequestHandler = async ({ request }) => {
+	const denied = requireOwnedHost('Plugin apply');
+	if (denied) return denied;
 	let body: { action?: unknown; targets?: unknown };
 	try {
 		body = await request.json();

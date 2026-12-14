@@ -57,9 +57,14 @@ Every flag means the same thing on any command that accepts it:
 
 | Argument | What it does |
 |---|---|
-| `dsh` | starts **DSH** (`dsh web`) and **DSI** together as one pair, ensuring the sealed bot blueprints before any bot door opens |
-| `--sync` | copies the DSH token into DSI's config — **one window, one Ctrl-C stops both** |
-| `--zai` | **optional.** Bootstraps the GLM (Z.AI) provider into the harness settings (`~/.dsh/settings.yaml`). **No GLM account? Leave it off** — DSI uses whatever provider your harness already has |
+| `dsh` | **Together (one machine):** with `--sync`, starts **DSH** (`dsh web`) and **DSI** side by side as one pair, ensuring the sealed bot blueprints before any bot door opens |
+| `dsh --blueprints [--zai] [--ov]` | **Provision Brain (DSH machine only):** one-shot setup that installs the sealed bot blueprints (and optional `--zai` / `--ov`) into `~/.dsh` and exits — no DSH spawn, no DSI server, no browser bootstrap |
+| `web` | **Attach Face (DSI machine only):** serves DSI (plus optional `--tg`/`--wa`) against an already-running DSH over HTTP. Never touches `~/.dsh`, fences local DSH settings/plugins/skill-install/restart routes (`409 host-not-owned`), and keeps any `--token` in memory |
+| `--sync` | with `dsh`, copies the DSH token into `~/.dsi/settings.yaml` and serves host + page together — **one window, one Ctrl-C stops both** |
+| `--port <n>` | on `dsh --sync`, forwards the host port to `dsh web`; on `web`, dials `http://127.0.0.1:<n>` (cannot be combined with `--dsh-url`) |
+| `--dsh-url <url>` | on `web`, dials any `http://` or `https://` DSH host (e.g. `http://host.internal:3180/?token=<tok>`) — strips `?token=` into in-memory auth automatically |
+| `--token <token>` | on `dsh --token`, saves `dsh.authToken` in `~/.dsi/settings.yaml`; on `web`, passes the launch token in memory only without modifying `~/.dsi/settings.yaml` |
+| `--zai` | **optional (Brain machine: `dsh --sync` or `dsh --blueprints`).** Bootstraps the GLM (Z.AI) provider into `~/.dsh/profiles/<profile>/cordis.patch.yml`. Refused on `dsi web` (exit `64`) so an attached Face never mutates the wrong machine's `~/.dsh`. **No GLM account? Leave it off** |
 | `--tg[=<name>]` | **optional, needs a one-time setup.** Installs the Telegram bot package (`@deepseek-insight/telegram-bot`, once) and starts every bot declared under `telegram.bots[]` in `~/.dsi/settings.yaml` once the page is up — or just `<name>`. Invalid settings → one warning and the floor boots without the bot |
 | `--wa[=<name>]` | **optional, needs a one-time scan.** Installs the WhatsApp bot package (`@deepseek-insight/whatsapp-bot`, once) and starts every bot declared under `whatsapp.bots[]` in `~/.dsi/settings.yaml` once the page is up — or just `<name>`. A bot that is not paired yet is paired for you, **one per run**: opens DSI's live `/pair?bot=<name>` QR page in your browser on desktop hosts (or prints a copy-paste URL hint on SSH/OrbStack/headless VMs) alongside the fallback log path. Invalid settings → one warning and the floor boots without the bot |
 | `DSI_SLOT=2` *(env)* | a second floor on this machine with one digit — fills the page, host, browser-brain and bot ports from the slot table. See *Ports* below |
@@ -243,6 +248,14 @@ Skills ship with DSI and are ready in your desk sessions (and linked selectively
 
 # Ports & the browser brain, in plain words
 
+**The KISS boundary (Brain vs Face, ADR-0119):** **each machine owns its own folder; across machines, they speak HTTP only.**
+
+- **Brain (DSH)** owns `~/.dsh` — plugins, providers (`--zai`), blueprints, sessions, and agent workspaces.
+- **Face (DSI)** owns `~/.dsi` — UI settings, prompts, `dsitoken`, and Telegram/WhatsApp bots (`/pair`).
+- **Together (`dsi dsh --sync`):** one machine runs Brain + Face side by side, so every local management route works.
+- **Provision Brain (`dsi dsh --blueprints [--zai] [--ov]`):** run once on a standalone or VM DSH machine to install the sealed bot blueprints into `~/.dsh` without starting DSI, DSH, or Chromium.
+- **Attach Face (`dsi web`):** connects a DSI page (+ optional `--tg`/`--wa`) to an already-running DSH anywhere over HTTP. Because `dsi web` does not own the DSH machine, it never touches `~/.dsh`, never overwrites `~/.dsi/settings.yaml`'s `dsh.authToken`, and fences local DSH settings, plugins, skill installs, and host restarts (`409 host-not-owned`).
+
 **One floor = three things that talk to each other:** the **DSI page** you watch, the **DSH host** (the harness brain behind it), and the **glass brain** (the helper that lets an agent click and type in a browser). Each has its own port. On one machine they follow the **slot table** (ADR-0089 D1) — the digit *k* in the middle of each port IS the floor number:
 
 | Floor | DSH host | DSI page (build / dev) | Glass brain |
@@ -256,25 +269,69 @@ Skills ship with DSI and are ready in your desk sessions (and linked selectively
 
 | Your situation | What you run | What it gives you |
 |---|---|---|
-| **One big, trusted machine** — just me, everything local | `DSI_SLOT=2 npx -y @deepseek-insight/dsi@latest dsh --sync --zai --tg` | a second, fully independent floor (own host, own page, own brain, own Telegram bot) beside a live one — nothing on the other floor is touched. `DSI_SLOT` fills all three ports from one digit so they cannot disagree |
-| **Two pages, one brain** — I want two windows but one harness (less memory, one set of plugins) | `DSI_SLOT=2 DSH_PORT=3180 npx … dsh --sync` | the second page dials the FIRST floor's host. You set `DSH_PORT` on purpose — the slot pattern is broken *legally*, the launcher never argues |
-| **Paranoia: the host is not trusted** — agents run code I did not read | DSI/DSH inside a VM (OrbStack…), the glass brain on the Mac: `DSI_PORT=5171 DSH_PORT=3081 GLASS_BRAIN_URL=http://host.internal:9515/sse npx … dsh --sync` (inside the VM) | the harness is sandboxed; the visible browser window is born where your screen is. Only the host display can show a headed glass, so the brain stays on the Mac |
+| **One big, trusted machine** — just me, everything local | `DSI_SLOT=2 npx -y @deepseek-insight/dsi@latest dsh --sync --zai --tg --wa` | a second, fully independent floor (own host, own page, own brain, own bots) beside a live one — nothing on the other floor is touched. `DSI_SLOT` fills all three ports from one digit so they cannot disagree |
+| **Two pages, one brain** — I want two windows (or a separate `--wa` desk) sharing one live harness | `DSI_SLOT=2 DSH_PORT=3180 npx -y @deepseek-insight/dsi@latest web --wa` | attaches a second DSI Face on `:5274` to DSI-1's live `:3180` host over HTTP without colliding on port `3180` or mutating `~/.dsh` |
+| **Split A: Brain in OrbStack VM, Face + `--wa` on Host Mac** — agents stay sandboxed in the VM while your browser and WhatsApp live on the Mac | VM: `dsi dsh --blueprints` (once), then `npx @deepseek-ai/dsh@0.3.0-rc.1 web` (`:3080` auto-forwards); Mac: `DSH_PORT=3080 DSI_AUTH_TOKEN=<tok> npx -y @deepseek-insight/dsi@latest web --wa` | agents run inside the VM sandbox; desktop Chrome, `/pair` QR, and WhatsApp pairings stay on your Mac (add `DSI_SLOT=2` beside a live host DSI-1) |
+| **Split B: Brain on Host Mac, Face + `--wa` in OrbStack VM** — keep the main harness on the Mac while a VM runs a disposable Face | Mac: `dsh web --trusted-host host.internal`; VM: `DSH_BASE_URL=http://host.internal:3180 DSI_AUTH_TOKEN=<tok> npx -y @deepseek-insight/dsi@latest web --wa` | same clean HTTP-only boundary in reverse — the VM Face talks to the Mac Brain over `host.internal` and never touches the VM's `~/.dsh` |
+| **Paranoia: the host is not trusted** — whole floor inside a VM, glass brain on the Mac | DSI/DSH inside a VM (OrbStack…), the glass brain on the Mac: `DSI_PORT=5171 DSH_PORT=3081 GLASS_BRAIN_URL=http://host.internal:9515/sse npx … dsh --sync` (inside the VM) | the harness is sandboxed; the visible browser window is born where your screen is. Only the host display can show a headed glass, so the brain stays on the Mac |
 | **Paranoia + little RAM** — a VM per floor, but one browser helper for all of them | each VM floor sets its own `DSI_PORT`/`DSH_PORT` and the **same** `GLASS_BRAIN_URL` | every floor boots its own host in its sandbox; they share one brain on the Mac (one Chromium instead of *n*) |
 
 </details>
 
 **The rule underneath (stamp-first boot, ADR-0089 D2):** a floor writes its own addresses (`DSI_UI`, `GLASS_BRAIN_URL`) into every session it spawns. Drivers and agents — and the Telegram and WhatsApp bots — follow that **stamp**, never a guessed port. That is why a legal break of the pattern (a shared host, a brain on another machine) simply works: the stamp carries the truth.
 
+### DSI-1 — the defaults, nothing to type
 ```bash
-# DSI-1 — the defaults, nothing to type
-npx -y @deepseek-insight/dsi@latest dsh --sync --zai --tg
-# DSI-2 — one digit does it: page 5274 · host 3280 · brain 19515 · bot on 4290
-DSI_SLOT=2 npx -y @deepseek-insight/dsi@latest dsh --sync --zai --tg
-# DSI-2 sharing DSI-1's harness — you name the host, the page still follows the slot
-DSI_SLOT=2 DSH_PORT=3180 npx -y @deepseek-insight/dsi@latest dsh --sync --zai
-# the long spelling of DSI-2 (what DSI_SLOT=2 fills in for you)
-DSI_PORT=5275 DSH_PORT=3280 GLASS_PORT=19515 npx -y @deepseek-insight/dsi@latest dsh --sync --zai
+npx -y @deepseek-insight/dsi@latest dsh --sync --zai --tg --wa
 ```
+### DSI-2 — one digit does it: page 5274 · host 3280 · brain 19515 · bot on 4290
+```bash
+DSI_SLOT=2 npx -y @deepseek-insight/dsi@latest dsh --sync --zai --tg --wa
+```
+### DSI-2 sharing DSI-1's harness — attach a second Face with `dsi web` (no second host spawned)
+```bash
+DSI_SLOT=2 DSH_PORT=3180 npx -y @deepseek-insight/dsi@latest web --wa
+```
+### the long spelling of DSI-2 (what `DSI_SLOT=2` fills in for you — build page `5274`; `--dev` uses `5275`)
+```bash
+DSI_PORT=5274 DSH_PORT=3280 GLASS_PORT=19515 npx -y @deepseek-insight/dsi@latest dsh --sync --zai
+```
+
+<details>
+<summary><strong>Split floors: VM Brain ↔ Host Face (both directions)</strong></summary>
+
+#### Split A — DSH in OrbStack VM (`:3080`), DSI + `--wa` on Host Mac
+```bash
+# 1. Once inside the VM (installs sealed bot blueprints into the VM's ~/.dsh; drop DSH_VERSION for the pinned default)
+DSH_VERSION=0.3.0-rc.1 npx -y @deepseek-insight/dsi@latest dsh --blueprints
+
+# 2. Inside the VM — starts DSH on :3080 (OrbStack auto-forwards :3080 to the Mac) and prints http://127.0.0.1:3080/?token=<TOK>
+npx @deepseek-ai/dsh@0.3.0-rc.1 web
+
+# 3. On the Host Mac — attaches DSI + WhatsApp to the VM without touching host ~/.dsh or ~/.dsi/settings.yaml
+#    (Add DSI_SLOT=2 if host DSI-1 is already running on :5174)
+DSI_SLOT=2 DSH_PORT=3080 DSI_AUTH_TOKEN=<TOK> npx -y @deepseek-insight/dsi@latest web --wa
+#    Or paste the launch URL directly (token stays in memory):
+DSI_SLOT=2 npx -y @deepseek-insight/dsi@latest web --dsh-url 'http://127.0.0.1:3080/?token=<TOK>' --wa
+```
+
+#### Split B — DSH on Host Mac (`:3180`), DSI + `--wa` in OrbStack VM
+```bash
+# 1. On the Host Mac — allow the VM's host.internal authority (ensure blueprints are installed once with dsi dsh --blueprints or dsi dsh --sync)
+dsh web --port 3180 --trusted-host host.internal
+
+# 2. Inside the OrbStack VM — attach the Face to the Host Mac over HTTP
+DSH_BASE_URL=http://host.internal:3180 DSI_AUTH_TOKEN=<TOK> npx -y @deepseek-insight/dsi@latest web --wa
+#    Or paste the URL directly:
+npx -y @deepseek-insight/dsi@latest web --dsh-url 'http://host.internal:3180/?token=<TOK>' --wa
+```
+
+**What stays where on a split floor:**
+- **Brain machine (`~/.dsh`):** DSH settings (`/dshsettings`), Plugin Rack (`/dsi-plugins`), skill installs/uninstalls, and host restarts belong to the Brain machine — an attached `dsi web` refuses them cleanly with `409 host-not-owned` so a click on one machine never edits or bounces the other.
+- **Face machine (`~/.dsi`):** DSI UI settings (`/dsi-settings`), saved prompts, `dsitoken`, Telegram/WhatsApp bots, and live `/pair` QR screens stay local to the Face machine.
+- **Files & documents across machines:** chat text and inline photos travel over DSH RPC on every workspace path. Non-image document uploads (`POST /api/dsh/session/[id]/file`) write into `<workspace>/.telegram-inbox/` on the Face machine, so they work seamlessly on local or OrbStack-shared paths (`/Users/...`) and return an honest `422 workspace-not-local` on VM-private paths (`/home/...`).
+
+</details>
 
 A bare `dsh web` boot (no floor launcher) writes no stamp: that session's glass drivers die loud naming `DSI_UI` and the fix — launch through a floor, or `export DSI_UI=http://127.0.0.1:<floor-ui-port>` yourself. Full ledger: `dev/kb/open-ports/` Port Ledger KB.
 <details>
@@ -284,7 +341,9 @@ A bare `dsh web` boot (no floor launcher) writes no stamp: that session's glass 
 |---|---|---|---|
 | **The whole floor** | *(DSI-1)* | `DSI_SLOT=<k>` (1–9) | one digit for a floor on this machine: fills the three ports below from the slot table. Anything you set yourself wins (ADR-0094 D1) |
 | DSI page | `5174` *(DSI-1 build; dev pair 5175)* | `DSI_PORT=<n>` env var | the page you open in the browser — slot pair 5k74/5k75. Telegram (`--tg`) and WhatsApp (`--wa`) bots follow this port automatically |
-| DSH host | `3180` *(DSI-1)* | `--port <n>` or `DSH_PORT=<n>` env var (flag wins) | the harness brain of the floor — slot host 3k80. Point it at ANOTHER floor's host to share that harness |
+| DSH host (port) | `3180` *(DSI-1)* | `--port <n>` or `DSH_PORT=<n>` env var (flag wins) | loopback harness port — slot host `3k80`. On `dsi dsh --sync` it moves the spawned host; on `dsi web` (and direct server runs) it dials `http://127.0.0.1:<n>` |
+| DSH host (full URL) | *(computed from `DSH_PORT`)* | `--dsh-url <url>` or `DSH_BASE_URL=<url>` (flag wins; both beat `DSH_PORT` / `DSI_SLOT`) | full `http://` or `https://` address of a DSH host on another machine (e.g. `http://host.internal:3180`). Strips `?token=` into in-memory auth on `dsi web` |
+| DSH launch token | *(from `~/.dsi/settings.yaml`)* | `--token <tok>` (on `dsi web`), URL `?token=`, or `DSI_AUTH_TOKEN=<tok>` env var | in-memory auth secret for one DSI server process — overrides `dsh.authToken` without modifying `~/.dsi/settings.yaml` |
 | Browser brain | `9515` | `GLASS_PORT=<n>` env var, or a full `GLASS_BRAIN_URL=<url>` when the brain lives on another machine | the MCP endpoint agents use to drive the glass browser |
 | Glass chassis | *(this machine)* | `GLASS_CHASSIS_URL=<url>` env var | where Shift+click births its visible window — unset means right here |
 

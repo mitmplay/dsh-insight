@@ -291,6 +291,14 @@ describe('startTelegramBot — every declared bot by name, the floor stamp as up
 		expect(loop.indexOf('DOOR_NAME_RE.test(name)')).toBeLessThan(loop.indexOf("sh(['-c', \"dsi-telegram on --bot '"));
 	});
 
+	it('(k) reads env.DSI_CONFIG_PATH when settingsPath is omitted', () => {
+		const cfg = settingsWith(GOOD);
+		const f = fakeSh('/usr/local/bin/dsi-telegram');
+		const r = startTelegramBot({ uiPort: '5174', env: { DSI_CONFIG_PATH: cfg }, sh: f.sh, log: () => {} });
+		expect(r).toEqual({ verdicts: [{ bot: 'relaywizard-bot', verdict: 'started' }, { bot: 'whezagl-bot', verdict: 'started' }] });
+		expect(f.ons().map((c) => c.args[1])).toEqual(["dsi-telegram on --bot 'relaywizard-bot'", "dsi-telegram on --bot 'whezagl-bot'"]);
+	});
+
 	it('(i) BC-4 — the module names no settings key and no bare command', () => {
 		expect(doorSrc).not.toContain('botToken');
 		expect(doorSrc).not.toContain('allowUserIds');
@@ -327,7 +335,7 @@ describe('launcher wiring — --tg / --tg=<name> in both branches (ADR-0093 D7, 
 		const webBranch = src.slice(src.indexOf("if (command === 'web')"));
 		expect(webBranch).toContain('const tg = parseTg(rest)');
 		expect(webBranch).toContain("arg !== '--tg' && !arg.startsWith('--tg=')");
-		expect(webBranch.indexOf('if (tg.flag) ensureTelegramBot()')).toBeLessThan(webBranch.indexOf('startDsiServer()'));
+		expect(webBranch.indexOf('if (tg.flag) ensureTelegramBot()')).toBeLessThan(webBranch.indexOf('startDsiServer('));
 		expect(webBranch).toContain('startTelegramBot({ uiPort, pageUp: up, only: tg.only })');
 	});
 

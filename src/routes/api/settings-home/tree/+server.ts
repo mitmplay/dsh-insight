@@ -12,6 +12,7 @@ import {
 	SettingsHomeRefusal,
 	isSettingsHome
 } from '$lib/server/settings-home.js';
+import { requireOwnedHost } from '$lib/server/host-ownership';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ url }) => {
@@ -19,6 +20,10 @@ export const GET: RequestHandler = async ({ url }) => {
 	const rel = url.searchParams.get('path') ?? '';
 	if (!isSettingsHome(home)) {
 		return json({ ok: false, error: { code: 'bad-home', message: 'home must be dsi or dsh' } }, { status: 400 });
+	}
+	if (home === 'dsh') {
+		const denied = requireOwnedHost('DSH settings explorer');
+		if (denied) return denied;
 	}
 	try {
 		const { listSettingsHomeDir } = await import('$lib/server/settings-home.js');
