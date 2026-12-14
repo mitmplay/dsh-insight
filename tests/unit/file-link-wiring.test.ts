@@ -21,10 +21,10 @@ describe('workspaceFileExists gate (W2.2)', () => {
 		expect((fetchImpl as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toContain('path=src%2Flib');
 	});
 
-	it('root-level file probes the empty dir path', async () => {
+	it('root-level file probes path=. (ADR-0120 D3)', async () => {
 		const fetchImpl = treeResponder([{ name: 'README.md', type: 'file' }]);
 		await expect(workspaceFileExists('s1', 'README.md', fetchImpl)).resolves.toBe(true);
-		expect((fetchImpl as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toContain('path=');
+		expect((fetchImpl as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toContain('path=.');
 	});
 
 	it('basename absent → false', async () => {
@@ -132,6 +132,27 @@ describe('resolveFileLinkTarget probe order (Fullpath Bow D1)', () => {
 		expect((exists as ReturnType<typeof vi.fn>).mock.calls[1]?.[1]).toBe('notes/src/lib/card.svelte');
 		expect((exists as ReturnType<typeof vi.fn>).mock.calls[2]?.[1]).toBe('deepseek-insight/src/lib/card.svelte');
 		expect(listRoot).toHaveBeenCalledTimes(1); // the root is listed ONCE
+	});
+
+	it('deep fallback skipped when first segment is already a root dir (ADR-0120 D4)', async () => {
+		// Deleted worktree under an existing top-level repo folder: probing
+		// notes/deepseek-insight/... or deepseek-insight/deepseek-insight/... is pointless.
+		const exists = vi.fn(async () => false);
+		const listRoot = vi.fn(async () => ['deepseek-insight', 'notes']);
+		await expect(
+			resolveFileLinkTarget(
+				's1',
+				'deepseek-insight/.worktrees/the-split-floor/README.md',
+				'/Users/op/agentic-ai',
+				exists,
+				listRoot
+			)
+		).resolves.toBeNull();
+		expect(listRoot).toHaveBeenCalledTimes(1);
+		expect(exists).toHaveBeenCalledTimes(1);
+		expect((exists as ReturnType<typeof vi.fn>).mock.calls[0]?.[1]).toBe(
+			'deepseek-insight/.worktrees/the-split-floor/README.md'
+		);
 	});
 
 	it('deep fallback off by default: no listRoot → null after the classic candidates', async () => {

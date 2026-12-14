@@ -22,6 +22,10 @@ import { SvelteSet } from 'svelte/reactivity';
 import type { LineageFacts } from '$lib/services/lineage/lineage';
 import type { MoveFacts } from '$lib/services/lineage/lineage-move';
 import type { DsiPanelEntry, TerminalDeskMirror } from '$lib/types';
+import {
+	disposeFloorToast,
+	type FloorToastState
+} from '$lib/services/panels/floor-registry/toast.svelte';
 
 // ── Sibling hub (ADR-0022 R2): the public surface re-pointed, zero call-site changes ──
 //
@@ -32,6 +36,7 @@ export * from '$lib/services/panels/floor-registry/chrome';
 export * from '$lib/services/panels/floor-registry/grammar';
 export * from '$lib/services/panels/floor-registry/drag.svelte';
 export * from '$lib/services/panels/floor-registry/factories';
+export * from '$lib/services/panels/floor-registry/toast.svelte';
 
 export interface FloorRegistryDeps {
 	getLineageFacts(): LineageFacts;
@@ -86,7 +91,8 @@ export const st = $state({
 	>,
 	fileIntentSeq: 0,
 	drag: null as { startX: number; widths: number[]; shift: boolean } | null,
-	widthBadgeFading: false
+	widthBadgeFading: false,
+	toast: null as FloorToastState | null
 });
 
 /** Non-reactive gesture refs (drag start index, fade timer, badge ids) —
@@ -115,6 +121,7 @@ export function resetFloorState(): void {
 		clearTimeout(dragRefs.timer);
 		dragRefs.timer = null;
 	}
+	disposeFloorToast();
 }
 
 export const floor = {
@@ -153,6 +160,9 @@ export const floor = {
 	},
 	get loupePanel(): DsiPanelEntry | null {
 		return st.panels.find((p) => p.id === st.loupePanelId) ?? null;
+	},
+	get toast(): FloorToastState | null {
+		return st.toast;
 	}
 };
 

@@ -9,6 +9,7 @@ import { DshStubHost } from './dsh-stub';
 const STUB_PORT = 4590;
 const stubCtl = `http://127.0.0.1:${STUB_PORT}/__e2e/state`;
 const SID = 'e2e-flink-session';
+const MISSING_WORKTREE_PATH = 'deepseek-insight/.worktrees/the-split-floor/Completion-Notes.md';
 
 let stub: DshStubHost | undefined;
 
@@ -30,13 +31,29 @@ test.beforeAll(async () => {
 					ledger: [
 						{ event: { type: 'turn/start', seq: 100, time: 1787212000001, data: {} } },
 						{
-							event: {
-								type: 'assistant/message',
-								seq: 101,
-								time: 1787212000002,
-								data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'Open [plain.txt](notes/plain.txt) here.' }] } }
-							}
-						},
+								event: {
+									type: 'assistant/message',
+									seq: 101,
+									time: 1787212000002,
+									data: {
+										turn: 1,
+										step: 1,
+										message: {
+											content: [
+												{
+													type: 'text',
+													text: [
+														'Open [plain.txt](notes/plain.txt) here.',
+														`Deleted worktree: [Completion Notes.md](${MISSING_WORKTREE_PATH})`,
+														'Root file: [README.md](README.md)',
+														'Bare subfolder file: [bare plain.txt](plain.txt)'
+													].join('\n\n')
+												}
+											]
+										}
+									}
+								}
+							},
 						{ event: { type: 'turn/end', seq: 102, time: 1787212000003, data: {} } }
 					]
 				}
@@ -76,4 +93,70 @@ test('clicking a markdown file link opens the explorer file tab', async ({ page 
 	await expect(page.getByText('plain fixture line 1').first()).toBeVisible();
 	const body = await page.evaluate(() => document.body.textContent || '');
 	console.log('FLINK EVIDENCE:', JSON.stringify({ hasFixtureText: body.includes('plain fixture line 2'), hasIdeamd: body.includes('plain.txt') }));
+});
+
+test('clicking a deleted worktree file link shows missing-file toast and dismisses cleanly (ADR-0120)', async ({
+	page
+}) => {
+	test.setTimeout(45_000);
+	await page.goto(`/?sessionKey=${SID}`);
+	const link = page.locator(`a[href="${MISSING_WORKTREE_PATH}"]`).first();
+	await expect(link).toBeVisible();
+	// Wait for client hydration (MarkdownContent $effect attaches click handler + .flink-icon)
+	await expect(link.locator('.flink-icon')).toBeVisible();
+
+	const urlBefore = page.url();
+	const navStarted = page
+		.waitForURL('**/Completion-Notes.md**', { timeout: 1500 })
+		.then(() => true)
+		.catch(() => false);
+
+	await link.click();
+	const toast = page.getByTestId('floor-toast');
+	await expect(toast).toBeVisible();
+	await expect(page.getByTestId('floor-toast-message')).toHaveText(
+		'File not found — it may have been moved or deleted'
+	);
+	await expect(page.getByTestId('floor-toast-path')).toHaveText(MISSING_WORKTREE_PATH);
+	expect(await navStarted).toBe(false);
+	expect(page.url()).toBe(urlBefore);
+	await expect(page.getByTestId('workspace-explorer')).toHaveCount(0);
+
+	// Dismiss via close button
+	await page.getByTestId('floor-toast-dismiss').click();
+	await expect(toast).toHaveCount(0);
+
+	// Re-trigger and dismiss via Escape
+	await link.click();
+	await expect(toast).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(toast).toHaveCount(0);
+});
+
+test('clicking a root-level README.md link resolves via path=. with no toast (ADR-0120)', async ({ page }) => {
+	test.setTimeout(45_000);
+	await page.goto(`/?sessionKey=${SID}`);
+	const link = page.locator('a[href="README.md"]').first();
+	await expect(link).toBeVisible();
+	await expect(link.locator('.flink-icon')).toBeVisible();
+
+	await link.click();
+	await expect(page.getByTestId('workspace-file-tab-README.md')).toBeVisible();
+	await expect(page.getByText('Fixture text for the workspace explorer e2e.').first()).toBeVisible();
+	await expect(page.getByTestId('floor-toast')).toHaveCount(0);
+});
+
+test('clicking a bare subfolder link resolves via workspaceRootDirs (type=directory) with no toast (ADR-0120)', async ({
+	page
+}) => {
+	test.setTimeout(45_000);
+	await page.goto(`/?sessionKey=${SID}`);
+	const link = page.locator('a[href="plain.txt"]').first();
+	await expect(link).toBeVisible();
+	await expect(link.locator('.flink-icon')).toBeVisible();
+
+	await link.click();
+	await expect(page.getByTestId('workspace-file-tab-notes/plain.txt')).toBeVisible();
+	await expect(page.getByText('plain fixture line 1').first()).toBeVisible();
+	await expect(page.getByTestId('floor-toast')).toHaveCount(0);
 });

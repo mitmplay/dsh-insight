@@ -40,12 +40,20 @@ afterEach(() => {
 });
 
 describe('GET /api/dsh/workspace-tree (bugfix)', () => {
-	it('forwards {sessionId, path} — absent path lists the root as \'\'', async () => {
+	it('forwards {sessionId, path} — absent path normalizes to \'.\' (ADR-0120 D3)', async () => {
 		listWorkspaceDirectorySpy.mockResolvedValueOnce(LISTING);
 		const res = await get('?sessionId=s1');
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ ok: true, listing: LISTING });
-		expect(listWorkspaceDirectorySpy).toHaveBeenCalledExactlyOnceWith('s1', '');
+		expect(listWorkspaceDirectorySpy).toHaveBeenCalledExactlyOnceWith('s1', '.');
+	});
+
+	it('normalizes explicit empty path= to \'.\' (live DSH rejects empty path with 502)', async () => {
+		listWorkspaceDirectorySpy.mockResolvedValueOnce(LISTING);
+		const res = await get('?sessionId=s1&path=');
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ ok: true, listing: LISTING });
+		expect(listWorkspaceDirectorySpy).toHaveBeenCalledExactlyOnceWith('s1', '.');
 	});
 
 	it('forwards the nested relative path verbatim', async () => {
@@ -58,7 +66,7 @@ describe('GET /api/dsh/workspace-tree (bugfix)', () => {
 		listWorkspaceDirectorySpy.mockResolvedValueOnce(LISTING);
 		workspaceOwnerSessionIdSpy.mockResolvedValueOnce('root-1');
 		await get('?sessionId=sub-1&path=');
-		expect(listWorkspaceDirectorySpy).toHaveBeenCalledWith('root-1', '');
+		expect(listWorkspaceDirectorySpy).toHaveBeenCalledWith('root-1', '.');
 	});
 
 	it('rejects a missing sessionId with 400 before any rpc', async () => {

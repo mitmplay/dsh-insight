@@ -27,7 +27,9 @@ import {
 	dragRefs,
 	openWorkspaceExplorer,
 	sessionWorkspaceExplorer,
-	openWorkspaceFile
+	openWorkspaceFile,
+	showFloorToast,
+	disposeFloorToast
 } from '$lib/services/panels/floor-registry.svelte';
 
 const d = floorSeam;
@@ -149,6 +151,7 @@ export function disposeFloorGestures(): void {
 		clearTimeout(dragRefs.timer);
 		dragRefs.timer = null;
 	}
+	disposeFloorToast();
 }
 
 // ── ControlBar (W5 5.1): resize-all sets every panel + the preset ────
@@ -201,7 +204,10 @@ export async function openFileLinkFromMarkdown(sessionId: string, rawHref: strin
 		undefined,
 		workspaceRootDirs
 	);
-	if (target === null) return;
+	if (target === null) {
+		showFloorToast(path);
+		return;
+	}
 	if (!sessionWorkspaceExplorer(sessionId)) {
 		const root = d().getWorkspaceFor(sessionId);
 		if (!root) return;

@@ -27,6 +27,7 @@
 	import { PanelsZoom } from '@deepseek-insight/container-base';
 	import PanelColumn from '$lib/components/panels/PanelColumn.svelte';
 	import PanelLoupe from '$lib/components/panels/PanelLoupe.svelte';
+	import FloorToast from '$lib/components/panels/FloorToast.svelte';
 	// W4 (ADR-0062 D6): the rail ships as the package's RailColumn.
 	import { RailColumn as StickyColumnContainer } from '@deepseek-insight/container-base';
 	import EmptyFloor from '$lib/components/panels/EmptyFloor.svelte';
@@ -614,6 +615,8 @@
 			{@render panelBody(loupePanel, null, floorApi.closeLoupe)}
 		</PanelLoupe>
 	{/if}
+
+	<FloorToast toast={floorApi.floor.toast} ondismiss={floorApi.dismissFloorToast} />
 </div>
 
 <style>

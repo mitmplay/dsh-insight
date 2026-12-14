@@ -428,6 +428,7 @@
   "editedFilesOversized": "文件过大",
   "editedFilesCapHint": "还有 {count} 个",
   "editedFilesGone": "本轮编辑了文件 — 计数已不可用",
+  "fileNotFoundToast": "未找到文件 — 可能已被移动或删除",
   "pluginRackTitle": "插件架",
   "pluginRackInstall": "安装",
   "pluginRackUninstall": "卸载",

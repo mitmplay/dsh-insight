@@ -428,6 +428,7 @@
   "editedFilesOversized": "terlalu besar",
   "editedFilesCapHint": "dan {count} lagi",
   "editedFilesGone": "Berkas diedit giliran ini — hitungan sudah tidak tersedia",
+  "fileNotFoundToast": "Berkas tidak ditemukan — mungkin sudah dipindahkan atau dihapus",
   "pluginRackTitle": "Rak Plugin",
   "pluginRackInstall": "Instal",
   "pluginRackUninstall": "Copot",

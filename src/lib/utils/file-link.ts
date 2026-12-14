@@ -122,6 +122,12 @@ export function normalizeFileLinkPath(href: string): string | null {
 }
 
 /**
+ * Client-local mirror of DshWorkspaceDirectoryListing entry type
+ * (src/lib/server/dsh-rpc.ts:332) — never import $lib/server/* from client.
+ */
+type WorkspaceDirEntryType = 'file' | 'directory' | 'other';
+
+/**
  * The deep fallback’s root lister: the workspace root’s top-level
  * DIRECTORY names, via the same confined tree route the existence gate
  * uses. Any refusal degrades to an empty list — the fallback then
@@ -133,15 +139,17 @@ export async function workspaceRootDirs(
 ): Promise<string[]> {
 	try {
 		const res = await fetchImpl(
-			`/api/dsh/workspace-tree?sessionId=${encodeURIComponent(sessionId)}&path=`
+			`/api/dsh/workspace-tree?sessionId=${encodeURIComponent(sessionId)}&path=.`
 		);
 		if (!res.ok) return [];
 		const body = (await res.json()) as {
 			ok?: boolean;
-			listing?: { entries?: { name: string; type: string }[] };
+			listing?: { entries?: { name: string; type: WorkspaceDirEntryType }[] };
 		};
 		if (body?.ok !== true || !Array.isArray(body.listing?.entries)) return [];
-		return body.listing.entries.filter((e) => e.type === 'dir').map((e) => e.name);
+		return body.listing.entries
+			.filter((e) => e.type === 'directory' && !e.name.startsWith('.'))
+			.map((e) => e.name);
 	} catch {
 		return [];
 	}
@@ -204,7 +212,7 @@ export async function workspaceFileExists(
 	const clean = path.split('#')[0];
 	if (clean === '' || hasDotDotSegment(clean)) return false;
 	const slash = clean.lastIndexOf('/');
-	const dir = slash === -1 ? '' : clean.slice(0, slash);
+	const dir = slash === -1 ? '.' : clean.slice(0, slash);
 	const base = slash === -1 ? clean : clean.slice(slash + 1);
 	try {
 		const res = await fetchImpl(
@@ -213,7 +221,7 @@ export async function workspaceFileExists(
 		if (!res.ok) return false;
 		const body = (await res.json()) as {
 			ok?: boolean;
-			listing?: { entries?: { name: string; type: string }[] };
+			listing?: { entries?: { name: string; type: WorkspaceDirEntryType }[] };
 		};
 		if (body?.ok !== true || !Array.isArray(body.listing?.entries)) return false;
 		return body.listing.entries.some((entry) => entry.name === base);
@@ -256,10 +264,16 @@ export async function resolveFileLinkTarget(
 	if (listRoot && resolved !== '' && !hasDotDotSegment(resolved)) {
 		try {
 			const dirs = await listRoot(sessionId);
-			for (const dir of dirs) {
-				if (dir === '' || dir === '.' || dir === '..') continue;
-				const candidate = dir + '/' + resolved;
-				if (await exists(sessionId, candidate)) return candidate;
+			// ADR-0120 D4: if the path's first segment is already a top-level
+			// workspace directory (e.g. a deleted worktree under deepseek-insight/),
+			// prepending another root folder cannot be right — skip wasted probes.
+			const firstSeg = resolved.split('/')[0] ?? '';
+			if (firstSeg === '' || !dirs.includes(firstSeg)) {
+				for (const dir of dirs) {
+					if (dir === '' || dir === '.' || dir === '..') continue;
+					const candidate = dir + '/' + resolved;
+					if (await exists(sessionId, candidate)) return candidate;
+				}
 			}
 		} catch {
 			// listing refused → the honest drop stands

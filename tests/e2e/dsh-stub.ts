@@ -1605,7 +1605,7 @@ export class DshStubHost {
 			const raw = String(args.path ?? '');
 			// Absolute forms (the root listing sends the session cwd) normalize
 			// to workspace-relative; relative paths pass through.
-			const rel = raw === '/tmp' ? '' : raw.startsWith('/tmp/') ? raw.slice(5) : raw;
+			const rel = raw === '/tmp' || raw === '.' ? '' : raw.startsWith('/tmp/') ? raw.slice(5) : raw;
 			if (rel.includes('..')) {
 				throw { code: 'workspace-file/outside-workspace', message: 'escape', details: { path: rel } };
 			}

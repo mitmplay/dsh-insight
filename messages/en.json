@@ -428,6 +428,7 @@
   "editedFilesOversized": "too large",
   "editedFilesCapHint": "and {count} more",
   "editedFilesGone": "Files were edited this turn — counts are no longer available",
+  "fileNotFoundToast": "File not found — it may have been moved or deleted",
   "pluginRackTitle": "Plugin Rack",
   "pluginRackInstall": "Install",
   "pluginRackUninstall": "Uninstall",

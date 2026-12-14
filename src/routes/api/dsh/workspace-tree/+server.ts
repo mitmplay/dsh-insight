@@ -6,7 +6,8 @@
  * session-authorized and workspace-confined — because the picker's
  * directoryPicker/list is native-only on real hosts (the live refusal
  * this route replaces: "the composed picker serves \"native\""). path is
- * workspace-relative; '' lists the root itself. Refusal mapping follows
+ * workspace-relative; absent or '' normalizes to '.' (ADR-0120 D3) to list
+ * the root itself. Refusal mapping follows
  * the workspace-file route: not-found → 404, outside-workspace → 403,
  * not-directory → 415, other DshRpcError → 502, transport → 503.
  */
@@ -32,9 +33,10 @@ export const GET: RequestHandler = async ({ url }) => {
 			{ status: 400 }
 		);
 	}
-	// path is workspace-relative and OPTIONAL — '' (or absent) lists the
-	// workspace root itself; ../ escapes are the host's containment refusal.
-	const path = url.searchParams.get('path') ?? '';
+	// path is workspace-relative and OPTIONAL — absent or '' normalizes to '.'
+	// (live DSH rejects empty path with 502 path is required, ADR-0120 D3);
+	// ../ escapes are the host's containment refusal.
+	const path = url.searchParams.get('path') || '.';
 
 	try {
 		// Address the workspace RPC at the session's ROOT owner — sub-agent

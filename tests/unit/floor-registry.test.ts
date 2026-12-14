@@ -861,18 +861,21 @@ describe('openFileLinkFromMarkdown (File Link Intent gate, W2 T2.3-T)', () => {
 		vi.stubGlobal('fetch', f);
 		// '#L3' parses to an EMPTY raw path — the gate's first drop
 		await openFileLinkFromMarkdown('s', '#L3');
+		await openFileLinkFromMarkdown('s', '../etc/passwd');
 		expect(f).not.toHaveBeenCalled();
+		expect(floor.toast).toBeNull();
 	});
 
-	it('drops when the tree route refuses the file (gate)', async () => {
+	it('drops when the tree route refuses the file (gate) and shows floor toast (ADR-0120)', async () => {
 		installDeps({ workspaces: { s1: '/repo' } });
 		const c = conv('s1');
 		initFloor([c], c.id);
-		const f = vi.fn(async () => jsonResponse({ ok: false }));
+		const f = vi.fn(async () => jsonResponse({ ok: false }, 404));
 		vi.stubGlobal('fetch', f);
 		await openFileLinkFromMarkdown('s1', 'README.md');
 		expect(floor.panels.length).toBe(1); // no explorer opened
 		expect(Object.values(floor.pendingFileIntents).every((v) => v === null)).toBe(true);
+		expect(floor.toast).toMatchObject({ kind: 'file-not-found', path: 'README.md' });
 	});
 
 	it('opens the explorer, then publishes the intent (the common path)', async () => {
@@ -886,6 +889,7 @@ describe('openFileLinkFromMarkdown (File Link Intent gate, W2 T2.3-T)', () => {
 		expect(host).not.toBeUndefined();
 		expect(floor.pendingFileIntents[host.id]?.path).toBe('f.ts');
 		expect(floor.selectedPanelId).toBe(host.id);
+		expect(floor.toast).toBeNull();
 	});
 
 	it('drops when the gate passes but no workspace root exists', async () => {
@@ -895,6 +899,7 @@ describe('openFileLinkFromMarkdown (File Link Intent gate, W2 T2.3-T)', () => {
 		stubTree([{ name: 'f.ts', type: 'file' }]);
 		await openFileLinkFromMarkdown('s1', 'f.ts');
 		expect(floor.panels.length).toBe(1);
+		expect(floor.toast).toBeNull();
 	});
 
 	it('publishes into the OPEN explorer without opening a second', async () => {
@@ -908,6 +913,18 @@ describe('openFileLinkFromMarkdown (File Link Intent gate, W2 T2.3-T)', () => {
 		expect(floor.panels.length).toBe(before);
 		const host = sessionWorkspaceExplorer('s1')!;
 		expect(floor.pendingFileIntents[host.id]?.lines).toEqual({ start: 3, end: 9 });
+		expect(floor.toast).toBeNull();
+	});
+
+	it('disposeFloorGestures clears any active missing-file toast (ADR-0120)', async () => {
+		installDeps({ workspaces: { s1: '/repo' } });
+		const c = conv('s1');
+		initFloor([c], c.id);
+		vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: false }, 404)));
+		await openFileLinkFromMarkdown('s1', 'gone/file.md');
+		expect(floor.toast).toMatchObject({ kind: 'file-not-found', path: 'gone/file.md' });
+		disposeFloorGestures();
+		expect(floor.toast).toBeNull();
 	});
 });
 

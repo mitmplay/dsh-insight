@@ -120,18 +120,22 @@ function respond(status: number, body?: unknown) {
 }
 
 describe('workspaceRootDirs', () => {
-	it('filters dir entries from a good listing', async () => {
+	it('probes path=. and keeps visible directory entries only (ADR-0120 D3/D4)', async () => {
 		const fetchImpl = respond(200, {
 			ok: true,
 			listing: {
 				entries: [
-					{ name: 'src', type: 'dir' },
+					{ name: 'src', type: 'directory' },
 					{ name: 'README.md', type: 'file' },
-					{ name: 'notes', type: 'dir' }
+					{ name: 'notes', type: 'directory' },
+					{ name: '.git', type: 'directory' },
+					{ name: '.npm-cache', type: 'directory' },
+					{ name: 'legacy-dir', type: 'dir' }
 				]
 			}
 		});
 		await expect(workspaceRootDirs('s1', fetchImpl)).resolves.toEqual(['src', 'notes']);
+		expect((fetchImpl as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toContain('path=.');
 	});
 	it('non-ok status → []', async () => {
 		await expect(workspaceRootDirs('s1', respond(500))).resolves.toEqual([]);
