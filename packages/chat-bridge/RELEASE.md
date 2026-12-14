@@ -1,5 +1,13 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
+## 0.8.0
+
+2026-12-14 — **The Self-Healing Notebook (`dtime`/`crid` chat-map audit keys, full-ledger `events()` option, verified one-shot `recoverStaleSession`, ADR-0123 W1, `167a2f15`).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi`, `@deepseek-insight/telegram-bot`, and `@deepseek-insight/whatsapp-bot`.
+
+- **4-key chat-map schema with backwards-compatible legacy load** (`src/chat-map.ts`) — extended `ChatRecord` with `dtime?: string | null` and `crid?: string | null` while always materializing and serializing all four keys (`sessionId`, `cwd`, `dtime`, `crid`) in `loadChatMap`, `get`, `saveChatMap`, and every mutator; exported `ChatTouchMeta`, `cleanCrid`, `clearSession`, and `touchChat`, and extended `setSession`/`setCwd` with optional metadata while preserving zero-warning reads of legacy 2-key `{ sessionId, cwd }` files. Pinned by `tests/chat-map.test.ts` (16 tests).
+- **Full-ledger query option on `DsiClient.events()`** (`src/dsi-client.ts`) — added `DsiEventsOptions` (`{ full?: boolean }`) appending `&full=1` only when `opts?.full === true` so callers can verify whether a `sessionId` exists on DSH's full session ledger. Pinned by `tests/dsi-client.test.ts` (20 tests).
+- **Verified one-shot stale-session recovery** (`src/prompt-fallback.ts`) — exported `isSessionNotFound`, `confirmSessionMissing`, and strictly one-shot `recoverStaleSession` inside the existing module (keeping the exact 11-module bridge footprint), confirming absence via `events(..., { full: true })` before creating one replacement session and refusing recovery on transient errors (`503`, `busy`, `401`) or a second `session/not-found`. Pinned by `tests/prompt-fallback.test.ts` (29 tests).
+
 ## 0.7.0
 
 2026-12-13 — **The Pairing Screen (`browser-launch` module, `DsiClient` pair methods, honest live-port probe, ADR-0117, `deaed2cc`).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi` and `@deepseek-insight/whatsapp-bot`.

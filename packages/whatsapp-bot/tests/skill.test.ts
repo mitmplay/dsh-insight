@@ -36,22 +36,26 @@ describe('dsi-whatsapp skill — three copies, one quoted description (W4 4.3-T,
 		expect(Object.keys(YAML.parse(fm.raw) as object)).toEqual(['name', 'description']);
 	});
 
-	it('BC-8: the skill never instructs killing by name, never remembers a pid, never fetch()es a 4x9x port', () => {
+	it('BC-8: the skill never instructs killing by name, never remembers a pid, never fetch()es a 4x9x port, and verifies via Face MCP (ADR-0122)', () => {
 		const { body } = frontmatter(COPIES['repo']!);
 		expect(body).not.toMatch(/pkill|killall|pgrep -f\s*\|/i);
 		expect(body).not.toMatch(/fetch\(/);
 		expect(body).toMatch(/never kill by name or pattern/i); // the rule is stated, without the command
-		expect(body).toMatch(/node http/); // the status port is read with node http, not fetch
+		expect(body).toContain('mcp__dsi__whatsapp({ verb: "status" })'); // ADR-0122 D4: verified via Face MCP, not local node http or fetch
 	});
 
-	it('the skill names the one command, both spellings, the five verbs, the QR handoff, and that the Telegram bot is never stopped (ADR-0105)', () => {
+	it('the skill names the Face MCP recipe, the five verbs, the QR handoff, and that the Telegram bot is never stopped (ADR-0105, ADR-0122)', () => {
 		const { body } = frontmatter(COPIES['repo']!);
 		const c = (s: string): string => String.fromCharCode(96) + s + String.fromCharCode(96); // inline code
-		// the recipe is the two-line one: five verbs, bare on/off, pair's flags
-		expect(body).toContain('dsi-whatsapp <status|on|off|pair|unpair> [--bot <name>] [--slot k]');
-		expect(body).toContain('dsi-whatsapp pair --bot <name> [--allow <number>]… [--preset <name>]');
+		// ADR-0122 D4: agents use the Face MCP recipe (five verbs, zero bash/curl)
+		expect(body).toContain('mcp__dsi__load_tools');
+		expect(body).toContain('mcp__dsi__whatsapp({ verb: "status" })');
+		expect(body).toContain('mcp__dsi__whatsapp({ verb: "on" })');
+		expect(body).toContain('mcp__dsi__whatsapp({ verb: "off" })');
+		expect(body).toContain('mcp__dsi__whatsapp({ verb: "pair", bot: "<name>", allow?: ["<digits>"], preset?: "<name>" })');
+		expect(body).toContain('mcp__dsi__whatsapp({ verb: "unpair", bot: "<name>" })');
 		expect(body).not.toContain('dsi-whatsapp <status|on|off> --bot whatsapp [--slot k]'); // the one-bot recipe is gone
-		for (const cmd of ['floor on', 'floor off', 'floor pair --bot <name>', 'floor unpair --bot <name>']) expect(body).toContain(c(cmd));
+		for (const cmd of ['floor on', 'floor off --bot <name>', 'floor pair --bot <name>', 'floor unpair --bot <name>']) expect(body).toContain(c(cmd));
 		expect(body).toContain('not pairing: this session cannot write <path> — run from a session with full file access'); // ADR-0105 D8
 		expect(body).toContain('skipped (slot k, bot <name>) — not paired — /dsi-whatsapp --pair --bot <name>'); // ADR-0105 D6
 		expect(body).toContain('**4k50 + i**'); // the row rule, not a typed port

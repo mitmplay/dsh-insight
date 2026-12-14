@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { shapeAttachments, TELEGRAM_FILE_CAP_BYTES, type TelegramMediaLoader } from '../src/attachments.ts';
+import { downloadTelegramMedia, landTelegramMedia, shapeAttachments, TELEGRAM_FILE_CAP_BYTES, type TelegramMediaLoader } from '../src/attachments.ts';
 import { DsiClientError, type DsiClient } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 
 const PATH = '/ws/.telegram-inbox/2026-12-02T09-46-24-000Z/notes.txt';
@@ -79,5 +79,31 @@ describe('shapeAttachments (ADR-0090 D5)', () => {
 		const file = vi.fn(async () => { throw new DsiClientError(409, 'no-workspace', 'no cwd'); });
 		const out = await shapeAttachments({ document: { fileId: 'd4', mimeType: 'text/plain', fileName: 'a.txt' }, caption: 'x', client: { file }, sessionId: 's1', load });
 		expect(out.text).toBe('x\n\n"a.txt" could not be landed (no-workspace)');
+	});
+
+	it('landTelegramMedia rethrows DsiClientError(404, session-not-found) and DsiClientError(502, session/not-found) while download runs once (ADR-0123 D2/D3)', async () => {
+		const load = loader(Buffer.from('pdf-bytes'));
+		const downloaded = await downloadTelegramMedia({
+			document: { fileId: 'd-stale', mimeType: 'application/pdf', fileName: 'spec.pdf' },
+			load
+		});
+		expect(load).toHaveBeenCalledTimes(1);
+		expect(downloaded.files).toEqual([
+			{ name: 'spec.pdf', mediaType: 'application/pdf', data: Buffer.from('pdf-bytes').toString('base64') }
+		]);
+
+		const err404 = new DsiClientError(404, 'session-not-found', 'no such session');
+		const file404 = vi.fn(async () => { throw err404; });
+		await expect(landTelegramMedia(downloaded, 'read', { file: file404 }, 's-stale')).rejects.toBe(err404);
+
+		const err502 = new DsiClientError(502, 'session/not-found', 'gone');
+		const file502 = vi.fn(async () => { throw err502; });
+		await expect(landTelegramMedia(downloaded, 'read', { file: file502 }, 's-stale')).rejects.toBe(err502);
+
+		// Re-landing the SAME downloaded bytes on the healed session succeeds without calling load again
+		const fileOk = vi.fn(async () => ({ ok: true as const, path: PATH }));
+		const landed = await landTelegramMedia(downloaded, 'read', { file: fileOk }, 's-fresh');
+		expect(landed.text).toBe(`Attached files:\n- ${PATH}\n\nread`);
+		expect(load).toHaveBeenCalledTimes(1);
 	});
 });

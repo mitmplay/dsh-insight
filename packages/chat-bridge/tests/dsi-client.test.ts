@@ -191,6 +191,17 @@ describe('DsiClientError.details — the host details ride along (ADR-0110 D4)',
 		expect(calls[0]?.init?.body).toBeUndefined();
 		expect(calls[1]?.url).toBe('http://dsi/api/dsh/session/s1/turn');
 	});
+
+	it('events with { full: true } appends &full=1; omitted or { full: false } keeps ?since= only (ADR-0123 D2)', async () => {
+		const { calls, fetch } = fetchDouble({ ok: true, entries: [], lastSeq: -1, running: false, pendingAnswers: [] });
+		const c = createDsiClient({ baseUrl: 'http://dsi', token: 't', fetch });
+		await c.events('s-1', -1);
+		await c.events('s-1', -1, { full: false });
+		await c.events('s-1', -1, { full: true });
+		expect(calls[0]?.url).toBe('http://dsi/api/dsh/session/s-1/events?since=-1');
+		expect(calls[1]?.url).toBe('http://dsi/api/dsh/session/s-1/events?since=-1');
+		expect(calls[2]?.url).toBe('http://dsi/api/dsh/session/s-1/events?since=-1&full=1');
+	});
 });
 
 describe('createDsiClient — catalog (ADR-0092 D5)', () => {

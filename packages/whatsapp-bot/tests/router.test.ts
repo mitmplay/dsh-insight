@@ -514,7 +514,7 @@ describe('router — the commands (W3 3.3-T, ADR-0090 D4/D8 + ADR-0092 D4)', () 
 	it('/ws sets the cwd only (never moves a live session); bare /ws prints usage', async () => {
 		const { d, map, sendPlain } = deps({ map: { [keyOf(OP)]: { sessionId: 's-live', cwd: '/old' } } });
 		expect(await routeUpdate(msg({ text: '/ws /new/dir' }), d)).toEqual({ action: 'reply', text: 'workspace set to /new/dir — applies to /new' });
-		expect(d.map[keyOf(OP)]).toEqual({ sessionId: 's-live', cwd: '/new/dir' });
+		expect(d.map[keyOf(OP)]).toEqual({ sessionId: 's-live', cwd: '/new/dir', dtime: expect.any(String), crid: 'm1' });
 		await routeUpdate(msg({ text: '/ws' }), d);
 		expect(sendPlain).toHaveBeenLastCalledWith('usage: /ws <path>  (current: /new/dir)', expect.anything());
 	});
@@ -594,7 +594,7 @@ describe('/new [--coder] on WhatsApp (ADR-0104 D5 → ADR-0105 D10)', () => {
 		expect(await routeUpdate(msg({ text: '/new' }), d)).toEqual({ action: 'reply', text: 'new session in /w' });
 		expect(client.createSession).toHaveBeenCalledTimes(1);
 		expect(client.createSession).toHaveBeenCalledWith('/w', 'bot-ops', 'whatsapp');
-		expect(d.map[keyOf(OP)]).toEqual({ sessionId: 's-/w', cwd: '/w' }); // the record stores no preset
+		expect(d.map[keyOf(OP)]).toEqual({ sessionId: 's-/w', cwd: '/w', dtime: expect.any(String), crid: 'm1' }); // the record stores no preset
 	});
 
 	it('/new --coder → the preset argument is bot-coder; the map record has no preset field', async () => {
@@ -611,7 +611,7 @@ describe('/new [--coder] on WhatsApp (ADR-0104 D5 → ADR-0105 D10)', () => {
 		expect(sendPlain).toHaveBeenLastCalledWith('usage: /new [--coder]', expect.anything());
 		expect(client.createSession).not.toHaveBeenCalled();
 		expect(save).not.toHaveBeenCalled();
-		expect(d.map[keyOf(OP)]).toEqual({ sessionId: 's-keep', cwd: '/w' });
+		expect(d.map[keyOf(OP)]).toEqual({ sessionId: 's-keep', cwd: '/w', dtime: null, crid: null });
 	});
 
 	// ADR-0108 D2/D3 (W1 1.3-T): the reader's default never shadows a flag, and is never an empty preset.
@@ -620,7 +620,7 @@ describe('/new [--coder] on WhatsApp (ADR-0104 D5 → ADR-0105 D10)', () => {
 		await routeUpdate(msg({ text: '/new' }), a.d);
 		expect(a.client.createSession).toHaveBeenCalledTimes(1);
 		expect(a.client.createSession).toHaveBeenCalledWith('/w', 'bot-std', 'whatsapp');
-		expect(a.d.map[keyOf(OP)]).toEqual({ sessionId: 's-/w', cwd: '/w' });
+		expect(a.d.map[keyOf(OP)]).toEqual({ sessionId: 's-/w', cwd: '/w', dtime: expect.any(String), crid: 'm1' });
 		expect(JSON.stringify(a.d.map[keyOf(OP)])).not.toMatch(/preset/);
 	});
 
@@ -636,7 +636,7 @@ describe('/new [--coder] on WhatsApp (ADR-0104 D5 → ADR-0105 D10)', () => {
 		expect(await routeUpdate(msg({ text: '/new foo' }), c.d)).toEqual({ action: 'reply', text: 'usage: /new [--coder]' });
 		expect(c.client.createSession).not.toHaveBeenCalled();
 		expect(c.save).not.toHaveBeenCalled();
-		expect(c.d.map[keyOf(OP)]).toEqual({ sessionId: 's-keep', cwd: '/w' });
+		expect(c.d.map[keyOf(OP)]).toEqual({ sessionId: 's-keep', cwd: '/w', dtime: null, crid: null });
 	});
 
 	it('the first-message create on a bot with NO agentPreset carries bot-std too (three sites, one reader)', async () => {
@@ -1227,5 +1227,180 @@ describe('router — the crid line on every prompt a bot forwards (ADR-0115 D1�
 		const x = deps();
 		await routeUpdate(m('what are you'), x.d);
 		expect(texts(x)).toEqual(['what are you']);
+	});
+});
+
+// ─── ADR-0123 The Self-Healing Notebook — Wave 2 Task 2.1-T ───────────────────
+describe('stale-session verified one-shot recovery & dtime/crid stamping (ADR-0123)', () => {
+	it('plain prompt with confirmed stale session heals once, writes 4-key record, logs audit line, and delivers reply', async () => {
+		const staleId = 'session-stale-mac';
+		const freshId = 'session-fresh-vm';
+		const createSession = vi.fn(async () => ({ sessionId: freshId }));
+		const events = vi.fn(async (sid: string, _since: number, opts?: { full?: boolean }) => {
+			if (sid === staleId && opts?.full) throw new DsiClientError(502, 'session/not-found', 'gone');
+			return { ok: true as const, entries: [], lastSeq: -1, running: false, pendingAnswers: [] };
+		});
+		const prompt = vi.fn(async (sid: string) => {
+			if (sid === staleId) throw new DsiClientError(502, 'session/not-found', 'gone');
+			return { accepted: true };
+		});
+		const { d, save, send, log } = deps({
+			map: { [keyOf(OP)]: { sessionId: staleId, cwd: '/Users/wharsojo/agentic-ai' } },
+			client: { createSession, events, prompt } as unknown as RouterClient,
+			final: 'healed reply'
+		});
+		const res = await routeUpdate(msg({ text: '@1 allo', key: { remoteJid: OP, fromMe: false, id: 'AC86-B816!' } }), d);
+		expect(res).toEqual({ action: 'turn', sessionId: freshId, chunks: ['healed reply'] });
+		expect(events).toHaveBeenCalledWith(staleId, -1, { full: true });
+		expect(createSession).toHaveBeenCalledTimes(1);
+		expect(createSession).toHaveBeenCalledWith('/Users/wharsojo/agentic-ai', 'bot-ops', 'whatsapp');
+		expect(prompt).toHaveBeenCalledTimes(2);
+		expect(save).toHaveBeenCalledTimes(1);
+		expect(d.map[keyOf(OP)]).toEqual({
+			sessionId: freshId,
+			cwd: '/Users/wharsojo/agentic-ai',
+			dtime: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+			crid: 'AC86B816'
+		});
+		expect(send).toHaveBeenCalledWith({ text: 'healed reply' }, expect.anything());
+		expect(log.mock.calls.some((c) => String(c[0]).includes(staleId) && String(c[0]).includes(freshId))).toBe(true);
+	});
+
+	it('document upload hitting 404 session-not-found on /file heals once without re-downloading media', async () => {
+		const staleId = 'session-stale-doc';
+		const freshId = 'session-fresh-doc';
+		const dl = vi.fn(async () => Buffer.from('%PDF-1.4'));
+		const createSession = vi.fn(async () => ({ sessionId: freshId }));
+		const events = vi.fn(async (sid: string, _since: number, opts?: { full?: boolean }) => {
+			if (sid === staleId && opts?.full) throw new DsiClientError(502, 'session/not-found', 'gone');
+			return { ok: true as const, entries: [], lastSeq: -1, running: false, pendingAnswers: [] };
+		});
+		const file = vi.fn(async (sid: string, input: { name: string }) => {
+			if (sid === staleId) throw new DsiClientError(404, 'session-not-found', 'no such session');
+			return { ok: true, path: `/ws/.telegram-inbox/${input.name}` };
+		});
+		const { d, save } = deps({
+			map: { [keyOf(OP)]: { sessionId: staleId, cwd: '/ws' } },
+			downloadMediaMessage: dl,
+			client: { createSession, events, file } as unknown as RouterClient,
+			final: 'doc read'
+		});
+		const docContent = { documentMessage: { mimetype: 'application/pdf', fileName: 'spec.pdf', caption: 'review' } };
+		const res = await routeUpdate(
+			msg({ text: '', key: { remoteJid: OP, fromMe: false, id: 'DOC42' }, message: docContent, full: { key: { remoteJid: OP, fromMe: false, id: 'DOC42' }, message: docContent } }),
+			d
+		);
+		expect(res).toEqual({ action: 'turn', sessionId: freshId, chunks: ['doc read'] });
+		expect(dl).toHaveBeenCalledTimes(1); // downloaded ONCE, never re-downloaded on retry
+		expect(file).toHaveBeenCalledTimes(2);
+		expect(file).toHaveBeenNthCalledWith(1, staleId, expect.objectContaining({ name: 'spec.pdf' }));
+		expect(file).toHaveBeenNthCalledWith(2, freshId, expect.objectContaining({ name: 'spec.pdf' }));
+		expect(save).toHaveBeenCalledTimes(1);
+		expect(d.map[keyOf(OP)]).toMatchObject({ sessionId: freshId, crid: 'DOC42' });
+	});
+
+	it('/skills heals on confirmed stale session for both listing and skill execution', async () => {
+		const staleId = 'session-stale-sk';
+		const freshId = 'session-fresh-sk';
+		const createSession = vi.fn(async () => ({ sessionId: freshId }));
+		const events = vi.fn(async (sid: string, _since: number, opts?: { full?: boolean }) => {
+			if (sid === staleId && opts?.full) throw new DsiClientError(502, 'session/not-found', 'gone');
+			return { ok: true as const, entries: [], lastSeq: -1, running: false, pendingAnswers: [] };
+		});
+		const catalog = vi.fn(async (sid: string) => {
+			if (sid === staleId) throw new DsiClientError(502, 'session/not-found', 'gone');
+			return { ok: true as const, commands: [], skills: [{ name: 'dsi-ports', description: 'Ports', modelInvocable: true }] };
+		});
+		const a = deps({
+			map: { [keyOf(OP)]: { sessionId: staleId, cwd: '/ws' } },
+			client: { createSession, events, catalog } as unknown as RouterClient
+		});
+		expect(await routeUpdate(msg({ text: '/skills', key: { remoteJid: OP, fromMe: false, id: 'SK1' } }), a.d)).toEqual({
+			action: 'reply',
+			text: '/dsi-ports — Ports'
+		});
+		expect(a.d.map[keyOf(OP)]).toMatchObject({ sessionId: freshId, crid: 'SK1' });
+
+		// Skill launch (/skills dsi-ports) also uses the healed sessionId for promptAndTurn
+		const b = deps({
+			map: { [keyOf(OP)]: { sessionId: staleId, cwd: '/ws' } },
+			client: { createSession: vi.fn(async () => ({ sessionId: freshId })), events, catalog } as unknown as RouterClient,
+			final: 'ports ok'
+		});
+		const runRes = await routeUpdate(msg({ text: '/skills dsi-ports', key: { remoteJid: OP, fromMe: false, id: 'SK2' } }), b.d);
+		expect(runRes).toEqual({ action: 'turn', sessionId: freshId, chunks: ['ports ok'] });
+		expect(b.client.prompt).toHaveBeenCalledWith(freshId, { text: '/dsi-ports' });
+	});
+
+	it('/cancel clears confirmed stale pointer and replies nothing to cancel without creating a session', async () => {
+		const staleId = 'session-stale-cancel';
+		const cancel = vi.fn(async () => { throw new DsiClientError(502, 'session/not-found', 'gone'); });
+		const events = vi.fn(async (_sid: string, _since: number, opts?: { full?: boolean }) => {
+			if (opts?.full) throw new DsiClientError(502, 'session/not-found', 'gone');
+			return { ok: true as const, entries: [], lastSeq: -1, running: false, pendingAnswers: [] };
+		});
+		const { d, client, save } = deps({
+			map: { [keyOf(OP)]: { sessionId: staleId, cwd: '/ws' } },
+			client: { cancel, events } as unknown as RouterClient
+		});
+		expect(await routeUpdate(msg({ text: '/cancel', key: { remoteJid: OP, fromMe: false, id: 'CAN9' } }), d)).toEqual({
+			action: 'reply',
+			text: 'nothing to cancel'
+		});
+		expect(client.createSession).not.toHaveBeenCalled();
+		expect(save).toHaveBeenCalledTimes(1);
+		expect(d.map[keyOf(OP)]).toEqual({ sessionId: null, cwd: '/ws', dtime: expect.any(String), crid: 'CAN9' });
+	});
+
+	it('unconfirmed session/not-found (events?full=1 200 or 503) and double session/not-found reject without wiping or looping', async () => {
+		const staleId = 'session-keep';
+		const notFound = new DsiClientError(502, 'session/not-found', 'gone');
+		for (const events of [
+			vi.fn(async () => ({ ok: true as const, entries: [], lastSeq: -1, running: false, pendingAnswers: [] })),
+			vi.fn(async (_sid: string, _since: number, opts?: { full?: boolean }) => {
+				if (opts?.full) throw new DsiClientError(503, 'host-unreachable', 'down');
+				return { ok: true as const, entries: [], lastSeq: -1, running: false, pendingAnswers: [] };
+			})
+		]) {
+			const { d, client, save } = deps({
+				map: { [keyOf(OP)]: { sessionId: staleId, cwd: '/ws', dtime: '2026-12-10T00:00:00.000Z', crid: 'OLD' } },
+				client: { events, prompt: vi.fn(async () => { throw notFound; }) } as unknown as RouterClient
+			});
+			await expect(routeUpdate(msg({ text: 'hello' }), d)).rejects.toBe(notFound);
+			expect(client.createSession).not.toHaveBeenCalled();
+			expect(save).not.toHaveBeenCalled();
+			expect(d.map[keyOf(OP)]).toEqual({ sessionId: staleId, cwd: '/ws', dtime: '2026-12-10T00:00:00.000Z', crid: 'OLD' });
+		}
+
+		// Double session/not-found: strictly one-shot, never loops
+		const secondNotFound = new DsiClientError(502, 'session/not-found', 'still gone');
+		const createSession = vi.fn(async () => ({ sessionId: 's-fresh' }));
+		const prompt = vi.fn(async (sid: string) => { throw sid === staleId ? notFound : secondNotFound; });
+		const events = vi.fn(async (_sid: string, _since: number, opts?: { full?: boolean }) => {
+			if (opts?.full) throw notFound;
+			return { ok: true as const, entries: [], lastSeq: -1, running: false, pendingAnswers: [] };
+		});
+		const dbl = deps({
+			map: { [keyOf(OP)]: { sessionId: staleId, cwd: '/ws' } },
+			client: { createSession, events, prompt } as unknown as RouterClient
+		});
+		await expect(routeUpdate(msg({ text: 'hello' }), dbl.d)).rejects.toBe(secondNotFound);
+		expect(createSession).toHaveBeenCalledTimes(1);
+		expect(prompt).toHaveBeenCalledTimes(2);
+	});
+
+	it('normal healthy prompt on an existing session stamps dtime and crid and saves the map', async () => {
+		const { d, save } = deps({
+			map: { [keyOf(OP)]: { sessionId: 's-77', cwd: '/ws', dtime: null, crid: null } },
+			final: 'hi'
+		});
+		await routeUpdate(msg({ text: 'ping', key: { remoteJid: OP, fromMe: false, id: 'MSG-77' } }), d);
+		expect(save).toHaveBeenCalledTimes(1);
+		expect(d.map[keyOf(OP)]).toEqual({
+			sessionId: 's-77',
+			cwd: '/ws',
+			dtime: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+			crid: 'MSG77'
+		});
 	});
 });

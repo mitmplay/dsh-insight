@@ -11,9 +11,9 @@ import { DisconnectReason, downloadMediaMessage, fetchLatestBaileysVersion, make
 import type { ConnectionState, WAMessageKey } from 'baileys';
 import YAML from 'yaml';
 
-import { get, loadChatMap, saveChatMap, setCwd, setSession, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
+import { cleanCrid, clearSession, get, loadChatMap, saveChatMap, setCwd, setSession, touchChat, type ChatMap, type ChatTouchMeta } from '@deepseek-insight/chat-bridge/chat-map.ts';
 import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow, type PromptImagePart, type WhatsAppPairReport } from '@deepseek-insight/chat-bridge/dsi-client.ts';
-import { classifyPromptError, imagesToLandings, noImagesLine, withLandedPaths } from '@deepseek-insight/chat-bridge/prompt-fallback.ts';
+import { classifyPromptError, confirmSessionMissing, imagesToLandings, isSessionNotFound, noImagesLine, recoverStaleSession, withLandedPaths } from '@deepseek-insight/chat-bridge/prompt-fallback.ts';
 import { ARM_TIMEOUT_MS, LEDGER_HEAD, NO_REPLY, runTurn } from '@deepseek-insight/chat-bridge/turn-loop.ts';
 import { httpGet, parseStatusBody } from '@deepseek-insight/chat-bridge/floor-plan.ts';
 import { readWhatsAppBots, type WhatsAppBotSpec } from '@deepseek-insight/chat-bridge/bots-config.ts';
@@ -25,7 +25,7 @@ import { startStatusListener, type BotStatus } from '@deepseek-insight/chat-brid
 
 import { authDirFor, authDirForSlot, moveAside, openAuth } from './auth.ts';
 import { guardDecision, siblingIndices, type SiblingNumber } from './number-guard.ts';
-import { composePrompt, landFiles, readInboundMedia, shapeInbound, type MediaDownloader } from './attachments.ts';
+import { composePrompt, landFiles, readInboundMedia, shapeInbound, type MediaDownloader, type ShapedInbound } from './attachments.ts';
 import { renderWhatsAppChunks } from './markdown-whatsapp.ts';
 import type { PresenceHandle } from './presence.ts';
 import { createWhatsAppOut, type WhatsAppOut } from './whatsapp-out.ts';
@@ -403,21 +403,28 @@ async function promptAndTurn(deps: BotDeps, msg: WaMessage, sessionId: string, i
 }
 
 /** `/skills` — the single door (ADR-0092 D4-D8): lazy session, catalog per invocation, list or run. */
-async function skillsCommand(deps: BotDeps, msg: WaMessage, arg: string): Promise<RouteResult> {
+async function skillsCommand(deps: BotDeps, msg: WaMessage, arg: string, meta: ChatTouchMeta): Promise<RouteResult> {
 	const { client, map } = deps;
 	// D7: no session → create one in the chat's cwd before the catalog read (the prompt path's own rule).
-	const rec = get(map, deps.chatId);
-	let sessionId = rec.sessionId;
-	if (sessionId === null) {
-		sessionId = (await client.createSession(deps.settings.cwd ?? rec.cwd, deps.settings.agentPreset, 'whatsapp')).sessionId;
-		setSession(map, deps.chatId, sessionId);
-		deps.save(map);
-	}
+	const { sessionId: initialSessionId, created: createdOnEntry } = await ensureSession(deps, meta);
+	let activeSessionId = initialSessionId;
+	let healed = false;
+	const recreate = async (): Promise<string> => {
+		healed = true;
+		activeSessionId = await recreateSession(deps, meta);
+		return activeSessionId;
+	};
 
-	// D5: one read per invocation through the composer's own route; a failure is one line, no retry.
+	// D5: one read per invocation through the composer's own route; ADR-0123 D3 heals a confirmed stale session once.
 	let cat: Awaited<ReturnType<DsiClient['catalog']>>;
 	try {
-		cat = await client.catalog(sessionId);
+		cat = await recoverStaleSession({
+			sessionId: activeSessionId,
+			client,
+			recreate,
+			log: (line) => deps.log?.(`${LOG_PREFIX} ${line}`),
+			run: (sid) => client.catalog(sid)
+		});
 	} catch (err) {
 		if (err instanceof DsiClientError) {
 			const text = `skills unavailable (DSI ${err.status} ${err.code})`;
@@ -425,6 +432,11 @@ async function skillsCommand(deps: BotDeps, msg: WaMessage, arg: string): Promis
 			return { action: 'reply', text };
 		}
 		throw err;
+	}
+
+	if (!createdOnEntry && !healed) {
+		touchChat(map, deps.chatId, meta);
+		deps.save(map);
 	}
 
 	if (arg.length === 0) {
@@ -440,17 +452,29 @@ async function skillsCommand(deps: BotDeps, msg: WaMessage, arg: string): Promis
 		return { action: 'reply', text: 'unknown skill — /skills to list' };
 	}
 	// D6: forward verbatim in the catalog's spelling; the host injects the body.
-	return promptAndTurn(deps, msg, sessionId, { text: `/${skill.name}${rest.length > 0 ? ` ${rest.join(' ')}` : ''}` });
+	return promptAndTurn(deps, msg, activeSessionId, { text: `/${skill.name}${rest.length > 0 ? ` ${rest.join(' ')}` : ''}` });
+}
+
+/** Per-message audit metadata for chat-map stamping (ADR-0123 D1/D3). */
+function touchMetaFor(msg: WaMessage): ChatTouchMeta {
+	return { crid: cleanCrid(msg.key.id) };
+}
+
+/** Create a fresh WhatsApp session for this chat, stamp dtime/crid, and save the map. */
+async function recreateSession(deps: BotDeps, meta: ChatTouchMeta): Promise<string> {
+	const rec = get(deps.map, deps.chatId);
+	const { sessionId } = await deps.client.createSession(deps.settings.cwd ?? rec.cwd, deps.settings.agentPreset, 'whatsapp');
+	setSession(deps.map, deps.chatId, sessionId, meta);
+	deps.save(deps.map);
+	return sessionId;
 }
 
 /** Ensure a session (first touch creates one in the chat's cwd). */
-async function ensureSession(deps: BotDeps): Promise<string> {
+async function ensureSession(deps: BotDeps, meta: ChatTouchMeta): Promise<{ sessionId: string; created: boolean }> {
 	const rec = get(deps.map, deps.chatId);
-	if (rec.sessionId !== null) return rec.sessionId;
-	const { sessionId } = await deps.client.createSession(deps.settings.cwd ?? rec.cwd, deps.settings.agentPreset, 'whatsapp');
-	setSession(deps.map, deps.chatId, sessionId);
-	deps.save(deps.map);
-	return sessionId;
+	if (rec.sessionId !== null) return { sessionId: rec.sessionId, created: false };
+	const sessionId = await recreateSession(deps, meta);
+	return { sessionId, created: true };
 }
 
 /**
@@ -522,6 +546,7 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 
 	const { client, map } = deps;
 	const rec = get(map, deps.chatId);
+	const meta = touchMetaFor(msg);
 	const c = classify(text);
 	if (c.kind === 'unknown') {
 		await replyText(deps, msg, unknownCommandHint());
@@ -543,13 +568,13 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 				if ('usage' in parsed) return reply(parsed.usage);
 				const cwd = deps.settings.cwd ?? rec.cwd;
 				const { sessionId } = await client.createSession(cwd, parsed.preset ?? deps.settings.agentPreset, 'whatsapp');
-				setSession(map, deps.chatId, sessionId);
+				setSession(map, deps.chatId, sessionId, meta);
 				deps.save(map);
 				return reply(`new session in ${cwd}`);
 			}
 			case '/ws': {
 				if (arg.length === 0) return reply(`usage: /ws <path>  (current: ${rec.cwd})`);
-				setCwd(map, deps.chatId, arg); // ADR-0090 D8: cwd only — the live session is untouched
+				setCwd(map, deps.chatId, arg, meta); // ADR-0090 D8: cwd only — the live session is untouched
 				deps.save(map);
 				return reply(`workspace set to ${arg} — applies to /new`);
 			}
@@ -560,11 +585,22 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 			}
 			case '/cancel': {
 				if (rec.sessionId === null) return reply('no session yet');
-				const r = await client.cancel(rec.sessionId);
-				return reply(r.accepted ? 'cancel sent' : 'nothing to cancel');
+				try {
+					const r = await client.cancel(rec.sessionId);
+					touchChat(map, deps.chatId, meta);
+					deps.save(map);
+					return reply(r.accepted ? 'cancel sent' : 'nothing to cancel');
+				} catch (err) {
+					if (isSessionNotFound(err) && (await confirmSessionMissing(client, rec.sessionId))) {
+						clearSession(map, deps.chatId, meta);
+						deps.save(map);
+						return reply('nothing to cancel');
+					}
+					throw err;
+				}
 			}
 			case '/skills':
-				return skillsCommand(deps, msg, arg);
+				return skillsCommand(deps, msg, arg, meta);
 			default: {
 				const m = /^\/([1-9]\d*)$/.exec(name);
 				if (!m) return reply(unknownCommandHint());
@@ -578,27 +614,65 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 		}
 	}
 
-	const sessionId = await ensureSession(deps);
-	if (media.length === 0) return promptAndTurn(deps, msg, sessionId, { text });
+	const { sessionId: initialSessionId, created: createdOnEntry } = await ensureSession(deps, meta);
+	let healed = false;
+	const recreate = async (): Promise<string> => {
+		healed = true;
+		return recreateSession(deps, meta);
+	};
+	const logRecover = (line: string): void => {
+		deps.log?.(`${LOG_PREFIX} ${line}`);
+	};
+	if (media.length === 0) {
+		const res = await recoverStaleSession({
+			sessionId: initialSessionId,
+			client,
+			recreate,
+			log: logRecover,
+			run: (sid) => promptAndTurn(deps, msg, sid, { text })
+		});
+		if (!createdOnEntry && !healed) {
+			touchChat(map, deps.chatId, meta);
+			deps.save(map);
+		}
+		return res;
+	}
 
-	// Media (ADR-0098 D7): images ride as prompt.images[], everything else lands through the file route.
-	let images: PromptImagePart[] = [];
-	let promptText = text;
+	// Media (ADR-0098 D7, ADR-0123 D3): download Baileys media ONCE before recovery so file/prompt retry never re-downloads.
+	let shaped: ShapedInbound | null = null;
+	let ownCaption = '';
 	if (deps.downloadMediaMessage) {
-		const shaped = await shapeInbound(msg.message, { downloadMediaMessage: deps.downloadMediaMessage, fullMessage: msg.full });
+		shaped = await shapeInbound(msg.message, { downloadMediaMessage: deps.downloadMediaMessage, fullMessage: msg.full });
 		// ADR-0110 D8: a failed download is logged with the shape it was handed — one line per failure, never a prompt line.
 		for (const f of shaped.failures) deps.log?.(`${LOG_PREFIX} media: ${f.name} — ${f.status ?? 'no status'} ${f.message} keys=${f.keys.join(',')}`);
-		const { landed, notes } = await landFiles(shaped.files, deps.client, sessionId);
-		images = shaped.images;
 		// the caption is read twice on the wire (message text and the media's own caption) — join what is there
 		// ADR-0113 D4: a caption the gate stripped is carried stripped — the wake word never reaches the prompt.
-		const ownCaption = wakeStripped && shaped.caption === gateInput ? body : shaped.caption;
-		const caption = [hadText ? text : '', ownCaption].filter((s) => s.length > 0).join('\n');
-		promptText = composePrompt({ ...shaped, caption }, landed, notes);
-	} else {
-		promptText = composePrompt({ images: [], files: [], caption: text, notes: ['media is not supported on this bot'], failures: [] });
+		ownCaption = wakeStripped && shaped.caption === gateInput ? body : shaped.caption;
 	}
-	return promptAndTurn(deps, msg, sessionId, { text: promptText, ...(images.length > 0 ? { images } : {}) });
+	const caption = [hadText ? text : '', ownCaption].filter((s) => s.length > 0).join('\n');
+	const res = await recoverStaleSession({
+		sessionId: initialSessionId,
+		client,
+		recreate,
+		log: logRecover,
+		run: async (sid) => {
+			let images: PromptImagePart[] = [];
+			let promptText = text;
+			if (shaped) {
+				const { landed, notes } = await landFiles(shaped.files, deps.client, sid);
+				images = shaped.images;
+				promptText = composePrompt({ ...shaped, caption }, landed, notes);
+			} else {
+				promptText = composePrompt({ images: [], files: [], caption: text, notes: ['media is not supported on this bot'], failures: [] });
+			}
+			return promptAndTurn(deps, msg, sid, { text: promptText, ...(images.length > 0 ? { images } : {}) });
+		}
+	});
+	if (!createdOnEntry && !healed) {
+		touchChat(map, deps.chatId, meta);
+		deps.save(map);
+	}
+	return res;
 }
 
 /** The disconnect code out of Baileys' Boom error, if any. */

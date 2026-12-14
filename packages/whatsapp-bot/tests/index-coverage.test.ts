@@ -634,6 +634,26 @@ describe('routeUpdate, promptAndTurn, skillsCommand & replyLong uncovered branch
 			action: 'reply',
 			text: 'unknown skill — /skills to list'
 		});
+
+		// /cancel unconfirmed session/not-found and non-not-found errors rethrow cleanly without wiping map
+		const cancelUnconfirmed = makeDeps({ map: { [OP]: { sessionId: 's-keep', cwd: '/w' } } });
+		cancelUnconfirmed.client.cancel.mockRejectedValueOnce(new DsiClientError(502, 'session/not-found', 'glitch'));
+		await expect(routeUpdate(makeMsg({ text: '/cancel' }), cancelUnconfirmed.deps)).rejects.toThrow('session/not-found');
+		expect(cancelUnconfirmed.deps.map[OP]?.sessionId).toBe('s-keep');
+
+		const cancel503 = makeDeps({ map: { [OP]: { sessionId: 's-keep', cwd: '/w' } } });
+		cancel503.client.cancel.mockRejectedValueOnce(new DsiClientError(503, 'host-unreachable', 'down'));
+		await expect(routeUpdate(makeMsg({ text: '/cancel' }), cancel503.deps)).rejects.toThrow('host-unreachable');
+		expect(cancel503.deps.map[OP]?.sessionId).toBe('s-keep');
+
+		// healthy existing session media prompt stamps dtime/crid
+		const mediaHealthy = makeDeps({
+			map: { [OP]: { sessionId: 's-live', cwd: '/w', dtime: null, crid: null } },
+			final: 'seen',
+			downloadMediaMessage: vi.fn(async () => Buffer.from('img'))
+		});
+		await routeUpdate(makeMsg({ text: '', message: { imageMessage: { mimetype: 'image/png' } } }), mediaHealthy.deps);
+		expect(mediaHealthy.deps.map[OP]?.dtime).toMatch(/^\d{4}-\d{2}-\d{2}T/);
 	});
 });
 

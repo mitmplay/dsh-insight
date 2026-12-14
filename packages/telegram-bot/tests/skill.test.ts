@@ -26,9 +26,12 @@ describe('dsi-telegram skill — repo and ~/.agents copies, the --bot contract (
 		expect(new Set(Object.values(COPIES).map((p) => readFileSync(p, 'utf8'))).size).toBe(1);
 	});
 
-	it('the recipe names --bot; on and off never run bare; the die-loud lines are quoted (BC-10)', () => {
+	it('the Face MCP recipe names bot; on and off never run bare; the die-loud lines are quoted (BC-10, ADR-0122)', () => {
 		const b = body(COPIES['repo']!);
-		expect(b).toContain('dsi-telegram <status|on|off> --bot <name> [--slot k]');
+		expect(b).toContain('mcp__dsi__load_tools');
+		expect(b).toContain('mcp__dsi__telegram({ verb: "status" })');
+		expect(b).toContain('mcp__dsi__telegram({ verb: "on", bot: "<name>" })');
+		expect(b).toContain('mcp__dsi__telegram({ verb: "off", bot: "<name>" })');
 		expect(b).toContain('`floor on --bot <name>`');
 		expect(b).toContain('`floor off --bot <name>`');
 		expect(b).toContain('--bot <name> is required — which bot? declared:');

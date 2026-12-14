@@ -9,6 +9,7 @@
  */
 import { PROMPT_IMAGE_MEDIA_TYPES } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import type { DsiClient, PromptImageMediaType, PromptImagePart } from '@deepseek-insight/chat-bridge/dsi-client.ts';
+import { isSessionNotFound } from '@deepseek-insight/chat-bridge/prompt-fallback.ts';
 
 /** Telegram bot getFile download ceiling (platform limit). */
 export const TELEGRAM_FILE_CAP_BYTES = 20 * 1024 * 1024;
@@ -37,6 +38,25 @@ export interface ShapeInput {
 	load: TelegramMediaLoader;
 }
 
+export interface DownloadMediaInput {
+	photo?: PhotoInput | undefined;
+	document?: DocumentInput | undefined;
+	load: TelegramMediaLoader;
+}
+
+export interface PendingTelegramFile {
+	name: string;
+	mediaType: string;
+	/** base64 — ready for client.file(). */
+	data: string;
+}
+
+export interface DownloadedTelegramMedia {
+	images: PromptImagePart[];
+	files: PendingTelegramFile[];
+	notes: string[];
+}
+
 export interface ShapedPrompt {
 	images: PromptImagePart[];
 	text: string;
@@ -56,9 +76,10 @@ function failureNote(err: unknown): string {
 	return `(${err instanceof Error ? err.message : String(err)})`;
 }
 
-export async function shapeAttachments(input: ShapeInput): Promise<ShapedPrompt> {
+/** Download Telegram media bytes ONCE (ADR-0123 D3) so stale-session recovery retries landing without re-downloading. */
+export async function downloadTelegramMedia(input: DownloadMediaInput): Promise<DownloadedTelegramMedia> {
 	const images: PromptImagePart[] = [];
-	const landed: string[] = [];
+	const files: PendingTelegramFile[] = [];
 	const notes: string[] = [];
 
 	if (input.photo) {
@@ -97,26 +118,49 @@ export async function shapeAttachments(input: ShapeInput): Promise<ShapedPrompt>
 			if (oversized) {
 				notes.push(`"${name}" is over 20 MB — not attached`);
 			} else if (bytes) {
-				try {
-					const out = await input.client.file(input.sessionId, {
-						name,
-						mediaType: type.length > 0 ? type : 'application/octet-stream',
-						data: bytes.toString('base64')
-					});
-					landed.push(out.path);
-				} catch (err) {
-					notes.push(`"${name}" could not be landed ${failureNote(err)}`);
-				}
+				files.push({
+					name,
+					mediaType: type.length > 0 ? type : 'application/octet-stream',
+					data: bytes.toString('base64')
+				});
 			}
 		}
 	}
 
-	let text = input.caption;
+	return { images, files, notes };
+}
+
+/** Land pre-downloaded Telegram files into a session; rethrows DSI missing-session errors so recoverStaleSession heals once (ADR-0123 D2/D3). */
+export async function landTelegramMedia(
+	downloaded: DownloadedTelegramMedia,
+	caption: string,
+	client: Pick<DsiClient, 'file'>,
+	sessionId: string
+): Promise<ShapedPrompt> {
+	const landed: string[] = [];
+	const notes = [...downloaded.notes];
+	for (const f of downloaded.files) {
+		try {
+			const out = await client.file(sessionId, { name: f.name, mediaType: f.mediaType, data: f.data });
+			landed.push(out.path);
+		} catch (err) {
+			if (isSessionNotFound(err)) throw err;
+			notes.push(`"${f.name}" could not be landed ${failureNote(err)}`);
+		}
+	}
+
+	let text = caption;
 	if (landed.length > 0) {
 		text = `Attached files:\n${landed.map((p) => `- ${p}`).join('\n')}\n\n${text}`;
 	}
 	if (notes.length > 0) {
 		text = `${text}${text.length > 0 ? '\n\n' : ''}${notes.join('\n')}`;
 	}
-	return { images, text };
+	return { images: downloaded.images, text };
+}
+
+/** Backwards-compatible one-step media download + landing helper. */
+export async function shapeAttachments(input: ShapeInput): Promise<ShapedPrompt> {
+	const downloaded = await downloadTelegramMedia({ photo: input.photo, document: input.document, load: input.load });
+	return landTelegramMedia(downloaded, input.caption, input.client, input.sessionId);
 }

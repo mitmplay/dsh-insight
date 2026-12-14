@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { DsiClientError } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 
 import { WHATSAPP_FILE_CAP_BYTES, composePrompt, type InboundMedia, fallbackName, inboxSafeName, landFiles, readInboundMedia, shapeInbound } from '../src/attachments.ts';
 
@@ -141,6 +142,26 @@ describe('landing + prompt composition', () => {
 		expect(r.notes).toEqual(['"bad.bin" could not be landed (session-not-found)']);
 		expect(file).toHaveBeenCalledTimes(3);
 		expect(file).toHaveBeenCalledWith('s-1', { name: 'a.pdf', mediaType: 'application/pdf', data: 'AAA=' });
+	});
+
+	it('landFiles rethrows DsiClientError(404, session-not-found) and DsiClientError(502, session/not-found) so stale sessions heal (ADR-0123 D2/D3)', async () => {
+		const err404 = new DsiClientError(404, 'session-not-found', 'no such session');
+		const file404 = vi.fn(async () => { throw err404; });
+		await expect(
+			landFiles([{ name: 'spec.pdf', mediaType: 'application/pdf', data: 'AAA=' }], { file: file404 }, 's-stale')
+		).rejects.toBe(err404);
+
+		const err502 = new DsiClientError(502, 'session/not-found', 'gone');
+		const file502 = vi.fn(async () => { throw err502; });
+		await expect(
+			landFiles([{ name: 'spec.pdf', mediaType: 'application/pdf', data: 'AAA=' }], { file: file502 }, 's-stale')
+		).rejects.toBe(err502);
+
+		const err503 = new DsiClientError(503, 'host-unreachable', 'down');
+		const file503 = vi.fn(async () => { throw err503; });
+		const out = await landFiles([{ name: 'spec.pdf', mediaType: 'application/pdf', data: 'AAA=' }], { file: file503 }, 's-live');
+		expect(out.landed).toEqual([]);
+		expect(out.notes[0]).toContain('could not be landed');
 	});
 
 	it('composePrompt: Attached files first, then the caption, then the notes — and nothing when there is nothing', () => {

@@ -89,6 +89,10 @@ export interface DsiEventsResult {
 	liveStream?: DsiLiveStreamTail | null;
 	pendingAnswers: DsiPendingAnswer[];
 }
+export interface DsiEventsOptions {
+	/** When true, sends &full=1 to query DSH's session ledger via buildColdTail (ADR-0123 D2). */
+	full?: boolean;
+}
 
 /** Mirror of dsh-rpc.ts DshSkillRow — the host's skill catalog row (ADR-0092 D5). */
 export interface DsiSkillRow {
@@ -158,7 +162,7 @@ export interface DsiClient {
 	 *  key in the body, byte-identical to a door-less create. */
 	createSession(cwd: string, agentPreset?: string, door?: BirthDoor): Promise<{ sessionId: string }>;
 	prompt(sessionId: string, input: { text: string; images?: PromptImagePart[] }): Promise<{ accepted: boolean }>;
-	events(sessionId: string, since: number): Promise<DsiEventsResult>;
+	events(sessionId: string, since: number, opts?: DsiEventsOptions): Promise<DsiEventsResult>;
 	respond(sessionId: string, rpcId: string, payload: Record<string, unknown>): Promise<{ ok: boolean; accepted: boolean }>;
 	cancel(sessionId: string): Promise<{ ok: boolean; accepted: boolean }>;
 	/** The guarded landing route (ADR-0090 D2/D5). */
@@ -215,7 +219,8 @@ export function createDsiClient(options: DsiClientOptions): DsiClient {
 			}),
 		prompt: (id, { text, images }) =>
 			call('POST', `${session(id)}/prompt`, { text, ...(images === undefined ? {} : { images }) }),
-		events: (id, since) => call('GET', `${session(id)}/events?since=${since}`),
+		events: (id, since, opts) =>
+			call('GET', `${session(id)}/events?since=${since}${opts?.full ? '&full=1' : ''}`),
 		respond: (id, rpcId, payload) => call('POST', `${session(id)}/respond`, { rpcId, payload }),
 		cancel: (id) => call('POST', `${session(id)}/cancel`, {}),
 		file: (id, { name, mediaType, data }) => call('POST', `${session(id)}/file`, { name, mediaType, data }),

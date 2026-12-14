@@ -9,7 +9,7 @@
  *    none advises sending the photo as a document (an image-typed document takes the image road anyway).
  * Shared by both doors; the only bridge module it reads is dsi-client.ts.
  */
-import { DsiClientError, type PromptImagePart } from './dsi-client.ts';
+import { DsiClientError, type DsiClient, type PromptImagePart } from './dsi-client.ts';
 
 export type PromptRefusal = { kind: 'busy' } | { kind: 'model-no-images' } | null;
 
@@ -72,4 +72,41 @@ export function withLandedPaths(text: string, landed: readonly string[]): string
 		return `${BLOCK_HEAD}\n${block.length > 0 ? block + '\n' : ''}${lines}${tail}`;
 	}
 	return text.length === 0 ? `${BLOCK_HEAD}\n${lines}` : `${BLOCK_HEAD}\n${lines}\n\n${text}`;
+}
+
+/** Both DSI spellings for a missing session: DSH RPC `session/not-found` (502) and file-landing `session-not-found` (404) (ADR-0123 D2). */
+export function isSessionNotFound(err: unknown): boolean {
+	return err instanceof DsiClientError && (err.code === 'session/not-found' || err.code === 'session-not-found');
+}
+
+/** Verify against DSH's session ledger (events?since=-1&full=1) that a session is truly absent (ADR-0123 D2). */
+export async function confirmSessionMissing(client: Pick<DsiClient, 'events'>, sessionId: string): Promise<boolean> {
+	try {
+		await client.events(sessionId, -1, { full: true });
+		return false;
+	} catch (err) {
+		return isSessionNotFound(err);
+	}
+}
+
+export interface RecoverStaleSessionOptions<T> {
+	sessionId: string;
+	client: Pick<DsiClient, 'events'>;
+	run: (sessionId: string) => Promise<T>;
+	recreate: () => Promise<string>;
+	log?: (line: string) => void;
+}
+
+/** Verified one-shot recovery on confirmed stale sessions (ADR-0123 D2): never wipes on unconfirmed/transient errors, never loops. */
+export async function recoverStaleSession<T>(opts: RecoverStaleSessionOptions<T>): Promise<T> {
+	try {
+		return await opts.run(opts.sessionId);
+	} catch (err) {
+		if (!isSessionNotFound(err)) throw err;
+		const missing = await confirmSessionMissing(opts.client, opts.sessionId);
+		if (!missing) throw err;
+		const freshId = await opts.recreate();
+		opts.log?.(`stale session ${opts.sessionId} not found — recreated ${freshId}`);
+		return await opts.run(freshId);
+	}
 }

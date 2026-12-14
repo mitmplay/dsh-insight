@@ -1,5 +1,13 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.10.0
+
+2026-12-14 — **The Self-Healing Notebook (verified stale-session recovery, split media download/landing, stale `/cancel` cleanup, `dtime`/`crid` audit stamping, ADR-0123 W2, `6bcaf002`, `a9f5abd1`).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi` and `@deepseek-insight/chat-bridge` 0.8.0.
+
+- **Split Telegram media download from session file landing** (`src/attachments.ts`) — separated `downloadTelegramMedia` from `landTelegramMedia` (keeping `shapeAttachments` backwards-compatible) and rethrew `isSessionNotFound(err)` on `client.file()` failure so stale-session recovery retries landing without re-downloading Telegram media. Pinned by `tests/attachments.test.ts`.
+- **Verified one-shot stale-session recovery & `dtime`/`crid` audit stamping** (`src/index.ts`) — wrapped `[landTelegramMedia + promptAndStream]` (preserving per-attempt `ownership.claim`/`release` discipline) and `/skills` `catalog` in `recoverStaleSession`, cleared confirmed stale pointers on `/cancel` via `clearSession` (replying `nothing to cancel` without creating a session), added optional `messageId?: number` to `BotUpdate`/`toBotUpdate`, and stamped `dtime` + `crid` onto chat-map records across prompts, heals, `/new`, `/ws`, `/skills`, and `/cancel`. Pinned by `tests/commands.test.ts` and `tests/index-coverage.test.ts`.
+- **ADR-0122 Face MCP `skill.test.ts` alignment & bundled `chat-bridge` 0.8.0 refresh** (`tests/skill.test.ts`, `tests/publish/manifest.test.ts`) — updated `tests/skill.test.ts` to assert the ADR-0122 Face MCP recipe (`mcp__dsi__load_tools`, `mcp__dsi__telegram`) and rebuilt `dist/` bundling `chat-bridge` 0.8.0.
+
 ## 0.9.1
 
 2026-12-13 — **Lockstep bundled `chat-bridge` 0.7.0 refresh & test pins (ADR-0117 D4, `e96c60e7`, `2b3252f4`).** Publish is **operator-gated**.

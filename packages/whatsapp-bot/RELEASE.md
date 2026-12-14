@@ -1,5 +1,13 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
+## 0.10.0
+
+2026-12-14 — **The Self-Healing Notebook (verified stale-session recovery, pre-downloaded media retry safety, stale `/cancel` cleanup, `dtime`/`crid` audit stamping, ADR-0123 W2, `6bcaf002`, `a9f5abd1`).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi` and `@deepseek-insight/chat-bridge` 0.8.0.
+
+- **Rethrow `isSessionNotFound` on file landing while preserving plain landing notes** (`src/attachments.ts`) — `landFiles` now rethrows `session/not-found` errors from `client.file()` so stale-session recovery can heal and retry landing using already-downloaded Baileys media without a second `downloadMediaMessage` call. Pinned by `tests/attachments.test.ts`.
+- **Verified one-shot stale-session recovery & `dtime`/`crid` audit stamping** (`src/index.ts`) — pre-downloaded inbound media once via `shapeInbound` before `recoverStaleSession`, wrapped `[landFiles + promptAndTurn]` and `/skills` `catalog` in `recoverStaleSession`, updated `/cancel` to clear confirmed stale pointers via `clearSession` and reply `nothing to cancel` without creating a new session, and stamped `dtime` + `cleanCrid(msg.key.id)` onto chat-map records across prompts, heals, `/new`, `/ws`, `/skills`, and `/cancel` (`private-gate.ts` untouched). Pinned by `tests/router.test.ts`, `tests/index-coverage.test.ts`, and Live-Verify Gate on `:5201`.
+- **ADR-0122 Face MCP `skill.test.ts` alignment & bundled `chat-bridge` 0.8.0 refresh** (`tests/skill.test.ts`, `tests/publish/manifest.test.ts`) — updated `tests/skill.test.ts` to assert the ADR-0122 Face MCP recipe (`mcp__dsi__load_tools`, `mcp__dsi__whatsapp`) and rebuilt `dist/` bundling `chat-bridge` 0.8.0.
+
 ## 0.9.0
 
 2026-12-13 — **The Pairing Screen (QR matrix publisher, live pairing lifecycle, desktop/VM browser launch & hint, `privateMessage` default `mention`, ADR-0117, `5ab7b81e`, `b89ac4d7`).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi` and `@deepseek-insight/chat-bridge` 0.7.0.

@@ -1,7 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { DsiClientError, type PromptImagePart } from '../src/dsi-client.ts';
-import { classifyPromptError, imagesToLandings, noImagesLine, withLandedPaths } from '../src/prompt-fallback.ts';
+import { DsiClientError, type DsiClient, type DsiEventsResult, type PromptImagePart } from '../src/dsi-client.ts';
+import {
+	classifyPromptError,
+	confirmSessionMissing,
+	imagesToLandings,
+	isSessionNotFound,
+	noImagesLine,
+	recoverStaleSession,
+	withLandedPaths
+} from '../src/prompt-fallback.ts';
 
 const NO_IMAGES = { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' };
 
@@ -106,5 +114,122 @@ describe('withLandedPaths (ADR-0110 D6)', () => {
 
 	it('a block that ends with the text (no tail) still gains its lines', () => {
 		expect(withLandedPaths('Attached files:\n- /a.pdf', ['/p.jpg'])).toBe('Attached files:\n- /a.pdf\n- /p.jpg');
+	});
+});
+
+const OK_EVENTS: DsiEventsResult = { ok: true, entries: [], lastSeq: -1, running: false, pendingAnswers: [] };
+
+describe('isSessionNotFound (ADR-0123 D2)', () => {
+	it('matches 502 session/not-found and 404 session-not-found', () => {
+		expect(isSessionNotFound(new DsiClientError(502, 'session/not-found', 'not found'))).toBe(true);
+		expect(isSessionNotFound(new DsiClientError(404, 'session-not-found', 'no such session'))).toBe(true);
+	});
+
+	it('returns false for 503 host-unreachable, 502 session/agent-busy, 401, plain Error, and non-errors', () => {
+		expect(isSessionNotFound(new DsiClientError(503, 'host-unreachable', 'down'))).toBe(false);
+		expect(isSessionNotFound(new DsiClientError(502, 'session/agent-busy', 'busy'))).toBe(false);
+		expect(isSessionNotFound(new DsiClientError(401, 'unauthorized', 'nope'))).toBe(false);
+		expect(isSessionNotFound(new Error('session/not-found'))).toBe(false);
+		expect(isSessionNotFound(new Error('session-not-found'))).toBe(false);
+		expect(isSessionNotFound(null)).toBe(false);
+	});
+});
+
+describe('confirmSessionMissing (ADR-0123 D2)', () => {
+	it('calls events(sessionId, -1, { full: true }) and returns true only when that throws session/not-found', async () => {
+		const events = vi.fn<DsiClient['events']>().mockRejectedValueOnce(new DsiClientError(502, 'session/not-found', 'gone'));
+		expect(await confirmSessionMissing({ events }, 's-stale')).toBe(true);
+		expect(events).toHaveBeenCalledWith('s-stale', -1, { full: true });
+	});
+
+	it('returns false when events?full=1 resolves 200 (session still exists)', async () => {
+		const events = vi.fn<DsiClient['events']>().mockResolvedValueOnce(OK_EVENTS);
+		expect(await confirmSessionMissing({ events }, 's-live')).toBe(false);
+	});
+
+	it('returns false when events?full=1 throws 503 host-unreachable or a network error', async () => {
+		const events503 = vi.fn<DsiClient['events']>().mockRejectedValueOnce(new DsiClientError(503, 'host-unreachable', 'down'));
+		expect(await confirmSessionMissing({ events: events503 }, 's-live')).toBe(false);
+		const eventsNet = vi.fn<DsiClient['events']>().mockRejectedValueOnce(new Error('ECONNREFUSED'));
+		expect(await confirmSessionMissing({ events: eventsNet }, 's-live')).toBe(false);
+	});
+});
+
+describe('recoverStaleSession (ADR-0123 D2)', () => {
+	it('returns directly on healthy run without calling events or recreate', async () => {
+		const events = vi.fn<DsiClient['events']>();
+		const recreate = vi.fn(async () => 's-fresh');
+		const run = vi.fn(async (sid: string) => `ok:${sid}`);
+		const out = await recoverStaleSession({ sessionId: 's-1', client: { events }, run, recreate });
+		expect(out).toBe('ok:s-1');
+		expect(events).not.toHaveBeenCalled();
+		expect(recreate).not.toHaveBeenCalled();
+	});
+
+	it('heals once when run throws 502 session/not-found or 404 session-not-found and ledger confirms missing', async () => {
+		for (const firstErr of [
+			new DsiClientError(502, 'session/not-found', 'gone'),
+			new DsiClientError(404, 'session-not-found', 'gone')
+		]) {
+			const events = vi.fn<DsiClient['events']>().mockRejectedValueOnce(new DsiClientError(502, 'session/not-found', 'gone'));
+			const recreate = vi.fn(async () => 's-fresh');
+			const log = vi.fn();
+			const run = vi.fn(async (sid: string) => {
+				if (sid === 's-stale') throw firstErr;
+				return `healed:${sid}`;
+			});
+			const out = await recoverStaleSession({ sessionId: 's-stale', client: { events }, run, recreate, log });
+			expect(out).toBe('healed:s-fresh');
+			expect(events).toHaveBeenCalledTimes(1);
+			expect(events).toHaveBeenCalledWith('s-stale', -1, { full: true });
+			expect(recreate).toHaveBeenCalledTimes(1);
+			expect(run).toHaveBeenCalledTimes(2);
+			expect(log).toHaveBeenCalledTimes(1);
+			expect(String(log.mock.calls[0]?.[0])).toContain('s-stale');
+			expect(String(log.mock.calls[0]?.[0])).toContain('s-fresh');
+		}
+	});
+
+	it('never calls events or recreate for non-not-found errors (503, busy, 401)', async () => {
+		for (const err of [
+			new DsiClientError(503, 'host-unreachable', 'down'),
+			new DsiClientError(502, 'session/agent-busy', 'busy'),
+			new DsiClientError(401, 'unauthorized', 'bad token')
+		]) {
+			const events = vi.fn<DsiClient['events']>();
+			const recreate = vi.fn(async () => 's-fresh');
+			const run = vi.fn(async () => { throw err; });
+			await expect(recoverStaleSession({ sessionId: 's-1', client: { events }, run, recreate })).rejects.toBe(err);
+			expect(events).not.toHaveBeenCalled();
+			expect(recreate).not.toHaveBeenCalled();
+		}
+	});
+
+	it('skips recreate and rethrows original error when ledger check is unconfirmed (200 or 503)', async () => {
+		const orig = new DsiClientError(502, 'session/not-found', 'glitch');
+		for (const events of [
+			vi.fn<DsiClient['events']>().mockResolvedValueOnce(OK_EVENTS),
+			vi.fn<DsiClient['events']>().mockRejectedValueOnce(new DsiClientError(503, 'host-unreachable', 'down'))
+		]) {
+			const recreate = vi.fn(async () => 's-fresh');
+			const run = vi.fn(async () => { throw orig; });
+			await expect(recoverStaleSession({ sessionId: 's-1', client: { events }, run, recreate })).rejects.toBe(orig);
+			expect(events).toHaveBeenCalledTimes(1);
+			expect(recreate).not.toHaveBeenCalled();
+		}
+	});
+
+	it('is strictly one-shot: if retry also throws session/not-found, propagates honestly with zero second retry', async () => {
+		const firstErr = new DsiClientError(502, 'session/not-found', 'first');
+		const secondErr = new DsiClientError(502, 'session/not-found', 'second');
+		const events = vi.fn<DsiClient['events']>().mockRejectedValue(new DsiClientError(502, 'session/not-found', 'gone'));
+		const recreate = vi.fn(async () => 's-fresh');
+		const run = vi.fn(async (sid: string) => {
+			throw sid === 's-stale' ? firstErr : secondErr;
+		});
+		await expect(recoverStaleSession({ sessionId: 's-stale', client: { events }, run, recreate })).rejects.toBe(secondErr);
+		expect(events).toHaveBeenCalledTimes(1);
+		expect(recreate).toHaveBeenCalledTimes(1);
+		expect(run).toHaveBeenCalledTimes(2);
 	});
 });

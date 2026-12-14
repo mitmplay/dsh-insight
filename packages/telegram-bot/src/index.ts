@@ -24,10 +24,10 @@ import YAML from 'yaml';
 import { chatMapPathFor, parseBots, selectBot, type BotSpec } from '@deepseek-insight/chat-bridge/bots-config.ts';
 import { readDsiToken } from '@deepseek-insight/chat-bridge/dsi-token.ts';
 
-import { shapeAttachments, TELEGRAM_FILE_CAP_BYTES, type TelegramMediaLoader } from './attachments.ts';
-import { get, keyOf, loadChatMap, saveChatMap, setCwd, setSession, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
+import { downloadTelegramMedia, landTelegramMedia, TELEGRAM_FILE_CAP_BYTES, type DownloadedTelegramMedia, type TelegramMediaLoader } from './attachments.ts';
+import { cleanCrid, clearSession, get, keyOf, loadChatMap, saveChatMap, setCwd, setSession, touchChat, type ChatMap, type ChatTouchMeta } from '@deepseek-insight/chat-bridge/chat-map.ts';
 import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow } from '@deepseek-insight/chat-bridge/dsi-client.ts';
-import { classifyPromptError, imagesToLandings, noImagesLine, withLandedPaths } from '@deepseek-insight/chat-bridge/prompt-fallback.ts';
+import { classifyPromptError, confirmSessionMissing, imagesToLandings, isSessionNotFound, noImagesLine, recoverStaleSession, withLandedPaths } from '@deepseek-insight/chat-bridge/prompt-fallback.ts';
 import { peekSlotFromStamp } from '@deepseek-insight/chat-bridge/slot.ts';
 import { startStatusListener, type BotStatus } from '@deepseek-insight/chat-bridge/status-listener.ts';
 import { createTurnWatcher, reverseLookup, type TurnWatcher } from '@deepseek-insight/chat-bridge/turn-watcher.ts';
@@ -158,6 +158,8 @@ function readFileUtf8(path: string): string {
 export interface BotUpdate {
 	from: { id: number; username?: string; first_name?: string };
 	chat: { id: number; title?: string };
+	/** Inbound Telegram message_id for chat-map crid audit stamping (ADR-0123 D1/D3). */
+	messageId?: number;
 	text?: string;
 	caption?: string;
 	photo?: Array<{ file_id: string }>;
@@ -249,6 +251,28 @@ const BUSY = 'The agent is busy — try again shortly, or /cancel.';
 async function newSession(deps: BotDeps, cwd: string, presetOverride?: string): Promise<string> {
 	const preset = presetOverride ?? deps.settings.agentPreset;
 	return (await deps.client.createSession(cwd, preset, 'telegram')).sessionId;
+}
+
+/** Per-message audit metadata for chat-map stamping (ADR-0123 D1/D3). */
+function touchMetaFor(update: BotUpdate): ChatTouchMeta {
+	return { crid: cleanCrid(update.messageId !== undefined ? String(update.messageId) : null) };
+}
+
+/** Create a fresh Telegram session for this chat, stamp dtime/crid, and save the map. */
+async function recreateSession(deps: BotDeps, meta: ChatTouchMeta): Promise<string> {
+	const rec = get(deps.map, deps.chatId);
+	const sessionId = await newSession(deps, rec.cwd);
+	setSession(deps.map, deps.chatId, sessionId, meta);
+	deps.save(deps.map);
+	return sessionId;
+}
+
+/** Ensure a session exists for this chat, reporting whether it was newly created on entry. */
+async function ensureSession(deps: BotDeps, meta: ChatTouchMeta): Promise<{ sessionId: string; created: boolean }> {
+	const rec = get(deps.map, deps.chatId);
+	if (rec.sessionId !== null) return { sessionId: rec.sessionId, created: false };
+	const sessionId = await recreateSession(deps, meta);
+	return { sessionId, created: true };
 }
 
 /** `/new [--coder]` (ADR-0104 D5): the preset for THIS session, or a usage line and no create. */
@@ -486,27 +510,40 @@ export function startTurnWatcher(deps: {
 }
 
 /** `/skills` — the single door (ADR-0092 D4-D8): lazy session, catalog per invocation, list or run. */
-async function skillsCommand(deps: BotDeps, arg: string): Promise<void> {
+async function skillsCommand(deps: BotDeps, arg: string, meta: ChatTouchMeta): Promise<void> {
 	const { client, map } = deps;
 	// D7: no session → create one in the chat's cwd before the catalog read (the prompt path's own rule).
-	const rec = get(map, deps.chatId);
-	let sessionId = rec.sessionId;
-	if (sessionId === null) {
-		sessionId = await newSession(deps, rec.cwd);
-		setSession(map, deps.chatId, sessionId);
-		deps.save(map);
-	}
+	const { sessionId: initialSessionId, created: createdOnEntry } = await ensureSession(deps, meta);
+	let activeSessionId = initialSessionId;
+	let healed = false;
+	const log = deps.log ?? console.error;
+	const recreate = async (): Promise<string> => {
+		healed = true;
+		activeSessionId = await recreateSession(deps, meta);
+		return activeSessionId;
+	};
 
-	// D5: one read per invocation through the composer's own route; a failure is one line, no retry.
+	// D5: one read per invocation through the composer's own route; ADR-0123 D3 heals a confirmed stale session once.
 	let cat: Awaited<ReturnType<DsiClient['catalog']>>;
 	try {
-		cat = await client.catalog(sessionId);
+		cat = await recoverStaleSession({
+			sessionId: activeSessionId,
+			client,
+			recreate,
+			log: (line) => log(`[telegram-bot] ${line}`),
+			run: (sid) => client.catalog(sid)
+		});
 	} catch (err) {
 		if (err instanceof DsiClientError) {
 			await replyText(deps, `skills unavailable (DSI ${err.status} ${err.code})`);
 			return;
 		}
 		throw err;
+	}
+
+	if (!createdOnEntry && !healed) {
+		touchChat(map, deps.chatId, meta);
+		deps.save(map);
 	}
 
 	if (arg.length === 0) {
@@ -521,7 +558,7 @@ async function skillsCommand(deps: BotDeps, arg: string): Promise<void> {
 		return;
 	}
 	// D6: forward verbatim in the catalog's spelling; the host injects the body.
-	await promptAndStream(deps, sessionId, { text: `/${skill.name}${rest.length > 0 ? ` ${rest.join(' ')}` : ''}` });
+	await promptAndStream(deps, activeSessionId, { text: `/${skill.name}${rest.length > 0 ? ` ${rest.join(' ')}` : ''}` });
 }
 
 /* ===================== ADR-0100 D5 — @mention routing in a shared group ===================== */
@@ -586,6 +623,7 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 	if (isGroup && raw.length === 0 && update.photo === undefined && update.document === undefined) return;
 	const { client, map } = deps;
 	const rec = get(map, deps.chatId);
+	const meta = touchMetaFor(update);
 	const hasMedia = update.photo !== undefined || update.document !== undefined;
 
 	if (raw.startsWith('/')) {
@@ -603,7 +641,7 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 					return;
 				}
 				const sessionId = await newSession(deps, rec.cwd, parsed.preset);
-				setSession(map, deps.chatId, sessionId);
+				setSession(map, deps.chatId, sessionId, meta);
 				deps.save(map);
 				await replyText(deps, `new session in ${rec.cwd}`);
 				return;
@@ -613,7 +651,7 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 					await replyText(deps, `usage: /ws <path>  (current: ${rec.cwd})`);
 					return;
 				}
-				setCwd(map, deps.chatId, arg); // D8: cwd only — the live session is untouched
+				setCwd(map, deps.chatId, arg, meta); // D8: cwd only — the live session is untouched
 				deps.save(map);
 				await replyText(deps, `workspace set to ${arg} — applies to /new`);
 				return;
@@ -632,12 +670,24 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 					await replyText(deps, 'no session yet');
 					return;
 				}
-				const r = await client.cancel(rec.sessionId);
-				await replyText(deps, r.accepted ? 'cancel sent' : 'nothing to cancel');
-				return;
+				try {
+					const r = await client.cancel(rec.sessionId);
+					touchChat(map, deps.chatId, meta);
+					deps.save(map);
+					await replyText(deps, r.accepted ? 'cancel sent' : 'nothing to cancel');
+					return;
+				} catch (err) {
+					if (isSessionNotFound(err) && (await confirmSessionMissing(client, rec.sessionId))) {
+						clearSession(map, deps.chatId, meta);
+						deps.save(map);
+						await replyText(deps, 'nothing to cancel');
+						return;
+					}
+					throw err;
+				}
 			}
 			case '/skills':
-				await skillsCommand(deps, arg);
+				await skillsCommand(deps, arg, meta);
 				return;
 			default: {
 				const m = /^\/(\d{1,2})$/.exec(command);
@@ -668,21 +718,16 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 	}
 
 	// Ensure a session (first touch creates one in the chat's cwd).
-	let sessionId = rec.sessionId;
-	if (sessionId === null) {
-		sessionId = await newSession(deps, rec.cwd);
-		setSession(map, deps.chatId, sessionId);
-		deps.save(map);
-	}
-
-	let images: Parameters<DsiClient['prompt']>[1]['images'] = [];
+	const { sessionId: initialSessionId, created: createdOnEntry } = await ensureSession(deps, meta);
 	// ADR-0100 D5-T3 — only a message that gets the line looks its topic up, once.
 	const topic = groupText === undefined ? update.topic : await withTopicName(update, deps);
 	if (groupText !== undefined && update.topic !== undefined) deps.rememberTopic?.(update.topic); // ADR-0100 D5-R4 — the same rule that shows the clause remembers the return address
-	let text = groupText === undefined ? raw : groupPromptText({ ...update, ...(topic === undefined ? {} : { topic }) }, groupText);
+	const baseText = groupText === undefined ? raw : groupPromptText({ ...update, ...(topic === undefined ? {} : { topic }) }, groupText);
+	let downloaded: DownloadedTelegramMedia | null = null;
 	if (hasMedia) {
 		const photoSizes = update.photo ?? [];
-		const shaped = await shapeAttachments({
+		// ADR-0123 D3: download Telegram media ONCE before recovery so file/prompt retry never re-downloads.
+		downloaded = await downloadTelegramMedia({
 			photo: photoSizes.length > 0 ? { fileId: photoSizes[photoSizes.length - 1]!.file_id } : undefined,
 			document: update.document
 				? {
@@ -692,16 +737,35 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 						fileSize: update.document.file_size
 					}
 				: undefined,
-			caption: text, // the ROUTED text (ADR-0100 D5: a mention's prompt, not the whole caption)
-			client,
-			sessionId,
 			load: deps.load
 		});
-		images = shaped.images;
-		text = shaped.text;
 	}
 
-	await promptAndStream(deps, sessionId, { text, ...(images.length > 0 ? { images } : {}) });
+	let healed = false;
+	const log = deps.log ?? console.error;
+	await recoverStaleSession({
+		sessionId: initialSessionId,
+		client,
+		recreate: async () => {
+			healed = true;
+			return recreateSession(deps, meta);
+		},
+		log: (line) => log(`[telegram-bot] ${line}`),
+		run: async (sid) => {
+			let images: Parameters<DsiClient['prompt']>[1]['images'] = [];
+			let text = baseText;
+			if (downloaded) {
+				const shaped = await landTelegramMedia(downloaded, baseText, client, sid);
+				images = shaped.images;
+				text = shaped.text;
+			}
+			await promptAndStream(deps, sid, { text, ...(images.length > 0 ? { images } : {}) });
+		}
+	});
+	if (!createdOnEntry && !healed) {
+		touchChat(map, deps.chatId, meta);
+		deps.save(map);
+	}
 }
 
 /** The Telegram API surface pushCommandMenu needs — bot.api satisfies it; a fake does too. */
@@ -730,6 +794,7 @@ export function toBotUpdate(ctx: Context & { msg?: Record<string, unknown> }): B
 		| {
 				from?: { id: number; username?: string; first_name?: string };
 				chat: { id: number; title?: string };
+				message_id?: number;
 				text?: string;
 				caption?: string;
 				photo?: Array<{ file_id: string }>;
@@ -743,6 +808,7 @@ export function toBotUpdate(ctx: Context & { msg?: Record<string, unknown> }): B
 	return {
 		from: { id: msg.from.id, ...(msg.from.username === undefined ? {} : { username: msg.from.username }), ...(msg.from.first_name === undefined ? {} : { first_name: msg.from.first_name }) },
 		chat: { id: msg.chat.id, ...(msg.chat.title === undefined ? {} : { title: msg.chat.title }) },
+		...(typeof msg.message_id === 'number' ? { messageId: msg.message_id } : {}),
 		...(msg.text === undefined ? {} : { text: msg.text }),
 		...(msg.caption === undefined ? {} : { caption: msg.caption }),
 		...(msg.photo === undefined ? {} : { photo: msg.photo }),

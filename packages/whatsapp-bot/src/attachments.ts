@@ -12,6 +12,7 @@
  */
 import { PROMPT_IMAGE_MEDIA_TYPES } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import type { DsiClient, PromptImageMediaType, PromptImagePart } from '@deepseek-insight/chat-bridge/dsi-client.ts';
+import { isSessionNotFound } from '@deepseek-insight/chat-bridge/prompt-fallback.ts';
 
 /** The cap the Telegram door also applies (ADR-0090 D5); WhatsApp documents above it are not downloaded. */
 export const WHATSAPP_FILE_CAP_BYTES = 20 * 1024 * 1024;
@@ -187,6 +188,8 @@ export async function landFiles(
 			const out = await client.file(sessionId, { name: f.name, mediaType: f.mediaType, data: f.data });
 			landed.push(out.path);
 		} catch (err) {
+			// ADR-0123 D2/D3: let DSI missing-session errors escape to recoverStaleSession instead of hiding them in a note.
+			if (isSessionNotFound(err)) throw err;
 			notes.push(`"${f.name}" could not be landed (${err instanceof Error ? err.message : String(err)})`);
 		}
 	}

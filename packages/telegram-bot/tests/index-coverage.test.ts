@@ -473,6 +473,18 @@ describe('routeUpdate uncovered command edge branches', () => {
 		expect(h.sent).toEqual(['nothing to cancel']);
 	});
 
+	it('/cancel rethrows unconfirmed session/not-found and non-not-found errors without wiping map', async () => {
+		const h1 = makeRouterHarness({ sessionId: 's-keep' });
+		vi.mocked(h1.client.cancel).mockRejectedValueOnce(new DsiClientError(502, 'session/not-found', 'glitch'));
+		await expect(routeUpdate({ from: { id: 42 }, chat: { id: 42 }, text: '/cancel' }, h1.deps)).rejects.toThrow('session/not-found');
+		expect(h1.map['42']?.sessionId).toBe('s-keep');
+
+		const h2 = makeRouterHarness({ sessionId: 's-keep' });
+		vi.mocked(h2.client.cancel).mockRejectedValueOnce(new DsiClientError(503, 'host-unreachable', 'down'));
+		await expect(routeUpdate({ from: { id: 42 }, chat: { id: 42 }, text: '/cancel' }, h2.deps)).rejects.toThrow('host-unreachable');
+		expect(h2.map['42']?.sessionId).toBe('s-keep');
+	});
+
 	it('/1 with no session replies NOTHING_TO_ANSWER and skips client.events', async () => {
 		const h = makeRouterHarness();
 		await routeUpdate({ from: { id: 42 }, chat: { id: 42 }, text: '/1' }, h.deps);
@@ -520,6 +532,10 @@ describe('pushCommandMenu, toBotUpdate, telegramMediaLoader, resolveBotUsernames
 			photo,
 			document
 		});
+		const withMsgId = toBotUpdate({
+			msg: { from: { id: 7 }, chat: { id: 10 }, message_id: 4201, text: 'hi' }
+		} as Parameters<typeof toBotUpdate>[0]);
+		expect(withMsgId).toEqual({ from: { id: 7 }, chat: { id: 10 }, messageId: 4201, text: 'hi' });
 	});
 
 	it('telegramMediaLoader throws when Telegram returns no file_path', async () => {

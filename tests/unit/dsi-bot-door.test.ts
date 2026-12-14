@@ -173,8 +173,9 @@ describe('root package.json bots pin — lockstep with workspace bot manifests (
 
 describe('botPinnedVersion — reads exact pins from package.json safely (ADR-0118 D1)', () => {
 	it('returns exact trimmed pins for telegram/whatsapp and null for missing key, missing file, blank value, or invalid JSON', () => {
-		expect(botPinnedVersion('telegram')).toBe('0.9.1');
-		expect(botPinnedVersion('whatsapp')).toBe('0.9.0');
+		const rootPkg = JSON.parse(readFileSync(join(import.meta.dirname, '..', '..', 'package.json'), 'utf8'));
+		expect(botPinnedVersion('telegram')).toBe(rootPkg.bots.telegram);
+		expect(botPinnedVersion('whatsapp')).toBe(rootPkg.bots.whatsapp);
 		expect(botPinnedVersion('nonexistent')).toBeNull();
 
 		const dir = mkdtempSync(join(tmpdir(), 'bot-pin-'));
