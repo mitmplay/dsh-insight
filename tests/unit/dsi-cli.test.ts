@@ -4,9 +4,11 @@
  * wiring is pinned structurally (source order + syntax) plus a help smoke.
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { browserOpenUrl, dsiVersion } from '../../bin/lib/host-launch.mjs';
 
 const repoRoot = join(__dirname, '..', '..');
 const cli = readFileSync(join(repoRoot, 'bin', 'dsi.mjs'), 'utf-8');
@@ -338,5 +340,47 @@ describe('dsi.mjs — dsitoken bootstrap wiring (ADR-0116 D3/D4)', () => {
 		expect(webBranch).toContain("hostOwnership: 'attached'");
 		expect(webBranch).toContain('startDsiDevServer(uiPort, target.baseUrl');
 		expect(webBranch).toContain('startDsiServer(uiPort, target.baseUrl');
+	});
+});
+
+describe('host-launch — dsiVersion and browserOpenUrl (ADR-0121 D2/D3)', () => {
+	it('dsiVersion reads root package.json version and degrades to unknown without throwing', () => {
+		const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf-8')) as { version: string };
+		expect(dsiVersion()).toBe(pkg.version);
+		expect(dsiVersion(join(repoRoot, 'non-existent-package.json'))).toBe('unknown');
+
+		const dir = mkdtempSync(join(tmpdir(), 'dsi-ver-'));
+		try {
+			const bad = join(dir, 'bad.json');
+			writeFileSync(bad, '{not-json', 'utf8');
+			expect(dsiVersion(bad)).toBe('unknown');
+			const blank = join(dir, 'blank.json');
+			writeFileSync(blank, JSON.stringify({ version: '   ' }), 'utf8');
+			expect(dsiVersion(blank)).toBe('unknown');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('browserOpenUrl normalizes loopback/wildcard bind hosts to localhost and preserves custom hosts', () => {
+		for (const loopback of ['127.0.0.1', '0.0.0.0', '::1', '[::1]', '::', '[::]', '', '   ', undefined]) {
+			expect(browserOpenUrl(loopback, 5274)).toBe('http://localhost:5274/');
+		}
+		expect(browserOpenUrl('192.168.1.10', 5274)).toBe('http://192.168.1.10:5274/');
+		expect(browserOpenUrl('dsi.local', '5274')).toBe('http://dsi.local:5274/');
+		expect(browserOpenUrl('fe80::1', 5274)).toBe('http://[fe80::1]:5274/');
+		expect(browserOpenUrl('[fe80::1]', 5274)).toBe('http://[fe80::1]:5274/');
+	});
+
+	it('package.json prepare wires scripts/link-local-bin.mjs and bin/dsi.mjs wires version banners + browserOpenUrl (ADR-0121 D1-D3)', () => {
+		const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf-8')) as { scripts?: Record<string, string> };
+		expect(pkg.scripts?.prepare).toContain('node scripts/link-local-bin.mjs');
+		expect(cli).toContain('browserOpenUrl');
+		expect(cli).toContain('dsiVersion');
+		const webBranch = cli.slice(cli.indexOf("if (command === 'web')"));
+		expect(webBranch).toContain("dsi web v${dsiVersion()}: serving");
+		expect(webBranch).toContain("openBrowser(browserOpenUrl(host, uiPort))");
+		const syncFn = cli.slice(cli.indexOf("function runSyncedPair"), cli.indexOf("async function killOrphans"));
+		expect(syncFn).toContain("dsi dsh v${dsiVersion()}: serving");
 	});
 });

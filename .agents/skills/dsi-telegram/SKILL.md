@@ -1,30 +1,36 @@
 ---
 name: dsi-telegram
-description: The floor's Telegram bot as a declared citizen (ADR-0091 The Bot Slot). Run /dsi-telegram bare — or ask "is my Telegram bot up, which DSI is it on" — for the status table of every floor's bot; /dsi-telegram --on --bot <name> starts ONE declared bot detached with the upstream derived from the DSI_UI stamp (--bot is REQUIRED — no bot is bare-named, ADR-0100 as amended); /dsi-telegram --off --bot <name> stops only that bot by its verified pid. Behind it is ONE command; the agent never types a port, never scans processes, never pkill.
+description: "The floor's Telegram bot as a declared citizen (ADR-0091 The Bot Slot, ADR-0122 The Face MCP Door). Run /dsi-telegram bare — or ask 'is my Telegram bot up, which DSI is it on' — for the status table of every floor's bot; /dsi-telegram --on --bot <name> starts ONE declared bot detached (--bot is REQUIRED — no bot is bare-named, ADR-0100 as amended); /dsi-telegram --off --bot <name> stops only that bot by its verified pid. Agents call the DSI Face MCP tool mcp__dsi__telegram (loaded on demand via mcp__dsi__load_tools) — never touching Brain disk or local ~/.dsi/settings.yaml."
 ---
 
 # dsi-telegram — status · on · off
 
-Companions: ADR-0091 (`dev/architectural-decission/2026-12/`) for WHY the bot has a slot; ADR-0100 (and its 2026-12-06 D1/D2 amendment) for MANY bots on one floor and why every bot is named; ADR-0090 for the bot itself; ADR-0093 for the bot as its own npm package (two spellings, one command); KB `dev/kb/telegram/telegram-bridge.md` for day to day. This skill is the DO-path: one command, read its output verbatim.
+Companions: ADR-0122 (The Face MCP Door — DSI serves `/api/mcp` and DSH connects via `dsh-mcp-manager` with `toolLoading: on-demand` so split-floor agents never touch Brain disk); ADR-0091 (`dev/architectural-decission/2026-12/`) for WHY the bot has a slot; ADR-0100 (and its 2026-12-06 D1/D2 amendment) for MANY bots on one floor and why every bot is named; ADR-0090 for the bot itself; ADR-0093 for the bot as its own npm package; KB `dev/kb/telegram/telegram-bridge.md` for day to day. This skill is the DO-path: one MCP tool call, read its output verbatim.
 
-## The one recipe
+## The one recipe (DSI Face MCP — Setups 1–5)
 
-```bash
-dsi-telegram <status|on|off> --bot <name> [--slot k]     # --bot is optional for status only
-```
+1. If `mcp__dsi__telegram` is not yet in your active tool list (`toolLoading: on-demand`), call **`mcp__dsi__load_tools`** first to load `telegram`.
+2. Call **`mcp__dsi__telegram`** directly with typed JSON arguments — **zero `bash`, zero `curl`**. DSI executes its own local Face CLI against the Face machine's `~/.dsi/settings.yaml` and Face loopback `DSI_UI`.
 
-Installed (npm): `dsi-telegram …` from anywhere. Inside the DSI repo checkout: `pnpm --dir packages/telegram-bot floor …` from the repo root. Both spellings run the same `floor-cli.ts` (ADR-0093 D3). If neither is on this machine, the operator installs the package: `npm i -g @deepseek-insight/telegram-bot`. Bare = `status`. The table below writes `floor …` — read it as whichever spelling this machine has; never detect the layout in a command line, just run the one that is installed and read its output.
-
-| The operator says | You run |
+| The operator says | You call |
 |---|---|
-| "is my bot up?" / "which DSI is the bot on?" / bare `/dsi-telegram` | `floor` |
-| "start the bot" / `/dsi-telegram --on` | `floor on --bot <name>` — **ask which bot if not named**; never run a bare `on` (it exits 1 and spawns nothing) |
-| "stop the bot" / `/dsi-telegram --off` | `floor off --bot <name>` — same rule |
-| "…on floor 3" | add `--slot 3` |
-| "start the ops bot" / `/dsi-telegram --on --bot ops` | `floor on --bot ops` |
-| "stop the ops bot" / `/dsi-telegram --off --bot ops` | `floor off --bot ops` — never another bot's |
-| "which bots are up?" / "which bots are there?" | `floor` — one row per declared bot; the declared names are also what a bare `on` prints |
+| "is my bot up?" / "which DSI is the bot on?" / bare `/dsi-telegram` | `mcp__dsi__telegram({ verb: "status" })` |
+| "start the bot" / `/dsi-telegram --on` | `mcp__dsi__telegram({ verb: "on", bot: "<name>" })` — **ask which bot if not named**; never run a bare `on` (it exits 1 and spawns nothing) |
+| "stop the bot" / `/dsi-telegram --off` | `mcp__dsi__telegram({ verb: "off", bot: "<name>" })` — same rule |
+| "…on floor 3" (or second Mac window on Setup 3) | add `slot: 3` (or `slot: 2`) |
+| "start the ops bot" / `/dsi-telegram --on --bot ops` | `mcp__dsi__telegram({ verb: "on", bot: "ops" })` |
+| "stop the ops bot" / `/dsi-telegram --off --bot ops` | `mcp__dsi__telegram({ verb: "off", bot: "ops" })` — never another bot's |
+| "which bots are up?" / "which bots are there?" | `mcp__dsi__telegram({ verb: "status" })` — one row per declared bot |
 | "have one bot hand a task to another" / "watch a hand-off in the group" / "why did nothing appear when I asked X to ask Y?" | nothing to run from here — it is a Telegram message: `@whezagl_bot ask relaywizard <the task>` → four messages in order (ADR-0101). The `dispatch` tool is mounted only in the `telegram-ops` preset; if a NEW ops session lacks it, the preset row was edited after boot — re-mount with `plugin_manager set_bundle` off/on `@local/dsh-telegram-presets`. Mechanics: `dev/kb/2026-12-06 - KB — Bot-to-Bot Dispatch — …md` |
+
+### ⛔ If `mcp__dsi__*` is unavailable — STOP LOUDLY, NEVER fall back locally
+
+Do **NOT** fall back to running local `dsi-telegram` in `bash` or reading local `~/.dsi/settings.yaml`! On Setup 4 the Brain VM has no `~/.dsi/settings.yaml`, and on Setup 5 a local fallback **silently mutates and kills the wrong machine's bots** on the Mac instead of the VM (ADR-0122 D4). Stop and tell the operator:
+
+- Ensure the Brain DSH host has the latest blueprints installed (`dsi dsh --blueprints`) so the `mcp-server-dsi` server row is registered.
+- Ensure `dsh web` carries the Face address in `DSI_UI` (for Setup 4: `DSI_UI=http://host.internal:<dsi-port>`, e.g. `http://host.internal:5274`; for Setup 5: `DSI_UI=http://127.0.0.1:5174`) and that DSI is running.
+
+*(Operator-only Face terminal note: an operator sitting directly in a terminal on the Face machine can still run `dsi-telegram …` or `pnpm --dir packages/telegram-bot floor …` by hand — that is never an agent fallback.)*
 
 ## How it works (so you never improvise)
 
@@ -81,7 +87,8 @@ With more than one declared bot the table gains a `bot` column and one row per b
 4. One bot per Telegram token — **per bot**. If any floor already runs THE SAME bot, `on` for it on another floor refuses — that refusal is the feature (ADR-0091 D6), not a bug to route around. A different declared bot running elsewhere is not a collision.
 5. The bot is a floor citizen, not your child: it is spawned detached on purpose. Do not "help" by restarting it inside your turn.
 6. The settings (`~/.dsi/settings.yaml`) are machine-wide: top-level `dsitoken` directly above `telegram:` (the shared bridge secret, auto-generated on DSI boot and before `on` spawns; older configs upgrade automatically on restart — ADR-0116) and `telegram.bots[]` (`name`, `botToken`, `allowUserIds`, optional `agentPreset`). `agentPreset` absent → `bot-std`, sealed; the host default is never used by a bot (ADR-0108 D2; telegram-bot 0.6.0). `not starting: … missing telegram.botToken …` in the log means an entry is incomplete; `not starting: duplicate bot name …` / `no bot named …` means the list is wrong; `has no bots list — wrap the block in bots:` means a pre-amendment flat block — point at `packages/telegram-bot/README.md` (*Many bots*).
-7. Verify on the surface: after `on`, read the bot's `GET http://127.0.0.1:4k9i/` yourself (node http — 4190 is on fetch's blocklist) and confirm the `upstream` is this floor's `DSI_UI` and the body's `bot` is the name you started; after `off`, confirm the port is closed. Report what you saw, not what you expect.
+7. Verify on the surface via MCP: after `on` or `off`, re-call `mcp__dsi__telegram({ verb: "status" })` (passing the same `slot` if one was specified) instead of probing local `127.0.0.1:4k9i/`. Confirm the bot row reports `up` (with its Face `upstream` and matching bot name) after `on`, or `down` after `off`. Report what you saw verbatim, not what you expect.
+8. Never fall back to local `dsi-telegram` CLI or local `~/.dsi/settings.yaml` when `mcp__dsi__*` is missing or errors — fail loud and point the operator at `dsi dsh --blueprints` and `DSI_UI` (ADR-0122 D4).
 
 ## Open question
 

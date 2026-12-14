@@ -67,6 +67,36 @@ export function dshWebVersion() {
 	const version = doc?.dsh?.webVersion;
 	return typeof version === 'string' && version !== '' ? version : 'latest';
 }
+
+/** This DSI package's own version from package.json (ADR-0121 D2).
+ *  Degrades to "unknown" on missing or unreadable manifests — never throws. */
+/** @param {string} [pkgPath] @returns {string} */
+export function dsiVersion(pkgPath = path.join(packageRoot, 'package.json')) {
+	try {
+		const doc = JSON.parse(readFileSync(pkgPath, 'utf-8'));
+		const version = doc?.version;
+		return typeof version === 'string' && version.trim() !== '' ? version.trim() : 'unknown';
+	} catch {
+		return 'unknown';
+	}
+}
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', '0.0.0.0', '::1', '[::1]', '::', '[::]']);
+
+/** Build the browser URL for a serving host/port (ADR-0121 D3).
+ *  Rewrites loopback and wildcard bind addresses to `localhost` so `dsi web`
+ *  shares one browser origin with `dsi dsh --sync` and `--wa` `/pair`, while
+ *  preserving explicit LAN IPs or custom hostnames. */
+/** @param {string | undefined} host @param {string | number} port @returns {string} */
+export function browserOpenUrl(host, port) {
+	const raw = typeof host === 'string' ? host.trim() : '';
+	if (raw === '' || LOOPBACK_HOSTS.has(raw.toLowerCase())) {
+		return `http://localhost:${port}/`;
+	}
+	const needsBrackets = raw.includes(':') && !raw.startsWith('[') && !raw.endsWith(']');
+	const displayHost = needsBrackets ? `[${raw}]` : raw;
+	return `http://${displayHost}:${port}/`;
+}
 /** True when @deepseek-ai/dsh@version already sits in an npx cache —
  *  the probe scans the same cache layout npm exec populates
  *  (the _npx cache dirs npm exec populates).

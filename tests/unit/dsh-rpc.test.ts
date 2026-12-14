@@ -482,4 +482,14 @@ describe('dsh-rpc scheduler methods (ADR-0058 W2 — the read-only shelf face)',
 		});
 		expect(parseResponse(missReply, 'pin-sched-view')).toEqual({ id: 'task-404', code: 'schedule_not_found' });
 	});
+
+	it('mcpManager/restart method and args builder match dsh-mcp-manager wire shape (ADR-0122 D3)', () => {
+		expect(DSH_METHODS.mcpRestart).toBe('mcpManager/restart');
+		expect(DSH_ARGS.mcpRestart('dsi')).toEqual({ name: 'dsi' });
+		const envelope = JSON.parse(
+			encodeRequest('pin-mcp-restart', DSH_METHODS.mcpRestart, DSH_ARGS.mcpRestart('dsi'))
+		) as { method: string; payload: unknown };
+		expect(envelope.method).toBe('mcpManager/restart');
+		expect(envelope.payload).toEqual({ name: 'dsi' });
+	});
 });

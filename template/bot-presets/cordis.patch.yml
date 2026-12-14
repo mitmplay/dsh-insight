@@ -199,3 +199,14 @@
                   thresholdChars: 8192
                   headChars: 4096
                   tailChars: 1024
+    # ADR-0122 D3: the DSI Face MCP door — connects DSH dsh-mcp-manager to
+    # DSI stateless /api/mcp with on-demand tool loading (zero per-turn cost,
+    # boot-order safe via failOnStartupError: false + mcpManager/restart).
+    - id: mcp-server-dsi
+      name: '@deepseek-ai/dsh-mcp-manager/server'
+      config:
+        serverName: dsi
+        transport: streamable-http
+        toolLoading: on-demand
+        toolCallTimeoutMs: 50000
+        url: !!js (process.env.DSI_UI ?? 'http://127.0.0.1:5174') + '/api/mcp'

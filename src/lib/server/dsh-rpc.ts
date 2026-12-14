@@ -153,7 +153,9 @@ export const DSH_METHODS = {
 	 */
 	scheduleList: 'schedule/list',
 	/** args `{request:{id}}` — see scheduleList; unknown id = the body-code miss. */
-	scheduleView: 'schedule/view'
+	scheduleView: 'schedule/view',
+	/** ADR-0122 D3: best-effort wake-up for a named MCP server in dsh-mcp-manager ({ name }). */
+	mcpRestart: 'mcpManager/restart'
 } as const;
 
 /** Per-endpoint args-key layout: the JS parameter name on the wire (0.1.2). */
@@ -224,7 +226,9 @@ export const DSH_ARGS = {
 	 *  sends `{request:{}}` = the host's list defaults. */
 	scheduleList: (request: Record<string, unknown> = {}): Record<string, unknown> => ({ request }),
 	/** schedule/view `{request:{id}}` — the wrapper is mandatory (fork precedent). */
-	scheduleView: (id: string): Record<string, unknown> => ({ request: { id } })
+	scheduleView: (id: string): Record<string, unknown> => ({ request: { id } }),
+	/** mcpManager/restart `{name}` — flat parameter matching @deepseek-ai/dsh-mcp-manager typert host. */
+	mcpRestart: (name: string): Record<string, unknown> => ({ name })
 } as const;
 
 /**

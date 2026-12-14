@@ -21,6 +21,7 @@ import { dirname } from 'node:path';
 import { ensureDsiTokenFile } from '@deepseek-insight/chat-bridge/dsi-token.js';
 import { paraglideMiddleware } from '$lib/paraglide/server';
 import { readOperatorYamlLocale } from '$lib/server/locale';
+import { wakeDsiMcpOnce } from '$lib/server/mcp/wake';
 import { dsiSettingsPath, ensureDsiHome } from '$lib/server/settings-document';
 import { resolveUiLocale, UI_LOCALES } from '$lib/config';
 
@@ -53,6 +54,9 @@ export const init: ServerInit = () => {
 };
 
 export const handle: Handle = async ({ event, resolve }) => {
+	if (event.url.pathname !== '/api/mcp' && process.env.VITEST !== 'true') {
+		void wakeDsiMcpOnce();
+	}
 	const yamlLocale = readOperatorYamlLocale();
 	let request = event.request;
 	// Inject the yaml default ONLY when no valid cookie spoke: an invalid or

@@ -1,29 +1,34 @@
 ---
 name: dsi-whatsapp
-description: "The floor's WhatsApp bots as declared citizens (ADR-0098 D8, ADR-0105 The Second Number — several WhatsApp bots per floor, each its own number, on Baileys). Run /dsi-whatsapp bare — or ask 'is my WhatsApp bot up, which DSI is it on' — for the status table of every floor's bots; /dsi-whatsapp --on starts every paired bot of THIS floor detached with the upstream derived from the DSI_UI stamp; /dsi-whatsapp --off stops them by their verified pids; /dsi-whatsapp --pair --bot <name> [--allow <number>]… adds a WhatsApp number by writing its entry to ~/.dsi/settings.yaml first and then showing the QR the operator must scan; /dsi-whatsapp --unpair --bot <name> logs the number out and removes its entry. Behind it is ONE command; the agent never types a port, never scans processes, never kills by name."
+description: "The floor's WhatsApp bots as declared citizens (ADR-0098 D8, ADR-0105 The Second Number, ADR-0122 The Face MCP Door). Run /dsi-whatsapp bare — or ask 'is my WhatsApp bot up, which DSI is it on' — for the status table of every floor's bots; /dsi-whatsapp --on starts every paired bot of THIS floor detached; /dsi-whatsapp --off stops them by their verified pids; /dsi-whatsapp --pair --bot <name> [--allow <number>]… adds a WhatsApp number on the Face machine and opens/prints the /pair QR screen; /dsi-whatsapp --unpair --bot <name> logs the number out and removes its entry. Agents call the DSI Face MCP tool mcp__dsi__whatsapp (loaded on demand via mcp__dsi__load_tools) — never touching Brain disk or local ~/.dsi/settings.yaml."
 ---
 
 # dsi-whatsapp — status · on · off · pair · unpair
 
-Companions: ADR-0105 (The Second Number — WhatsApp declares its bots like Telegram, and pairing is the act that adds one) for WHY there is a list and two verbs; ADR-0098 for WHY there is a second door and why it is WhatsApp on the operator's own number; ADR-0100 for the many-bot floor; ADR-0091 for the slot; ADR-0090 for the choke point; KB `dev/kb/whatsapp/whatsapp-bridge.md` for day to day. This skill is the DO-path: one command, read its output verbatim. Its sibling is `dsi-telegram`; the two faces are separate citizens of the same floor (Telegram 4k90 +, WhatsApp 4k50 +) and never stop each other.
+Companions: ADR-0122 (The Face MCP Door — DSI serves `/api/mcp` and DSH connects via `dsh-mcp-manager` with `toolLoading: on-demand` so split-floor agents never touch Brain disk); ADR-0105 (The Second Number — WhatsApp declares its bots like Telegram, and pairing is the act that adds one); ADR-0098 for WHY there is a second door; ADR-0100 for the many-bot floor; ADR-0091 for the slot; ADR-0090 for the choke point; KB `dev/kb/whatsapp/whatsapp-bridge.md` for day to day. This skill is the DO-path: one MCP tool call, read its output verbatim. Its sibling is `dsi-telegram`; the two faces are separate citizens of the same floor (Telegram 4k90 +, WhatsApp 4k50 +) and never stop each other.
 
-## The one recipe
+## The one recipe (DSI Face MCP — Setups 1–5)
 
-```bash
-dsi-whatsapp <status|on|off|pair|unpair> [--bot <name>] [--slot k]     # bare = status; on/off with no --bot = every declared bot
-dsi-whatsapp pair --bot <name> [--allow <number>]… [--preset <name>]    # add (or re-pair) a WhatsApp number
-```
+1. If `mcp__dsi__whatsapp` is not yet in your active tool list (`toolLoading: on-demand`), call **`mcp__dsi__load_tools`** first to load `whatsapp`.
+2. Call **`mcp__dsi__whatsapp`** directly with typed JSON arguments — **zero `bash`, zero `curl`**. DSI executes its own local Face CLI against the Face machine's `~/.dsi/settings.yaml`, Face loopback `DSI_UI`, and Face Chrome `/pair`.
 
-Installed (npm): `dsi-whatsapp …` from anywhere. Inside the DSI repo checkout: `pnpm --dir packages/whatsapp-bot floor …` from the repo root. Both spellings run the same `floor-cli.ts` (ADR-0093 D3). Bare = `status`. The table below writes `floor …` — read it as whichever spelling this machine has; never detect the layout in a command line, just run the one that is installed and read its output.
-
-| The operator says | You run |
+| The operator says | You call |
 |---|---|
-| "is my WhatsApp bot up?" / bare `/dsi-whatsapp` | `floor` |
-| "start the WhatsApp bot(s)" / `/dsi-whatsapp --on` | `floor on` (every declared bot; add `--bot <name>` for one) |
-| "stop the WhatsApp bot(s)" / `/dsi-whatsapp --off` | `floor off` (every declared bot; add `--bot <name>` for one) |
-| `/dsi-whatsapp --pair --bot <name>` — add a second number | `floor pair --bot <name> [--allow <number>]… [--preset <name>]` |
-| `/dsi-whatsapp --unpair --bot <name>` — remove a number | `floor unpair --bot <name>` |
-| "…on floor 3" | add `--slot 3` |
+| "is my WhatsApp bot up?" / bare `/dsi-whatsapp` | `mcp__dsi__whatsapp({ verb: "status" })` |
+| "start the WhatsApp bot(s)" / `/dsi-whatsapp --on` | `mcp__dsi__whatsapp({ verb: "on" })` (every declared bot; add `bot: "<name>"` for one) |
+| "stop the WhatsApp bot(s)" / `/dsi-whatsapp --off` | `mcp__dsi__whatsapp({ verb: "off" })` (every declared bot; add `bot: "<name>"` for one) |
+| `/dsi-whatsapp --pair --bot <name>` — add a second number | `mcp__dsi__whatsapp({ verb: "pair", bot: "<name>", allow?: ["<digits>"], preset?: "<name>" })` |
+| `/dsi-whatsapp --unpair --bot <name>` — remove a number | `mcp__dsi__whatsapp({ verb: "unpair", bot: "<name>" })` |
+| "…on floor 3" (or second Mac window on Setup 3) | add `slot: 3` (or `slot: 2`) |
+
+### ⛔ If `mcp__dsi__*` is unavailable — STOP LOUDLY, NEVER fall back locally
+
+Do **NOT** fall back to running local `dsi-whatsapp` in `bash` or reading local `~/.dsi/settings.yaml`! On Setup 4 the Brain VM has no `~/.dsi/settings.yaml`, and on Setup 5 a local fallback **silently mutates and kills the wrong machine's bots** on the Mac instead of the VM (ADR-0122 D4). Stop and tell the operator:
+
+- Ensure the Brain DSH host has the latest blueprints installed (`dsi dsh --blueprints`) so the `mcp-server-dsi` server row is registered.
+- Ensure `dsh web` carries the Face address in `DSI_UI` (for Setup 4: `DSI_UI=http://host.internal:<dsi-port>`, e.g. `http://host.internal:5274`; for Setup 5: `DSI_UI=http://127.0.0.1:5174`) and that DSI is running.
+
+*(Operator-only Face terminal note: an operator sitting directly in a terminal on the Face machine can still run `dsi-whatsapp …` or `pnpm --dir packages/whatsapp-bot floor …` by hand — that is never an agent fallback.)*
 
 ## How it works (so you never improvise)
 
@@ -98,7 +103,8 @@ this floor: slot 1 (DSI_UI http://127.0.0.1:5x75)
 6. The Telegram bots (4k90 +) and these (4k50 +) are separate citizens. Stopping one never touches the other; never stop the Telegram bot to test WhatsApp.
 7. The settings (`~/.dsi/settings.yaml`) are machine-wide: `whatsapp.bots[]` (each bot's `allowJids` — digits-only numbers or `<number>@s.whatsapp.net` — `allowGroups`, `agentPreset`, `cwd`), and the top-level bridge secret `dsitoken` directly above `telegram:` that both doors share (auto-generated on DSI boot and before `pair`/`on` spawns; older configs upgrade automatically on restart — ADR-0116). `agentPreset` absent → `bot-std`, sealed; the host default is never used by a bot (ADR-0108 D2; whatsapp-bot 0.3.0). Change the list with `pair`/`unpair`, not by hand; a bot with an empty `allowJids` answers `/id` only (pairing mode). Your JID: send `/id` to the bot once it is up. In a group a bot answers only an @mention **by either of its names** — its phone number or its LID, the handle a group lists it under (ADR-0112) — from an allow-listed sender; a refusal is written to the bot's log (`group message ignored — …`), never to the chat. The **shared inbox** (ADR-0113, amended ADR-0117 D6): `whatsapp.wakeupBot` is the one character that wakes a bot in a private chat — `@` when absent, **written quoted** — and each bot's `privateMessage` is `mention` (default: answered only when the first word starts with that character, any name, or a contact chip, and that word is stripped), `allow` (every private message answered — for dedicated bot numbers) or `disabled` (no private reply at all, `/id` excepted); a message left for the operator is silent in the chat and one line in the log (`private message ignored — …`), both keys are hand-edited (`pair`/`unpair` leave them), and the boot line `private messages: <mode>` says what a running bot loaded. And a **mention picked from the contact list is a chip, and a chip is an address** (ADR-0114): in a group the chip is read from a photo, document, audio or video too, and in a private chat `@Bot /new --coder` runs on an `allow` bot as well as a `mention` one (the first word is stripped); a hand-typed `@name` carries no list, so it is not a chip. One message may name several bots — `@A @B /new --coder` runs on both: every chip at the front is the address line, and the whole run is stripped. The same holds **in a group**: once a bot is named by a chip, the chips at the front come off, so `@Bot /new --coder` is the command and not a prompt. Every prompt a bot forwards begins with a correlation line `[crid:<id>] via WhatsApp · <bot> · <group | private>` (ADR-0115): a prompt typed in the Web GUI has none, so a transcript says which is which, and the bot's `message from` log line carries the same id.
 8. The agent's Markdown reaches the phone as WhatsApp's own markers with the marker characters in prose backslash-escaped; when WhatsApp rejects a send the bot resends the same chunk as plain text and logs one line. Over-long replies arrive as several messages, cut on a paragraph.
-9. Verify on the surface: after `on` or `pair`, read `GET http://127.0.0.1:<port>/` yourself (node http — the row is on fetch's blocklist) and confirm the `upstream` is this floor's `DSI_UI`, `bot` is the name and `number` is filled once paired; after `off`, confirm the port is closed. Report what you saw, not what you expect.
+9. Verify on the surface via MCP: after `on`, `pair`, or `off`, re-call `mcp__dsi__whatsapp({ verb: "status" })` (passing the same `slot` if one was specified) instead of probing local `127.0.0.1:<port>`. Confirm the bot row reports `up` (with its Face `upstream` and `paired` state once scanned) after `on`/`pair`, or `down` after `off`. Report what you saw verbatim, not what you expect.
+10. Never fall back to local `dsi-whatsapp` CLI or local `~/.dsi/settings.yaml` when `mcp__dsi__*` is missing or errors — fail loud and point the operator at `dsi dsh --blueprints` and `DSI_UI` (ADR-0122 D4).
 
 ## Open question
 

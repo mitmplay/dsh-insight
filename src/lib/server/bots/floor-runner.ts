@@ -1,0 +1,322 @@
+/**
+ * Face bot CLI runner (ADR-0122 D2).
+ *
+ * Pure Node boundary executing the Face machine's own `dsi-whatsapp` /
+ * `dsi-telegram` floor CLI with strict allow-list validation, shell-free
+ * `execFile`, deterministic binary resolution (`PATH` -> repo dist fallback),
+ * and Face-local `DSI_UI` + `DSI_CONFIG_PATH` env stamping.
+ *
+ * Module boundary: MUST NOT import `@sveltejs/kit` or `@modelcontextprotocol/sdk`.
+ */
+
+import { execFile, execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { dsiSettingsPath } from '../settings-document';
+
+export type BotFace = 'whatsapp' | 'telegram';
+export type BotVerb = 'status' | 'on' | 'off' | 'pair' | 'unpair';
+export type BotRunnerErrorCode = 'invalid-args' | 'cli-missing' | 'timeout' | 'exec-error';
+
+export const BOT_NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
+export const ALLOW_NUM_RE = /^[1-9][0-9]{3,19}$/;
+export const BOT_CLI_TIMEOUT_MS = 45_000;
+export const BOT_CLI_MAX_BUFFER = 256 * 1024;
+
+const WHATSAPP_VERBS: readonly BotVerb[] = ['status', 'on', 'off', 'pair', 'unpair'];
+const TELEGRAM_VERBS: readonly BotVerb[] = ['status', 'on', 'off'];
+
+export interface ValidatedBotRequest {
+	face: BotFace;
+	verb: BotVerb;
+	bot?: string;
+	slot?: number;
+	allow?: string[];
+	preset?: string;
+}
+
+export type ValidateBotResult =
+	| { ok: true; value: ValidatedBotRequest }
+	| { ok: false; error: string };
+
+export interface ResolvedBotCli {
+	command: string;
+	prefixArgs: string[];
+}
+
+export interface ResolveBotCliSeams {
+	which?: (bin: string) => string | null;
+	exists?: (path: string) => boolean;
+	cwd?: string;
+	execPath?: string;
+}
+
+export interface ExecBotOptions {
+	env: Record<string, string | undefined>;
+	timeout: number;
+	maxBuffer: number;
+}
+
+export interface ExecBotResult {
+	exitCode: number | null;
+	stdout: string;
+	stderr: string;
+	timedOut?: boolean;
+	errorMessage?: string;
+}
+
+export interface RunBotSeams extends ResolveBotCliSeams {
+	env?: Record<string, string | undefined>;
+	settingsPath?: string;
+	exec?: (command: string, args: string[], opts: ExecBotOptions) => Promise<ExecBotResult>;
+}
+
+export interface BotCliResult {
+	ok: boolean;
+	exitCode: number | null;
+	output: string;
+	stderr: string;
+	errorCode?: BotRunnerErrorCode;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Validate face + tool input strictly against the allow-list before touching the OS. */
+export function validateBotRequest(face: unknown, input: unknown): ValidateBotResult {
+	if (face !== 'whatsapp' && face !== 'telegram') {
+		return { ok: false, error: `unsupported bot face: ${String(face)} (expected whatsapp or telegram)` };
+	}
+	if (input !== undefined && input !== null && !isPlainRecord(input)) {
+		return { ok: false, error: 'invalid arguments: expected an object' };
+	}
+	const raw: Record<string, unknown> = isPlainRecord(input) ? input : {};
+
+	const verbRaw = raw.verb === undefined ? 'status' : raw.verb;
+	const allowedVerbs = face === 'whatsapp' ? WHATSAPP_VERBS : TELEGRAM_VERBS;
+	if (typeof verbRaw !== 'string' || !allowedVerbs.includes(verbRaw as BotVerb)) {
+		return {
+			ok: false,
+			error: `invalid verb for ${face}: ${String(verbRaw)} (allowed: ${allowedVerbs.join(', ')})`
+		};
+	}
+	const verb = verbRaw as BotVerb;
+
+	const value: ValidatedBotRequest = { face, verb };
+
+	if (raw.bot !== undefined) {
+		if (typeof raw.bot !== 'string' || !BOT_NAME_RE.test(raw.bot)) {
+			return {
+				ok: false,
+				error: `invalid bot name "${String(raw.bot)}" (must match ${BOT_NAME_RE.source})`
+			};
+		}
+		value.bot = raw.bot;
+	}
+
+	if (raw.slot !== undefined) {
+		if (typeof raw.slot !== 'number' || !Number.isInteger(raw.slot) || raw.slot < 1 || raw.slot > 9) {
+			return { ok: false, error: `invalid slot "${String(raw.slot)}" (must be an integer 1..9)` };
+		}
+		value.slot = raw.slot;
+	}
+
+	if (raw.allow !== undefined) {
+		if (face !== 'whatsapp' || verb !== 'pair') {
+			return { ok: false, error: '`allow` is only supported for whatsapp pair' };
+		}
+		if (!Array.isArray(raw.allow)) {
+			return { ok: false, error: 'invalid allow: expected an array of phone numbers (digits only)' };
+		}
+		const allow: string[] = [];
+		for (const item of raw.allow) {
+			if (typeof item !== 'string' || !ALLOW_NUM_RE.test(item)) {
+				return {
+					ok: false,
+					error: `invalid allow number "${String(item)}" (digits only, no +, matching ${ALLOW_NUM_RE.source})`
+				};
+			}
+			allow.push(item);
+		}
+		if (allow.length > 0) value.allow = allow;
+	}
+
+	if (raw.preset !== undefined) {
+		if (face !== 'whatsapp' || verb !== 'pair') {
+			return { ok: false, error: '`preset` is only supported for whatsapp pair' };
+		}
+		if (typeof raw.preset !== 'string' || !BOT_NAME_RE.test(raw.preset)) {
+			return {
+				ok: false,
+				error: `invalid preset "${String(raw.preset)}" (must match ${BOT_NAME_RE.source})`
+			};
+		}
+		value.preset = raw.preset;
+	}
+
+	return { ok: true, value };
+}
+
+/** Build the clean argv array for `dsi-<face>` / `floor-cli.js` (never a shell string). */
+export function buildBotCliArgs(req: ValidatedBotRequest): string[] {
+	const args: string[] = [req.verb];
+	if (req.bot !== undefined) args.push('--bot', req.bot);
+	if (req.allow !== undefined) {
+		for (const num of req.allow) {
+			args.push('--allow', num);
+		}
+	}
+	if (req.preset !== undefined) args.push('--preset', req.preset);
+	if (req.slot !== undefined) args.push('--slot', String(req.slot));
+	return args;
+}
+
+/** Stamp Face-local `DSI_UI` and `DSI_CONFIG_PATH` so bots always dial this Face loopback. */
+export function faceLocalEnv(
+	env: Record<string, string | undefined> = process.env,
+	settingsPath: string = dsiSettingsPath()
+): Record<string, string | undefined> {
+	const port = env.PORT?.trim() || '5174';
+	const dsiUi = env.DSI_UI?.trim() || `http://127.0.0.1:${port}`;
+	return {
+		...env,
+		DSI_UI: dsiUi,
+		DSI_CONFIG_PATH: settingsPath
+	};
+}
+
+function defaultWhich(bin: string): string | null {
+	try {
+		const finder = process.platform === 'win32' ? 'where' : 'which';
+		const raw = execFileSync(finder, [bin], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+		const first = raw.split(/\r?\n/).map((line) => line.trim()).find((line) => line.length > 0);
+		return first ?? null;
+	} catch {
+		return null;
+	}
+}
+
+/** Resolve `dsi-<face>` on PATH first, then repo `packages/<face>-bot/dist/floor-cli.js`. */
+export function resolveBotCli(face: BotFace, seams: ResolveBotCliSeams = {}): ResolvedBotCli | null {
+	const whichFn = seams.which ?? defaultWhich;
+	const bin = `dsi-${face}`;
+	const onPath = whichFn(bin)?.trim();
+	if (onPath) {
+		return { command: onPath, prefixArgs: [] };
+	}
+	const cwd = seams.cwd ?? process.cwd();
+	const existsFn = seams.exists ?? existsSync;
+	const fallback = join(cwd, 'packages', `${face}-bot`, 'dist', 'floor-cli.js');
+	if (existsFn(fallback)) {
+		return { command: seams.execPath ?? process.execPath, prefixArgs: [fallback] };
+	}
+	return null;
+}
+
+function defaultExec(command: string, args: string[], opts: ExecBotOptions): Promise<ExecBotResult> {
+	return new Promise((resolve) => {
+		execFile(
+			command,
+			args,
+			{
+				env: opts.env,
+				timeout: opts.timeout,
+				maxBuffer: opts.maxBuffer,
+				shell: false,
+				encoding: 'utf8'
+			},
+			(err, stdout, stderr) => {
+				const out = typeof stdout === 'string' ? stdout : '';
+				const errOut = typeof stderr === 'string' ? stderr : '';
+				if (!err) {
+					resolve({ exitCode: 0, stdout: out, stderr: errOut });
+					return;
+				}
+				const timedOut = err.killed === true || err.code === 'ETIMEDOUT';
+				const exitCode = typeof err.code === 'number' ? err.code : null;
+				resolve({
+					exitCode,
+					stdout: out,
+					stderr: errOut,
+					timedOut,
+					errorMessage: err.message
+				});
+			}
+		);
+	});
+}
+
+function cliMissingHint(face: BotFace): string {
+	const flag = face === 'whatsapp' ? '--wa' : '--tg';
+	return `dsi-${face} CLI not found on this Face machine. Launch DSI with \`dsi web ${flag}\` or install \`@deepseek-insight/${face}-bot\` on the Face machine.`;
+}
+
+/** Validate, resolve, and execute the Face bot floor CLI without a shell. */
+export async function runBotFloorCli(
+	face: BotFace,
+	input: unknown,
+	seams: RunBotSeams = {}
+): Promise<BotCliResult> {
+	const validated = validateBotRequest(face, input);
+	if (!validated.ok) {
+		return {
+			ok: false,
+			exitCode: null,
+			output: validated.error,
+			stderr: '',
+			errorCode: 'invalid-args'
+		};
+	}
+	const resolved = resolveBotCli(validated.value.face, seams);
+	if (resolved === null) {
+		return {
+			ok: false,
+			exitCode: null,
+			output: cliMissingHint(validated.value.face),
+			stderr: '',
+			errorCode: 'cli-missing'
+		};
+	}
+	const args = [...resolved.prefixArgs, ...buildBotCliArgs(validated.value)];
+	const env = faceLocalEnv(seams.env ?? process.env, seams.settingsPath ?? dsiSettingsPath());
+	const execFn = seams.exec ?? defaultExec;
+	const res = await execFn(resolved.command, args, {
+		env,
+		timeout: BOT_CLI_TIMEOUT_MS,
+		maxBuffer: BOT_CLI_MAX_BUFFER
+	});
+	const stdout = res.stdout.trimEnd();
+	const stderr = res.stderr.trimEnd();
+	if (res.timedOut) {
+		const detail = [
+			`dsi-${validated.value.face} ${validated.value.verb} timed out after ${BOT_CLI_TIMEOUT_MS / 1000}s`,
+			stdout,
+			stderr
+		].filter(Boolean).join('\n');
+		return {
+			ok: false,
+			exitCode: null,
+			output: detail,
+			stderr,
+			errorCode: 'timeout'
+		};
+	}
+	if (res.exitCode === 0) {
+		return {
+			ok: true,
+			exitCode: 0,
+			output: stdout || stderr,
+			stderr
+		};
+	}
+	const combined = [stdout, stderr].filter(Boolean).join('\n');
+	return {
+		ok: false,
+		exitCode: res.exitCode,
+		output: combined || res.errorMessage || `dsi-${validated.value.face} exited with code ${String(res.exitCode)}`,
+		stderr,
+		errorCode: 'exec-error'
+	};
+}

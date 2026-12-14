@@ -53,7 +53,7 @@ import { isDevFloorAlive, devFloorPid, floorCommand, readFloorEnv } from './lib/
 import { dsiConfigPath, dsiTemplatePath, ensureDsiConfig, ensureDsiToken, setDshAuthToken } from './lib/dsi-config.mjs';
 import { runOvPlugin } from './lib/ov-plugin.mjs';
 import { ensureBlueprints, waitForBlueprints, REQUIRED_BLUEPRINTS } from './lib/blueprint-shelf.mjs';
-import { applyDshPathSugar, applyDshVersionSugar, dshWebVersion, dshPackageCached, warnIfFirstRunDownload, hostPortFromArgs } from './lib/host-launch.mjs';
+import { applyDshPathSugar, applyDshVersionSugar, browserOpenUrl, dshWebVersion, dshPackageCached, dsiVersion, warnIfFirstRunDownload, hostPortFromArgs } from './lib/host-launch.mjs';
 import { parseWebTargetArgs, resolveHostTarget } from './lib/host-target.mjs';
 import { canAutoOpenBrowser, defaultBrowserLaunchContext } from '@deepseek-insight/chat-bridge/browser-launch.js';
 
@@ -617,6 +617,8 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 		await preflightPort(hostPort, 'dsh host');
 		await preflightPort(uiPort, 'DSI page');
 	}
+	// ADR-0121 D2: self-identify DSI version and target addresses on startup.
+	console.log(`dsi dsh v${dsiVersion()}: serving http://localhost:${uiPort} → DSH host http://127.0.0.1:${hostPort} (mode: ${mode})`);
 	// IN-PROCESS: no sync script, no host child — the vite plugin owns the
 	// host lifecycle (vite close hook stops it; one Ctrl-C, no orphan).
 	const host = inProcess ? null : spawn('/bin/sh', [script, ...hostSpawnArgs], {
@@ -913,7 +915,7 @@ if (command === 'web') {
 		ensureDsiConfig();
 		ensureDsiToken();
 		runSkillsMirror();
-		console.log(`dsi web: serving http://${host}:${uiPort} → DSH host ${target.baseUrl} (auth: ${target.authSource})`);
+		console.log(`dsi web v${dsiVersion()}: serving http://${host}:${uiPort} → DSH host ${target.baseUrl} (auth: ${target.authSource})`);
 		const serverOpts = { authToken: target.authToken, hostOwnership: 'attached' };
 		const child = withDev ? startDsiDevServer(uiPort, target.baseUrl, 'pair', [], serverOpts) : startDsiServer(uiPort, target.baseUrl, serverOpts);
 		// ADR-0093 D7 (--tg) / ADR-0119 D5: gated door follows the page, failing fast on HTTP 401.
@@ -921,9 +923,8 @@ if (command === 'web') {
 		// ADR-0107 D2/D3 / ADR-0119 D5: WhatsApp face follows the page the same way.
 		if (wa.flag) startDoorGated('whatsapp', uiPort, (up) => startWhatsAppBots({ uiPort, pageUp: up, only: wa.only }), { dshBase: target.baseUrl, failFastOnAuth: true, prefix: 'dsi web' });
 		// Same browser-follows-the-UI contract as the pair (runSyncedPair): open
-		// the default browser at the serving port — --dev's Vite server takes
-		// 5175, the built server 5174; PORT/HOST overrides apply.
-		openBrowser(`http://${host}:${uiPort}/`);
+		// the default browser at localhost when bound to loopback (ADR-0121 D3).
+		openBrowser(browserOpenUrl(host, uiPort));
 
 		for (const signal of ['SIGINT', 'SIGTERM']) {
 			process.on(signal, () => {

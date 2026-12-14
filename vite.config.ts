@@ -55,6 +55,9 @@ export default defineConfig({
 	ssr: { noExternal: ['@lucide/svelte'] },
 	server: {
 		port: 5174,
-		strictPort: true
+		strictPort: true,
+		// ADR-0122 D5: allow OrbStack VM host aliases so `dsi web --dev` accepts
+		// VM MCP traffic identically to built `dsi web` (never `allowedHosts: true`).
+		allowedHosts: ['host.internal', 'host.orb.internal']
 	}
 });

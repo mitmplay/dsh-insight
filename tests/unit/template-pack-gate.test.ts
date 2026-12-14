@@ -121,7 +121,7 @@ describe('template bot-presets — the Blueprint Shelf (ADR-0111)', () => {
 	const rowsOf = (dir: string) =>
 		// a patch file is a list of loader entries; `- insert: […]` is the one the shipped bundles use
 		(({ insert, ...rest }) => ({ insert, ...rest }))(parse(readFileSync(join(real, dir, 'cordis.patch.yml'), 'utf-8'), CORDIS_YAML_OPTIONS)[0]) as {
-			insert?: { config?: { id?: string; order?: number; plugins?: { id: string; config?: Record<string, unknown> }[] } }[];
+			insert?: { id?: string; name?: string; config?: { id?: string; order?: number; plugins?: { id: string; config?: Record<string, unknown> }[]; [key: string]: unknown } }[];
 		};
 	const blueprintRows = () => (rowsOf('bot-presets').insert ?? []).filter((row) => row.config?.id?.startsWith('bot-'));
 
@@ -251,5 +251,20 @@ describe('template bot-presets — the Blueprint Shelf (ADR-0111)', () => {
 		expect(browse?.command).toEqual({ __jsExpr: "process.env.DSI_BROWSE || 'browse'" });
 		expect(browse?.cwd).toEqual({ __jsExpr: 'process.cwd()' });
 		expect(browse?.failOnStartupError).toBe(false);
+	});
+
+	it('registers the DSI Face MCP server row (mcp-server-dsi) while keeping the 3 blueprint rows intact (ADR-0122 D3)', () => {
+		const rows = rowsOf('bot-presets').insert ?? [];
+		expect(blueprintRows().map((row) => row.config?.id)).toEqual(['bot-ops', 'bot-coder', 'bot-std']);
+		const dsiMcp = rows.find((row) => row.id === 'mcp-server-dsi');
+		expect(dsiMcp).toBeDefined();
+		expect(dsiMcp?.name).toBe('@deepseek-ai/dsh-mcp-manager/server');
+		expect(dsiMcp?.config?.serverName).toBe('dsi');
+		expect(dsiMcp?.config?.transport).toBe('streamable-http');
+		expect(dsiMcp?.config?.toolLoading).toBe('on-demand');
+		expect(dsiMcp?.config?.toolCallTimeoutMs).toBe(50000);
+		expect(dsiMcp?.config?.url).toEqual({
+			__jsExpr: "(process.env.DSI_UI ?? 'http://127.0.0.1:5174') + '/api/mcp'"
+		});
 	});
 });

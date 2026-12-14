@@ -691,6 +691,16 @@ export class DshConnection {
 		return this.relay.resyncFromLedger(sessionId);
 	}
 
+	/** Best-effort mcpManager/restart (ADR-0122 D3): wakes a named MCP server on DSH without throwing. */
+	async restartMcpServer(name: string): Promise<boolean> {
+		try {
+			await this.rpc(DSH_METHODS.mcpRestart, DSH_ARGS.mcpRestart(name));
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
 	dispose(): void {
 		this.disposed = true;
 		this.downlinks.teardownSockets();

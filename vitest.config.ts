@@ -62,7 +62,12 @@ const serverOnlyTestFiles = [
 	'tests/unit/whatsapp-pair-registry.test.ts',
 	'tests/unit/api-whatsapp-pair.test.ts',
 	// The Split Floor (ADR-0119) W2: attached-mode host-ownership route fence.
-	'tests/unit/host-ownership-routes.test.ts'
+	'tests/unit/host-ownership-routes.test.ts',
+	// The Face MCP Door (ADR-0122) W1/W2: Face bot runner, MCP server, /api/mcp route, wake-up.
+	'tests/unit/server/bots/floor-runner.test.ts',
+	'tests/unit/server/mcp/dsi-face-server.test.ts',
+	'tests/unit/api-mcp.test.ts',
+	'tests/unit/server/mcp/wake.test.ts'
 ];
 
 // Vitest 4 inline test.projects entries do NOT inherit the root vite

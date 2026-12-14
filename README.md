@@ -303,7 +303,7 @@ Already running DSI-1 on `:3180` and want a second window (or a separate WhatsAp
 DSI_SLOT=2 DSH_PORT=3180 npx -y @deepseek-insight/dsi@latest web --wa
 ```
 
-DSI-2 opens on `:5274`, reads DSI-1's login token automatically from `~/.dsi/settings.yaml`, and talks to `:3180` over HTTP without touching `~/.dsh` or restarting DSI-1.
+DSI-2 opens on `:5274`, reads DSI-1's login token automatically from `~/.dsi/settings.yaml`, and talks to `:3180` over HTTP without touching `~/.dsh` or restarting DSI-1. *(Because the shared Harness's `DSI_UI` targets window 1, pass `slot: 2` / `--slot 2` when managing window 2's bots via `/dsi-whatsapp` or `/dsi-telegram`.)*
 
 ### Setup 4: DSH in an OrbStack VM, DSI and WhatsApp on your Mac
 
@@ -315,10 +315,11 @@ DSH_VERSION=0.3.0-rc.1 npx -y @deepseek-insight/dsi@latest dsh --blueprints
 ```
 *(Drop `DSH_VERSION=...` to use DSI's default pinned Harness version; add `--zai` here if the VM Harness needs the Z.AI provider.)*
 
-**Step 2 — Inside the VM:** start DSH and copy the printed `http://127.0.0.1:3080/?token=<TOK>` URL (or just `<TOK>`):
+**Step 2 — Inside the VM:** start DSH with `DSI_UI` pointing at your Mac DSI desk (so `/dsi-whatsapp` and `/dsi-telegram` talk to your Mac over `/api/mcp`) and copy the printed `http://127.0.0.1:3080/?token=<TOK>` URL (or just `<TOK>`):
 ```bash
-npx @deepseek-ai/dsh@0.3.0-rc.1 web
+DSI_UI=http://host.internal:5274 npx @deepseek-ai/dsh@0.3.0-rc.1 web
 ```
+*(Use `http://host.internal:5174` if you omit `DSI_SLOT=2` on your Mac, or `5275`/`5175` when running `dsi web --dev`.)*
 
 **Step 3 — On your Mac:** connect DSI + WhatsApp to the VM over HTTP. Add `DSI_SLOT=2` if you already have a local DSI-1 running on your Mac (`:5174`), or omit `DSI_SLOT=2` if this is your only DSI:
 ```bash
@@ -329,15 +330,17 @@ DSI_SLOT=2 npx -y @deepseek-insight/dsi@latest web --dsh-url 'http://127.0.0.1:3
 DSI_SLOT=2 DSH_PORT=3080 DSI_AUTH_TOKEN=<TOK> npx -y @deepseek-insight/dsi@latest web --wa
 ```
 
-On startup, DSI prints a single confirmation line showing exactly which Harness it connected to (for example `dsi web: serving http://127.0.0.1:5274 → DSH host http://127.0.0.1:3080`). Your Mac's `~/.dsh` and `~/.dsi/settings.yaml` login token are never modified.
+On startup, DSI prints a single confirmation line showing its version and which Harness it connected to (for example `dsi web v0.19.x: serving http://127.0.0.1:5274 → DSH host http://127.0.0.1:3080`) and opens `http://localhost:5274/`. Your Mac's `~/.dsh` and `~/.dsi/settings.yaml` login token are never modified.
+
+*(Working inside a `deepseek-insight` source checkout? Keep `@latest` or run `pnpm dsi ...` — `pnpm install` also wires `node_modules/.bin/dsi` automatically so pinned `npx @deepseek-insight/dsi@<version>` runs resolve locally instead of falling through to `$PATH`.)*
 
 ### Setup 5: DSH on your Mac, DSI and WhatsApp in an OrbStack VM
 
 The exact same split in reverse — keep your Harness on your Mac while running a disposable DSI desk + bots inside an OrbStack VM. Inside OrbStack Linux, your Mac is reachable at `host.internal`.
 
-**Step 1 — On your Mac:** start DSH and tell it to trust requests arriving via `host.internal` (by default DSH only accepts `127.0.0.1`), and copy the printed `?token=<TOK>`:
+**Step 1 — On your Mac:** start DSH with `DSI_UI` pointing at the VM's DSI desk (OrbStack auto-forwards VM `:5174` to Mac `127.0.0.1:5174`, or use `http://<vm>.orb.local:5174`), tell it to trust requests arriving via `host.internal`, and copy the printed `?token=<TOK>`:
 ```bash
-dsh web --port 3180 --trusted-host host.internal
+DSI_UI=http://127.0.0.1:5174 dsh web --port 3180 --trusted-host host.internal
 ```
 *(If your Mac has never run `dsi dsh --sync`, run `npx -y @deepseek-insight/dsi@latest dsh --blueprints` once on your Mac first so `--tg`/`--wa` blueprints are loaded.)*
 
@@ -417,7 +420,7 @@ A floor started through `dsi` automatically passes its own addresses (`DSI_UI`, 
 
 - **Separate helper vs `--playwright-mcp`:** by default, the Glass browser's MCP helper runs as its own background process so a browser crash cannot take down your DSI page. Adding `--playwright-mcp` moves that helper inside the DSI page server for a slightly faster start with one fewer process; drop the flag anytime to switch back.
 - **Remote visible window (`dsi-chassis`):** if DSI runs on a screenless VM and you want Shift+Click to pop open a fresh disposable browser window on your Mac (never your real Chrome profile), run the host companion on your Mac (`node bin/dsi-chassis.mjs --bind <mac-ip> --port 9525`) and set `GLASS_CHASSIS_URL=http://<mac-ip>:9525` on the VM floor.
-- **Bare `dsh web` + Glass drivers:** a bare `dsh web` boot (outside `dsi dsh --sync`) does not automatically stamp `DSI_UI`; if agents in a bare `dsh web` session need Glass drivers, export `DSI_UI=http://127.0.0.1:<dsi-port>` in that Harness's environment.
+- **Bare `dsh web` + DSI Face MCP & Glass drivers:** a bare `dsh web` boot (outside `dsi dsh --sync`) does not automatically stamp `DSI_UI`; export `DSI_UI=http://127.0.0.1:<dsi-port>` (or `http://host.internal:<dsi-port>` inside an OrbStack VM) in that Harness's environment so agents can reach both DSI's Face MCP door (`/api/mcp` for `/dsi-whatsapp` and `/dsi-telegram`) and Glass/session drivers.
 
 </details>
 
