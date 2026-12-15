@@ -1,3 +1,12 @@
+## 0.20.1
+
+Bumped from 0.20.0 — `dsi dsh --blueprints` names its own version first: the verb runs via `npx -y @deepseek-insight/dsi@latest`, so the one fact the operator cannot know from the command line is which `dsi` just produced the output.
+
+### Features
+- **Version banner on `dsi dsh --blueprints`** (ADR-0121 D2, `e6ca8605`) — `bin/dsi.mjs` prints `dsi dsh v<version>: blueprints — provisioning ~/.dsh on this machine` as the FIRST line, before the flag check, so even the exit-64 `unknown flag` error names its producer; the closing `ready` / `provisioning incomplete` lines carry the version too. Reuses `dsiVersion()` from `bin/lib/host-launch.mjs`, the helper `dsi web` and `dsi dsh --sync` already print. Pinned in `tests/unit/dsi-cli.test.ts` (banner index < `unknown flag` index, both versioned closings); `dsi-cli` + `blueprint-shelf` 72/72.
+
+### Docs
+- `dev/best-practices/common-best-practices.md` — the operator's rule: a CLI that may be run from `npx …@latest` prints its version first, because the version is the fact everything else is read against.
 ## 0.20.0
 
 Bumped from 0.19.18 — The Face Door Learns to Browse (ADR-0124): a DSH running in a VM (Setup 4) can now drive the Mac's real Chrome through `@opencode/browse` via the `/api/mcp` Face door — nothing installed in the VM, no relay token copied, no env var on `dsh web`.

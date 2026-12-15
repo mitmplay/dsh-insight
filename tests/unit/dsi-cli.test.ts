@@ -382,5 +382,12 @@ describe('host-launch — dsiVersion and browserOpenUrl (ADR-0121 D2/D3)', () =>
 		expect(webBranch).toContain("openBrowser(browserOpenUrl(host, uiPort))");
 		const syncFn = cli.slice(cli.indexOf("function runSyncedPair"), cli.indexOf("async function killOrphans"));
 		expect(syncFn).toContain("dsi dsh v${dsiVersion()}: serving");
+		// --blueprints is run via `npx @deepseek-insight/dsi@latest`: the version
+		// banner is its FIRST line, ahead of the flag check, so even the usage
+		// error (exit 64) says which dsi produced it (operator ask 2026-12-15).
+		const bpBranch = cli.slice(cli.indexOf("else if (flag === '--blueprints')"), cli.indexOf("console.error(flag === undefined"));
+		expect(bpBranch.indexOf("dsi dsh v${dsiVersion()}: blueprints — provisioning")).toBeLessThan(bpBranch.indexOf('unknown flag'));
+		expect(bpBranch).toContain("dsi dsh v${dsiVersion()}: blueprints ready");
+		expect(bpBranch).toContain("dsi dsh v${dsiVersion()}: blueprints provisioning incomplete");
 	});
 });

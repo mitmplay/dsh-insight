@@ -380,6 +380,12 @@ if (command === 'dsh') {
 		// ADR-0119 D3: one-shot Brain provisioning on the DSH machine — installs
 		// blueprints, sealed skills, and optional --zai / --ov into ~/.dsh without
 		// spawning a DSH host, DSI server, or bots.
+		// The version banner comes FIRST (ADR-0121 D2, operator ask 2026-12-15):
+		// this verb is run via `npx @deepseek-insight/dsi@latest`, so the one
+		// fact the operator cannot know from the command line is WHICH dsi just
+		// ran. Every other line below (DSH_VERSION sugar, mounts, seal counts)
+		// is read against that number — name it before anything is inferred.
+		console.log(`dsi dsh v${dsiVersion()}: blueprints — provisioning ~/.dsh on this machine`);
 		const rest = process.argv.slice(4);
 		const withZai = rest.includes('--zai');
 		const withOv = rest.includes('--ov');
@@ -396,9 +402,9 @@ if (command === 'dsh') {
 		runSkillsMirror();
 		const report = ensureBlueprints({ templateRoot: path.resolve(dsiTemplatePath(), '..'), webVersion: process.env.DSH_WEB_VERSION ?? dshWebVersion() });
 		if (report.ok) {
-			console.log('dsi dsh: blueprints ready on this machine — restart dsh web if it is already running');
+			console.log(`dsi dsh v${dsiVersion()}: blueprints ready on this machine — restart dsh web if it is already running`);
 		} else {
-			console.error(`dsi dsh: blueprints provisioning incomplete${report.error ? ` — ${report.error}` : ''}`);
+			console.error(`dsi dsh v${dsiVersion()}: blueprints provisioning incomplete${report.error ? ` — ${report.error}` : ''}`);
 		}
 		process.exit(report.ok ? 0 : 70);
 	} else {
