@@ -134,6 +134,7 @@ describe('planSeal / applySeal — link the shelf, copy the marker, keep what is
 			join(pkg, '.agents/skills', 'browse-url'),
 			join(pkg, '.agents/skills', 'dsi-telegram'),
 			join(pkg, '.agents/skills', 'dsi-whatsapp'),
+			join(pkg, '.agents/skills', 'dsi-settings'),
 			join(pkg, 'skills', 'dsi-adr'),
 			join(pkg, 'skills', 'dsi-rca'),
 			join(pkg, 'skills', 'dsi-spcheck'),
@@ -147,7 +148,7 @@ describe('planSeal / applySeal — link the shelf, copy the marker, keep what is
 		const stockedHome = fakeHome(['browse-url']);
 		writeFileSync(join(stockedHome.agentsDir, 'browse-url', 'SKILL.md'), "the operator's own copy");
 		const stocked = planSeal(manifest, { ...stockedHome, packageRoot: pkg });
-		expect(stocked.mirrors).toHaveLength(7); // never re-mirrored
+		expect(stocked.mirrors).toHaveLength(8); // never re-mirrored
 		expect(stocked.mirrors.some((mirror) => mirror.source === join(pkg, '.agents/skills', 'browse-url'))).toBe(false);
 		expect(stocked.links.filter((link) => link.name === 'browse-url')).toHaveLength(3);
 		mirrorSkills(join(pkg, '.agents/skills'), stockedHome.agentsDir); // the shelf step itself, run again
@@ -189,9 +190,9 @@ describe('planSeal / applySeal — link the shelf, copy the marker, keep what is
 		for (const [blueprint, skills] of Object.entries(manifest.skills)) {
 			expect(names(join(sealedRoot, blueprint))).toEqual(skills.map((skill) => skill.name).sort()); // exactly its list
 		}
-		expect(report.linked).toHaveLength(14);
+		expect(report.linked).toHaveLength(15);
 		expect(report.copied).toHaveLength(3);
-		expect(report.mirrored.sort()).toEqual(['browse-url', 'dsi-adr', 'dsi-rca', 'dsi-spcheck', 'dsi-spec', 'dsi-task', 'dsi-telegram', 'dsi-whatsapp']);
+		expect(report.mirrored.sort()).toEqual(['browse-url', 'dsi-adr', 'dsi-rca', 'dsi-settings', 'dsi-spcheck', 'dsi-spec', 'dsi-task', 'dsi-telegram', 'dsi-whatsapp']);
 		// ADR-0111 D3
 		expect(readlinkSync(join(sealedRoot, 'bot-std', 'browse-url'))).toBe(join(agentsDir, 'browse-url'));
 		expect(lstatSync(join(sealedRoot, 'bot-ops', 'brainstorming')).isSymbolicLink()).toBe(true);
@@ -212,7 +213,7 @@ describe('planSeal / applySeal — link the shelf, copy the marker, keep what is
 		expect(again.linked).toEqual([]);
 		expect(again.copied).toEqual([]);
 		expect(again.mirrored).toEqual([]);
-		expect(again.kept).toHaveLength(17);
+		expect(again.kept).toHaveLength(18);
 		expect(names(join(sealedRoot, 'bot-ops'))).toEqual(snapshot);
 	});
 });

@@ -14,9 +14,9 @@ describe('publish manifest (W1 1.1-T)', () => {
 
 	// E1: the bridge is COMPILED INTO dist/ (scripts/bundle-bridge.mjs), so it is a build-time (dev) dependency;
 	// as a runtime dep the tarball would demand a private, never-published package and `npm install` would fail.
-	it('is public, versioned 0.10.0, with grammy + marked + mermaid + playwright-core + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (D1/D5 + marked (ADR-0097 D1) + ADR-0098 D1/E1 + ADR-0103 D6)', () => {
+	it('is public, versioned 0.11.0, with grammy + marked + mermaid + playwright-core + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (D1/D5 + marked (ADR-0097 D1) + ADR-0098 D1/E1 + ADR-0103 D6)', () => {
 		expect(pkg).not.toHaveProperty('private');
-		expect(pkg.version).toBe('0.10.0');
+		expect(pkg.version).toBe('0.11.0');
 		expect(pkg.type).toBe('module');
 		expect(Object.keys(pkg.dependencies).sort()).toEqual(['grammy', 'marked', 'mermaid', 'playwright-core', 'yaml']);
 		// ADR-0103 D6: the picture maker's deps — the same playwright-core the page uses; no browser download is ever attempted.
@@ -68,14 +68,18 @@ describe('publish manifest (W1 1.1-T)', () => {
 		// 0.2.0 (ADR-0097): the translator and the seam ride along
 		for (const f of ['dist/markdown-telegram.js', 'dist/telegram-out.js']) expect(compiled, `${f} must be compiled`).toContain(f.replace('dist/', ''));
 		// 0.4.0 (ADR-0103 D6): the picture maker rides along, and the README names the Chrome requirement + override
-		expect(compiled).toContain('mermaid-image.js');
+		// ADR-0125 D1 (2026-12-16): it rides along from the bridge's directory, no longer as this package's own module
+		expect(compiled).not.toContain('mermaid-image.js');
+		expect(readdirSync(join(PKG_DIR, 'dist', 'chat-bridge', 'src'))).toContain('mermaid-image.js');
 		expect(readFileSync(join(PKG_DIR, 'README.md'), 'utf8')).toContain('TELEGRAM_MERMAID_CHROME_PATH');
 		expect(paths.filter((p) => p.startsWith('src/'))).toEqual([]); // the source tree stays out of the tarball
 		// E1: the bridge is stowed INSIDE dist/ — exactly the six compiled modules, never a src/*.ts nor scripts/
 		expect(paths.filter((p) => p.includes('chat-bridge')).sort()).toEqual(
 			// 10 since ADR-0116 D2 (2026-12-12): dsi-token rides along;
 			// 11 since ADR-0117 D4 (2026-12-13): browser-launch rides in every face's dist (shared bridge)
-			['bots-config', 'browser-launch', 'chat-map', 'dsi-client', 'dsi-token', 'floor-plan', 'prompt-fallback', 'slot', 'status-listener', 'turn-loop', 'turn-watcher'].map((m) => `dist/chat-bridge/src/${m}.js`)
+			// 14 since ADR-0125 D1 (2026-12-16): the diagram pipeline rides in every door's dist (mermaid-sources, mermaid-image, diagram-pictures)
+			// 15 since ADR-0126 D1 (2026-12-16): voice-note rides in every door's dist (the heard voice note, shared bridge)
+			['bots-config', 'browser-launch', 'chat-map', 'diagram-pictures', 'dsi-client', 'dsi-token', 'floor-plan', 'mermaid-image', 'mermaid-sources', 'prompt-fallback', 'slot', 'status-listener', 'turn-loop', 'turn-watcher', 'voice-note'].map((m) => `dist/chat-bridge/src/${m}.js`)
 		);
 		expect(paths.filter((p) => p.startsWith('scripts/') || p.endsWith('.ts'))).toEqual([]);
 		const stowaways = paths.filter((p) => p.startsWith('tests/') || p.startsWith('node_modules/'));

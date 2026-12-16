@@ -17,6 +17,10 @@ let scratch: string | undefined;
 function copyOfReal() {
 	scratch = mkdtempSync(join(tmpdir(), 'dsi-pack-gate-'));
 	const template = join(scratch, 'template');
+	// a dev machine may leave gitignored sqlite sidecars (-shm/-wal) in the real
+	// template/ — they are what clean() removes, so start every copy from the
+	// shipped baseline instead of whatever the local run left behind
+	clean(real);
 	cpSync(real, template, { recursive: true });
 	return template;
 }
@@ -71,8 +75,11 @@ describe('template-pack-gate', () => {
 		expect(isSidecar('.DS_Store')).toBe(false);
 	});
 
-	it('the real template/ verifies clean and clean has nothing to do', () => {
+	it('the real template/ verifies clean once local sqlite sidecars are swept, and clean has nothing left to do', () => {
 		const shipped = [...EXPECTED].sort();
+		// a dev machine may leave gitignored -shm/-wal sidecars next to prompts.sqlite; the
+		// sweep removes only those, so the shipped set is intact before and after
+		clean(real);
 		expect(files(real)).toEqual(shipped);
 		expect(verify(real)).toEqual([]);
 		expect(clean(real)).toEqual([]);
@@ -224,12 +231,12 @@ describe('template bot-presets — the Blueprint Shelf (ADR-0111)', () => {
 		expect(readdirSync(join(real, 'bot-presets', 'markers')).every((name) => listed.has(name))).toBe(true);
 	});
 
-	it('exactly two skills are global (brainstorming, bro); the three lists hold the 17 sealed entries', () => {
+	it('exactly two skills are global (brainstorming, bro); the three lists hold the 18 sealed entries', () => {
 		const all = Object.values(manifest.skills).flat();
 		expect(Object.keys(manifest.skills).sort()).toEqual(['bot-coder', 'bot-ops', 'bot-std']);
-		expect(all).toHaveLength(17);
+		expect(all).toHaveLength(18);
 		expect([...new Set(all.filter((skill) => skill.source === 'global').map((skill) => skill.name))].sort()).toEqual(['brainstorming', 'bro']);
-		expect(all.filter((skill) => skill.source === 'package')).toHaveLength(10); // 8 shipped skills, browse-url in all three
+		expect(all.filter((skill) => skill.source === 'package')).toHaveLength(11); // 9 shipped skills, browse-url in all three
 		expect(all.filter((skill) => skill.source === 'global')).toHaveLength(4); // 2 skills, each sealed by two blueprints
 		expect(all.filter((skill) => skill.source === 'marker')).toHaveLength(3);
 		for (const skills of Object.values(manifest.skills)) expect(new Set(skills.map((skill) => skill.name)).size).toBe(skills.length);

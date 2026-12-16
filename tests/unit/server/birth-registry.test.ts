@@ -5,7 +5,7 @@
  * throw; the written file is valid JSON; isBirthDoor accepts exactly the
  * two doors (the row `origin` values 'side'/'subagent' are NOT doors).
  */
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -78,6 +78,53 @@ describe('birth-registry', () => {
 		}
 	});
 
+	it('filters non-record rows out of an array root: null, primitives, empty id, bad door', () => {
+		writeFileSync(
+			path,
+			JSON.stringify([
+				null,
+				's-prim',
+				42,
+				{ sessionId: '', door: 'telegram', createdAt: 'x' },
+				{ sessionId: 's-door', door: 'side', createdAt: 'x' },
+				{ sessionId: 's-ok', door: 'whatsapp', createdAt: '2026-12-09T00:00:00.000Z' }
+			]),
+			'utf-8'
+		);
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		expect(loadBirthRegistry(path)).toEqual([
+			{ sessionId: 's-ok', door: 'whatsapp', createdAt: '2026-12-09T00:00:00.000Z' }
+		]);
+		expect(warn).not.toHaveBeenCalled();
+	});
+
+	it('appendBirth refuses a non-record (null and malformed) and writes nothing', () => {
+		expect(() => appendBirth(path, null as never)).toThrow('appendBirth: not a birth record');
+		expect(() =>
+			appendBirth(path, { sessionId: 's-x', door: 'side' as never, createdAt: 'x' })
+		).toThrow('appendBirth: not a birth record');
+		expect(existsSync(path)).toBe(false);
+	});
+
+	it('a path ending in a separator names its temp file .registry.<pid>.tmp', () => {
+		// The basename split yields '' for a trailing separator, so the
+		// writeAtomic fallback ('registry') is the temp file's stem. The file
+		// cannot exist at that path, so the rename throws — the temp name is
+		// pinned by the error message (ENOENT carries the full temp path).
+		const sepPath = join(dir, 'nested') + '/';
+		let caught: unknown;
+		try {
+			appendBirth(sepPath, { sessionId: 's-4', door: 'telegram', createdAt: 'x' });
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toBeInstanceOf(Error);
+		expect(String((caught as Error).message)).toContain(`.registry.${process.pid}.tmp`);
+	});
+
+	it('birthRegistryPath keeps the file beside a Windows-style settings path', () => {
+		expect(birthRegistryPath('C:\\Users\\op\\.dsi\\settings.yaml')).toContain('session-births.json');
+	});
 	it('birthRegistryPath places the file beside the settings file', () => {
 		expect(birthRegistryPath('/home/op/.dsi/settings.yaml')).toBe('/home/op/.dsi/session-births.json');
 	});

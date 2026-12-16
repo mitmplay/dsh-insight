@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
 	TELEGRAM_CHUNK_VISIBLE_LIMIT,
 	isTelegramParseError,
-	mermaidSources,
 	renderTelegramChunks,
 	telegramHtmlToPlainText
 } from '../src/markdown-telegram.ts';
@@ -29,37 +28,7 @@ const RCA = [
 	'6. **Re-read → write** — every number traced'
 ].join('\n');
 
-describe('mermaidSources (ADR-0103 D5 — detection, 2026-12-09)', () => {
-	it('(a) the RCA text: two indented fences under step 3 → two sources, in document order', () => {
-		const sources = mermaidSources(RCA);
-		expect(sources).toHaveLength(2);
-		expect(sources[0]).toBe('flowchart LR\n  U[User] -->|task| G[React UI]');
-		expect(sources[1]).toMatch(/^sequenceDiagram/);
-	});
-	it('(b) a top-level fence is reported', () => {
-		expect(mermaidSources('intro\n\n```mermaid\ngraph TD\n  A-->B\n```')).toEqual(['graph TD\n  A-->B']);
-	});
-	it('(c) a duplicate diagram appears once', () => {
-		expect(mermaidSources('```mermaid\ngraph TD\n  A-->B\n```\n\n```mermaid\ngraph TD\n  A-->B\n```')).toHaveLength(1);
-	});
-	it('(d) an unterminated fence (mid-stream) is not reported', () => {
-		expect(mermaidSources('text\n\n```mermaid\ngraph TD\n  A-->B')).toEqual([]);
-	});
-	it('(e) `mermaid ` with a trailing space and `MERMAID` uppercase are reported', () => {
-		expect(mermaidSources('```mermaid \ngraph TD\n  A-->B\n```')).toHaveLength(1);
-		expect(mermaidSources('```MERMAID\ngraph TD\n  A-->B\n```')).toHaveLength(1);
-	});
-	it('(f) a `js` fence is not a diagram', () => {
-		expect(mermaidSources('```js\nconst x = 1;\n```')).toEqual([]);
-	});
-	it('(g) empty input → no diagrams', () => {
-		expect(mermaidSources('')).toEqual([]);
-	});
-	it('(h) a mermaid fence quoted inside another fence is carved out — never reported', () => {
-		const quoted = '````text\n```mermaid\ngraph TD\n  A-->B\n```\n````';
-		expect(mermaidSources(quoted)).toEqual([]);
-	});
-});
+// `mermaidSources` moved to @deepseek-insight/chat-bridge/mermaid-sources.ts with its cases (ADR-0125 D1, task 1.1-T): they now live in packages/chat-bridge/tests/mermaid-sources.test.ts.
 
 describe('markdown-telegram (ADR-0097 D1/D2)', () => {
 	it('(a) heading + bold + italic + strike + inline code + link render to exactly those tags and no others', () => {

@@ -1,5 +1,16 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
+## 0.9.0
+
+2026-12-16 — **Pictures Through Both Doors (ADR-0125 D1/D3) and The Heard Voice Note (ADR-0126 D1/D2/D5/D6).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi` 0.21.0, `@deepseek-insight/telegram-bot` 0.11.0 and `@deepseek-insight/whatsapp-bot` 0.11.0. Bumped from 0.8.0 as MINOR (pre-1.0: features).
+
+- **Voice-note transcription behind an injected spawn (`src/voice-note.ts`, `32121fd0`, `0e2d69eb`)** — whisper.cpp is spawned through an injected seam so the bridge stays platform-neutral; the wav is written to a 0600 temp file instead of `-f -` (the dash that routed the transcript away from stdout — RCA `b38acce6`), unlinked on every exit, with a stale-file sweep. The WhatsApp audio branch becomes a `voice:` prompt line (D3/D5). Pinned by `tests/voice-note.test.ts` (5 tests, the directory-as-model result asserted whole, `f5e94958`).
+
+- **Three new modules** — `src/mermaid-sources.ts` (the pure block finder `mermaidSources`, the closed-fence helper, and the shared pointer label `picturePointerLabel` / `PICTURE_POINTER`), `src/mermaid-image.ts` (the Chrome → PNG renderer `renderMermaidImage`, `MermaidImageError`, `fitWithin`), `src/diagram-pictures.ts` (`diagramPictures(deps)` — the `beforeFinal` + `send` pair: all-or-nothing pointers, one log line per failure, never fails a turn). Exports are the existing per-file `./*.ts` + `./*.js` twin; there is no barrel.
+- **Env rename** — `DSI_MERMAID_CHROME_PATH` is the Chrome override; the legacy `TELEGRAM_MERMAID_CHROME_PATH` is honoured for one release (`configuredChromePath`: the new name wins).
+- **Limits renamed with aliases** — `PHOTO_MAX_BYTES` / `PHOTO_MAX_PX_SUM`; `TELEGRAM_PHOTO_MAX_BYTES` / `TELEGRAM_PHOTO_MAX_PX_SUM` alias them.
+- **Two new dependencies** — `playwright-core` 1.61.0 and `mermaid` ^11.17.0 (the same pins the root and telegram-bot declare), plus `marked` ^18.4.0 for the pure finder. A door that compiles this package into its own `dist/` declares the renderer's two deps itself (ADR-0098 E1).
+
 ## 0.8.0
 
 2026-12-14 — **The Self-Healing Notebook (`dtime`/`crid` chat-map audit keys, full-ledger `events()` option, verified one-shot `recoverStaleSession`, ADR-0123 W1, `167a2f15`).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi`, `@deepseek-insight/telegram-bot`, and `@deepseek-insight/whatsapp-bot`.

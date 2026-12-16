@@ -1,5 +1,13 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
+## 0.11.0
+
+2026-12-16 — **Pictures Through the WhatsApp door (ADR-0125 D2/D4, `b25f9748`) and The Heard Voice Note on the WhatsApp door (ADR-0126 D3/D5/D6, `296fdc1f`, `32121fd0`, `f27f8b44`).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi` 0.21.0 and `@deepseek-insight/chat-bridge` 0.9.0. Bumped from 0.10.0 as MINOR (pre-1.0: features).
+
+- **`sendPhoto` seam and `picturePointers` (`src/whatsapp-out.ts`)** — diagram pictures from chat-bridge's `diagramPictures` are wired into the send strategy, so mermaid blocks ship as photos instead of text. Pinned by `tests/whatsapp-out.test.ts`, `tests/markdown-whatsapp.test.ts`.
+- **The heard voice note (`src/attachments.ts`, `src/index.ts`)** — the transcriber is injected from the voice block, one `voice:` log line per failure, `/voice` reports; `composePrompt` literals carry `voice: []` since `ShapedInbound.voice` became required (`f27f8b44`). Pinned by `tests/router.test.ts`, `tests/attachments.test.ts`, `tests/index-coverage.test.ts`.
+
+## 0.10.0
 ## 0.10.0
 
 2026-12-14 — **The Self-Healing Notebook (verified stale-session recovery, pre-downloaded media retry safety, stale `/cancel` cleanup, `dtime`/`crid` audit stamping, ADR-0123 W2, `6bcaf002`, `a9f5abd1`).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi` and `@deepseek-insight/chat-bridge` 0.8.0.

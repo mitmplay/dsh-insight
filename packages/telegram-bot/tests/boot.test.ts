@@ -72,10 +72,10 @@ describe('seam wiring (ADR-0097 D3/D5)', () => {
 			const text = readFileSync(join(src, file), 'utf8');
 			if (/parse_mode/.test(text) && file !== 'telegram-out.ts') offenders.push(`${file} (parse_mode)`);
 			if (/from ['"]marked['"]/.test(text) && file !== 'markdown-telegram.ts') offenders.push(`${file} (marked)`);
-			// ADR-0103 D6/D8 (2026-12-09): the picture maker is the ONLY importer of playwright-core
-			// and the ONLY namer of the mermaid package; a media CALL lives only in the seam.
-			if (/from ['"]playwright-core['"]|playwright-core\//.test(text) && file !== 'mermaid-image.ts') offenders.push(`${file} (playwright-core)`);
-			if (/['"]mermaid\/|import\.resolve\(['"]mermaid/.test(text) && file !== 'mermaid-image.ts') offenders.push(`${file} (mermaid package)`);
+			// ADR-0103 D6/D8 (2026-12-09), amended by ADR-0125 D1/D3 (2026-12-16): the picture maker left for
+			// chat-bridge — NO file in this src/ imports playwright-core or names the mermaid package any more.
+			if (/from ['"]playwright-core['"]|playwright-core\//.test(text)) offenders.push(`${file} (playwright-core)`);
+			if (/['"]mermaid\/|import\.resolve\(['"]mermaid/.test(text)) offenders.push(`${file} (mermaid package)`);
 			if (/\bapi\.sendPhoto\(|new InputFile\(/.test(text) && file !== 'telegram-out.ts') offenders.push(`${file} (media call)`);
 		}
 		expect(offenders).toEqual([]);
@@ -128,6 +128,39 @@ describe('seam wiring (ADR-0097 D3/D5)', () => {
 		expect(idx).toContain('deps.rememberTopic = (topic) => topicMemory.set(chatId, topic);');
 		expect(idx.indexOf('deps.rememberTopic = ')).toBeGreaterThan(handlerAt);
 		expect(idx).toContain("console.log('[telegram-bot] topic replies on (last topic per chat)');");
+	});
+
+	// ADR-0125 D1 (2026-12-16), task 1.4-T: the pipeline is ONE implementation in chat-bridge — the door only imports it.
+	it('ADR-0125 gate — the mermaid pieces are imported ONLY from chat-bridge; no door file keeps a private copy of the pipeline', () => {
+		const src = join(pkgRoot, 'src');
+		const files = readdirSync(src).filter((f) => f.endsWith('.ts'));
+		const offenders: string[] = [];
+		for (const file of files) {
+			const text = readFileSync(join(src, file), 'utf8');
+			// (1) no importer of playwright-core, no namer of the mermaid package, anywhere in src/
+			if (/from ['"]playwright-core['"]|playwright-core\//.test(text)) offenders.push(`${file} (playwright-core)`);
+			if (/['"]mermaid\//.test(text)) offenders.push(`${file} (mermaid package)`);
+			// no private copy: a local definition of the pipeline's pieces is a fork
+			if (/function mermaidSources\(|function diagramPictures\(|function renderMermaidImage\(|function isClosedFence\(/.test(text)) offenders.push(`${file} (private pipeline copy)`);
+			if (/\bconst PICTURE_POINTER\b/.test(text)) offenders.push(`${file} (private PICTURE_POINTER)`);
+		}
+		expect(offenders).toEqual([]);
+		// (2) index.ts and reply-stream.ts take every mermaid piece from chat-bridge
+		for (const file of ['index.ts', 'reply-stream.ts']) {
+			const text = readFileSync(join(src, file), 'utf8');
+			const mermaidImports = [...text.matchAll(/import[^\n]*\bfrom\s+['"]([^'"]+)['"]/g)].map((m) => m[1]!).filter((s) => /mermaid|diagram/.test(s));
+			expect(mermaidImports.length, `${file} imports a mermaid piece`).toBeGreaterThan(0);
+			for (const s of mermaidImports) expect(s).toMatch(/^@deepseek-insight\/chat-bridge\/(mermaid-sources|mermaid-image|diagram-pictures)\.ts$/);
+		}
+		expect(readFileSync(join(src, 'reply-stream.ts'), 'utf8')).toContain("from '@deepseek-insight/chat-bridge/mermaid-sources.ts'");
+		// (3) markdown-telegram takes its pointer label from chat-bridge and defines no local finder
+		const md = readFileSync(join(src, 'markdown-telegram.ts'), 'utf8');
+		expect(md).toContain("from '@deepseek-insight/chat-bridge/mermaid-sources.ts'");
+		expect(md).toMatch(/import \{[^}]*\bpicturePointerLabel\b[^}]*\} from '@deepseek-insight\/chat-bridge\/mermaid-sources\.ts'/);
+		expect(md).not.toMatch(/function mermaidSources\(/);
+		expect(md).not.toMatch(/export const PICTURE_POINTER/);
+		// and the source files that left are gone, not duplicated
+		expect(files).not.toContain('mermaid-image.ts');
 	});
 
 	it('ADR-0103 sentinel — index.ts (the orchestrator) never names playwright; reply-stream never imports the renderer or the seam', () => {
@@ -359,5 +392,22 @@ describe('the topic-name seam (ADR-0100 D5-T3, amendment 2026-12-11)', () => {
 		const depsLine = idx.slice(idx.indexOf('const deps: BotDeps = {', handlerAt), idx.indexOf('\n', idx.indexOf('const deps: BotDeps = {', handlerAt)));
 		expect(depsLine).toBe('const deps: BotDeps = { settings, client, map, save, chatId, out, load, ownership, ...(group === undefined ? {} : { group }), topicName };');
 		expect(idx).toContain("console.log('[telegram-bot] topic names on (getForumTopicInfo, best-effort)');");
+	});
+});
+// ─── ADR-0126 The Heard Voice Note (task 2.4-T): the source gate ───
+describe('voice notes — source gate (ADR-0126 D1/D2): no door src/ names the engine binaries', () => {
+	const src = join(import.meta.dirname, '..', 'src');
+	it('every file under src/ names neither binary; voice-note pieces come ONLY from the chat-bridge module', () => {
+		for (const file of readdirSync(src)) {
+			const text = readFileSync(join(src, file), 'utf8');
+			expect(text, file).not.toMatch(/whisper|ffmpeg/);
+			if (!/voice-note/.test(text)) continue;
+			const froms = [...text.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]!);
+			expect(froms.filter((f) => /voice-note/.test(f)), file).toEqual(['@deepseek-insight/chat-bridge/voice-note.ts']);
+		}
+		const idx = readFileSync(join(src, 'index.ts'), 'utf8');
+		expect(idx).toContain("case '/voice':");
+		expect(idx).toContain("...(msg.voice === undefined ? {} : { voice: msg.voice }),");
+		expect(idx).toContain('voice: settings.voice ?? resolveVoiceSettings({})');
 	});
 });

@@ -56,12 +56,12 @@
 	class="group-head-row"
 >
 	{#snippet children()}
+		<!-- Whitespace-free between the stem and the badge: the title span's
+		     textContent IS the `Focused - <name>` contract (SidebarSessionOpen's
+		     collapse note; the 2026-12-09 badge insertion padded it).
+		     The span is a flex row, so no gap is lost. -->
 		<span class="head-title" data-testid="sidebar-panel-group-title"
-			>{t(m.focused)} - <SidebarOpenPanelHeader name={headName} {dead} {running} />
-			<!-- The Birth Mark (ADR-0104 D2): beside the header name, from the focused
-			     panel row's birthDoor. No focused row (ghost-only roster) → null → nothing. -->
-			<BirthDoorBadge door={birthDoor} />
-		</span
+			>{t(m.focused)} - <SidebarOpenPanelHeader name={headName} {dead} {running} /><!-- The Birth Mark (ADR-0104 D2): beside the header name, from the focused panel row's birthDoor. No focused row (ghost-only roster) → null → nothing. --><BirthDoorBadge door={birthDoor} /></span
 		>
 	{/snippet}
 	{#snippet trailing()}

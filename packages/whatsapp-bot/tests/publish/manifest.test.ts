@@ -11,12 +11,15 @@ const PKG_DIR = join(import.meta.dirname, '../..');
 describe('publish manifest (W2 2.1-T)', () => {
 	const pkg = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8'));
 
-	it('is public, versioned 0.10.0, with exactly baileys + qrcode-terminal (the 2.3 renderer) + marked + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (ADR-0098 D1/D2/E1)', () => {
+	it('is public, versioned 0.11.0, with exactly baileys + qrcode-terminal (the 2.3 renderer) + marked + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (ADR-0098 D1/D2/E1)', () => {
 		expect(pkg).not.toHaveProperty('private');
-		expect(pkg.version).toBe('0.10.0');
+		expect(pkg.version).toBe('0.11.0');
 		expect(pkg.name).toBe('@deepseek-insight/whatsapp-bot');
 		expect(pkg.type).toBe('module');
-		expect(Object.keys(pkg.dependencies).sort()).toEqual(['baileys', 'marked', 'qrcode-terminal', 'yaml']);
+		// ADR-0125 D3 as amended (2026-12-16): the door compiles the bridge's diagram pipeline into its own dist (E1), so it
+		// declares the renderer's two deps itself — the published tarball would otherwise die on import (install.test.ts class).
+		expect(Object.keys(pkg.dependencies).sort()).toEqual(['baileys', 'marked', 'mermaid', 'playwright-core', 'qrcode-terminal', 'yaml']);
+		expect(pkg.dependencies['playwright-core']).toBe('1.61.0');
 		expect(pkg.dependencies.baileys).toMatch(/\^7\./);
 		expect(pkg.devDependencies['@deepseek-insight/chat-bridge']).toBe('workspace:*');
 	});
@@ -62,7 +65,9 @@ describe('publish manifest (W2 2.1-T)', () => {
 			// 9 since ADR-0110 D4 (2026-12-10): prompt-fallback — what a door does with a refused prompt;
 			// 10 since ADR-0116 D2 (2026-12-12): dsi-token — shared bridge secret reader + YAML-AST bootstrap
 			// 11 since ADR-0117 D4 (2026-12-13): browser-launch — shared desktop vs VM browser launch policy & /pair URL
-			['bots-config', 'browser-launch', 'chat-map', 'dsi-client', 'dsi-token', 'floor-plan', 'prompt-fallback', 'slot', 'status-listener', 'turn-loop', 'turn-watcher'].map((m) => `dist/chat-bridge/src/${m}.js`)
+			// 14 since ADR-0125 D1 (2026-12-16): the diagram pipeline — mermaid-sources, mermaid-image, diagram-pictures
+			// 15 since ADR-0126 D1 (2026-12-16): voice-note — the heard voice note, shared by both doors (lockstep, shared bridge)
+			['bots-config', 'diagram-pictures', 'mermaid-image', 'mermaid-sources', 'browser-launch', 'chat-map', 'dsi-client', 'dsi-token', 'floor-plan', 'prompt-fallback', 'slot', 'status-listener', 'turn-loop', 'turn-watcher', 'voice-note'].sort().map((m) => `dist/chat-bridge/src/${m}.js`)
 		);
 		const compiled = readdirSync(join(PKG_DIR, 'dist')).filter((f) => f.endsWith('.js'));
 		for (const f of compiled) expect(paths, `pack list must contain dist/${f}`).toContain(`dist/${f}`);

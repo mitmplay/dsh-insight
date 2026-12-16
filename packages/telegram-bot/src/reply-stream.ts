@@ -11,7 +11,9 @@
 import { ARM_TIMEOUT_MS, latestAssistantText, NO_REPLY, runTurn } from '@deepseek-insight/chat-bridge/turn-loop.ts';
 import type { DsiClient } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 
-import { mermaidSources, renderTelegramChunks, TELEGRAM_CHUNK_VISIBLE_LIMIT } from './markdown-telegram.ts';
+import { mermaidSources } from '@deepseek-insight/chat-bridge/mermaid-sources.ts';
+
+import { renderTelegramChunks, TELEGRAM_CHUNK_VISIBLE_LIMIT } from './markdown-telegram.ts';
 
 /** Telegram's edit budget: ~1 edit/s per message. */
 export const EDIT_THROTTLE_MS = 1_000;

@@ -4,11 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	TELEGRAM_HTML_LIMIT,
 	isTelegramParseError,
-	mermaidSources,
 	renderTelegramChunks,
 	splitTelegramHtmlChunks,
 	telegramHtmlToPlainText
 } from '../src/markdown-telegram.ts';
+import { mermaidSources } from '@deepseek-insight/chat-bridge/mermaid-sources.ts'; // import path only (ADR-0125 D1)
 
 const htmlOf = (md: string): string => renderTelegramChunks(md).map((c) => c.html).join('\n\n');
 

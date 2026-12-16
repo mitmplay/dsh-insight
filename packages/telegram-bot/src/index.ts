@@ -31,13 +31,14 @@ import { classifyPromptError, confirmSessionMissing, imagesToLandings, isSession
 import { peekSlotFromStamp } from '@deepseek-insight/chat-bridge/slot.ts';
 import { startStatusListener, type BotStatus } from '@deepseek-insight/chat-bridge/status-listener.ts';
 import { createTurnWatcher, reverseLookup, type TurnWatcher } from '@deepseek-insight/chat-bridge/turn-watcher.ts';
+import { diagramPictures } from '@deepseek-insight/chat-bridge/diagram-pictures.ts';
+import { renderMermaidImage } from '@deepseek-insight/chat-bridge/mermaid-image.ts';
 import { LEDGER_HEAD } from '@deepseek-insight/chat-bridge/turn-loop.ts';
+import { resolveVoiceSettings, transcribeVoice, voiceStatus, type VoiceSettings } from '@deepseek-insight/chat-bridge/voice-note.ts';
 
 import { menuCommands, unknownCommandHint } from './commands.ts';
 import { routeGroupMessage, type Peer } from './mention.ts';
 
-import { mermaidSources } from './markdown-telegram.ts';
-import { renderMermaidImage } from './mermaid-image.ts';
 import { splitMessage, streamReply, type StreamReplyOptions, type TelegramOut } from './reply-stream.ts';
 import { createTopicMemory, createTopicNamer, topicClause, topicOf, type TopicRef } from './topic.ts';
 import { createTelegramOut, describeError } from './telegram-out.ts';
@@ -56,10 +57,12 @@ export interface TelegramSettings {
 	bots: BotSpec[];
 	/** The blueprint of the bot this process is (ADR-0100 D3); absent = the host's default. */
 	agentPreset?: string;
+	/** The voice-note block (ADR-0126 D6): present when the file has a top-level `voice: { model?, language? }`; absent = defaults = on. */
+	voice?: VoiceSettings;
 }
 
 /** The per-bot view a router needs: this bot's token, ITS allow-list and its blueprint. */
-export type BotSettings = Pick<TelegramSettings, 'botToken' | 'allowUserIds' | 'token' | 'agentPreset'>;
+export type BotSettings = Pick<TelegramSettings, 'botToken' | 'allowUserIds' | 'token' | 'agentPreset' | 'voice'>;
 
 export const DEFAULT_SETTINGS_PATH = join(homedir(), '.dsi', 'settings.yaml');
 /**
@@ -91,9 +94,13 @@ export function readTelegramSettings(path = DEFAULT_SETTINGS_PATH): TelegramSett
 		botToken: '',
 		allowUserIds: [],
 		token: readDsiToken(doc),
+		// ADR-0126 D6: the key rides only when the file has the block; the wiring defaults an absent block to on.
+		...(isRecord(doc['voice']) ? { voice: resolveVoiceSettings(doc) } : {}),
 		bots
 	};
 }
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** The die-loud DETAIL when a bot process is started without `--bot` — main()'s notStarting() prefixes `[telegram-bot] not starting:` and names the README. */
 export const MISSING_BOT_LINE = '--bot <name> is required — the floor starts a bot as: node dist/index.js --bot <name> (dsi-telegram --on --bot <name>)';
@@ -164,6 +171,8 @@ export interface BotUpdate {
 	caption?: string;
 	photo?: Array<{ file_id: string }>;
 	document?: { file_id: string; mime_type?: string; file_name?: string; file_size?: number };
+	/** A voice note (ADR-0126 D4): rides the same loader as photo/document, never lands as a file. */
+	voice?: { file_id: string; duration?: number; mime_type?: string };
 	/**
 	 * The forum topic the message was written in (ADR-0100 D5-T1) — present only when Telegram
 	 * says so. `name` is filled in by the router from `deps.topicName` (D5-T3); absent → the
@@ -183,6 +192,12 @@ export interface BotDeps {
 	load: TelegramMediaLoader;
 	/** Seam for tests; defaults to streamReply. */
 	stream?: typeof streamReply;
+	/** The voice-note settings (ADR-0126 D6); absent → the defaults, which are on. */
+	voice?: VoiceSettings;
+	/** Seam for tests; defaults to chat-bridge's transcribeVoice (the real engine spawn). */
+	transcribeVoice?: typeof transcribeVoice;
+	/** Seam for tests; defaults to chat-bridge's voiceStatus (the real engine + model probe). */
+	voiceStatus?: typeof voiceStatus;
 	/** The diagram picture maker (ADR-0103 D6); defaults to the real Chrome render. */
 	renderImage?: typeof renderMermaidImage;
 	/** One line per failure (ADR-0103 D7); defaults to console.error. */
@@ -324,49 +339,6 @@ export function matchSkill(skills: readonly DsiSkillRow[], name: string): DsiSki
 }
 
 /**
- * Diagram pictures for one reply (ADR-0103 D5/D6/D7). The `beforeFinal` hook
- * renders every mermaid source of the FINAL text (never a streamed edit) and
- * answers whether the text may point at pictures: only when ALL of them
- * rendered — all-or-nothing, so a pointer can never dangle. A failed diagram
- * logs exactly one line and its source stays in the text. The PNGs are kept
- * and sent after the stream resolves, in document order.
- */
-export function diagramPictures(deps: Pick<BotDeps, 'out' | 'renderImage' | 'log'>): {
-	beforeFinal: NonNullable<StreamReplyOptions['beforeFinal']>;
-	send: () => Promise<void>;
-} {
-	const render = deps.renderImage ?? renderMermaidImage;
-	const log = deps.log ?? console.error;
-	const pictures: Uint8Array[] = [];
-	return {
-		beforeFinal: async (finalText) => {
-			const sources = mermaidSources(finalText);
-			if (sources.length === 0) return { picturePointers: false };
-			let rendered = 0;
-			for (const source of sources) {
-				try {
-					pictures.push(await render(source));
-					rendered += 1;
-				} catch (err) {
-					log(`[telegram-bot] diagram not rendered, source sent as text (${describeError(err)})`);
-				}
-			}
-			return { picturePointers: rendered === sources.length };
-		},
-		send: async () => {
-			for (const png of pictures) {
-				try {
-					await deps.out.sendPhoto(png);
-				} catch (err) {
-					// ADR-0097's never-fail-a-turn rule: the text is already delivered.
-					log(`[telegram-bot] diagram picture not sent (${describeError(err)})`);
-				}
-			}
-		}
-	};
-}
-
-/**
  * The prompt tail the plain-prompt path and a skill run share: prompt → busy line → (ADR-0110 D5: on the
  * model-no-images refusal, land the photos, say so, ask once more) → stream
  * (ADR-0090 D6 / ADR-0092 D6). ADR-0101 D7: the session is OWNED from just before the prompt
@@ -421,7 +393,7 @@ async function promptAndStream(
 				throw err2;
 			}
 		}
-		const pictures = diagramPictures(deps);
+		const pictures = diagramPictures({ out: deps.out, log: (line) => log(line), ...(deps.renderImage ? { renderImage: deps.renderImage } : {}), prefix: '[telegram-bot]' });
 		await (deps.stream ?? streamReply)({ client: deps.client, sessionId, since, out: deps.out, beforeFinal: pictures.beforeFinal, log: (line) => log(line) });
 		await pictures.send();
 	} finally {
@@ -483,7 +455,7 @@ export function foreignTurnStrategy(deps: {
 		for (const chatId of reverseLookup(deps.map, sessionId)) {
 			try {
 				const out = deps.makeOut(chatId);
-				const pictures = diagramPictures({ out, log, ...(deps.renderImage ? { renderImage: deps.renderImage } : {}) });
+				const pictures = diagramPictures({ out, log, ...(deps.renderImage ? { renderImage: deps.renderImage } : {}), prefix: '[telegram-bot]' });
 				await stream({ client: deps.client, sessionId, ...(since === undefined ? {} : { since }), out, beforeFinal: pictures.beforeFinal });
 				await pictures.send();
 			} catch (err) {
@@ -611,7 +583,7 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 			await replyText(deps, NOT_AUTHORIZED);
 			return;
 		}
-		if (route.kind === 'mine' && route.prompt.length === 0 && update.photo === undefined && update.document === undefined) {
+		if (route.kind === 'mine' && route.prompt.length === 0 && update.photo === undefined && update.document === undefined && update.voice === undefined) {
 			await replyText(deps, `say something after @${deps.group.me}`);
 			return;
 		}
@@ -620,18 +592,24 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 		await replyText(deps, NOT_AUTHORIZED);
 		return;
 	}
-	if (isGroup && raw.length === 0 && update.photo === undefined && update.document === undefined) return;
+	if (isGroup && raw.length === 0 && update.photo === undefined && update.document === undefined && update.voice === undefined) return;
 	const { client, map } = deps;
 	const rec = get(map, deps.chatId);
 	const meta = touchMetaFor(update);
-	const hasMedia = update.photo !== undefined || update.document !== undefined;
+	const hasMedia = update.photo !== undefined || update.document !== undefined || update.voice !== undefined;
 
 	if (raw.startsWith('/')) {
 		const [head = '', ...rest] = raw.split(/\s+/);
 		const arg = rest.join(' ').trim();
 		const command = head.replace(/@\S+$/, '').toLowerCase(); // strip @botname
-		switch (command) {
-			case '/id':
+			switch (command) {
+				case '/voice': {
+					// ADR-0126 D6: reports, never toggles — answered before any session exists.
+					const st = (deps.voiceStatus ?? voiceStatus)(deps.voice ?? deps.settings.voice ?? resolveVoiceSettings({}));
+					await replyText(deps, `voice notes: ${st.on ? st.detail : 'off — ' + st.detail}`);
+					return;
+				}
+				case '/id':
 				await replyText(deps, `chat id: ${deps.chatId}\nuser id: ${update.from.id}`);
 				return;
 			case '/new': {
@@ -723,10 +701,15 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 	const topic = groupText === undefined ? update.topic : await withTopicName(update, deps);
 	if (groupText !== undefined && update.topic !== undefined) deps.rememberTopic?.(update.topic); // ADR-0100 D5-R4 — the same rule that shows the clause remembers the return address
 	const baseText = groupText === undefined ? raw : groupPromptText({ ...update, ...(topic === undefined ? {} : { topic }) }, groupText);
+// One logger for the whole function: an absent deps.log (production) falls back to stderr — the D5 voice line must reach it too.
+	const log = deps.log ?? console.error;
 	let downloaded: DownloadedTelegramMedia | null = null;
 	if (hasMedia) {
 		const photoSizes = update.photo ?? [];
 		// ADR-0123 D3: download Telegram media ONCE before recovery so file/prompt retry never re-downloads.
+		// ADR-0126 D3/D6: the transcriber is always injected — an absent `voice` block is the defaults, which are on.
+		const transcribe = deps.transcribeVoice ?? transcribeVoice;
+		const voice = deps.voice ?? deps.settings.voice ?? resolveVoiceSettings({});
 		downloaded = await downloadTelegramMedia({
 			photo: photoSizes.length > 0 ? { fileId: photoSizes[photoSizes.length - 1]!.file_id } : undefined,
 			document: update.document
@@ -737,12 +720,15 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 						fileSize: update.document.file_size
 					}
 				: undefined,
+			...(update.voice === undefined ? {} : { voice: { fileId: update.voice.file_id, duration: update.voice.duration } }),
+			transcribe: (bytes, seconds) => transcribe(bytes, seconds === undefined ? { settings: voice } : { settings: voice, seconds }),
 			load: deps.load
 		});
+		// ADR-0126 D5: a note that could not be transcribed is one prompt line (in downloaded) and ONE log line.
+		for (const v of downloaded.voice) if (!v.ok) log(`[telegram-bot] voice: ${v.reason}${v.detail ? ' — ' + v.detail : ''}`);
 	}
 
 	let healed = false;
-	const log = deps.log ?? console.error;
 	await recoverStaleSession({
 		sessionId: initialSessionId,
 		client,
@@ -799,6 +785,7 @@ export function toBotUpdate(ctx: Context & { msg?: Record<string, unknown> }): B
 				caption?: string;
 				photo?: Array<{ file_id: string }>;
 				document?: { file_id: string; mime_type?: string; file_name?: string; file_size?: number };
+				voice?: { file_id: string; duration?: number; mime_type?: string };
 				is_topic_message?: boolean;
 				message_thread_id?: number;
 		  }
@@ -812,7 +799,8 @@ export function toBotUpdate(ctx: Context & { msg?: Record<string, unknown> }): B
 		...(msg.text === undefined ? {} : { text: msg.text }),
 		...(msg.caption === undefined ? {} : { caption: msg.caption }),
 		...(msg.photo === undefined ? {} : { photo: msg.photo }),
-		...(msg.document === undefined ? {} : { document: msg.document }),
+			...(msg.document === undefined ? {} : { document: msg.document }),
+			...(msg.voice === undefined ? {} : { voice: msg.voice }),
 		...(topic === undefined ? {} : { topic })
 	};
 }
@@ -875,7 +863,9 @@ export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly 
 		...settings,
 		botToken: spec.botToken,
 		allowUserIds: spec.allowUserIds,
-		...(spec.agentPreset === undefined ? {} : { agentPreset: spec.agentPreset })
+		...(spec.agentPreset === undefined ? {} : { agentPreset: spec.agentPreset }),
+		// ADR-0126 D6: an absent `voice` block is the defaults, which are on — resolved once, here.
+		voice: settings.voice ?? resolveVoiceSettings({})
 	};
 	const missing: string[] = [];
 	if (settings.botToken.length === 0) missing.push('telegram.botToken');
@@ -954,7 +944,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly 
 		if (!update) return;
 		const chatId = update.chat.id;
 		const out: TelegramOut = createTelegramOut(ctx.api, chatId, console.error, topicMemory.reader(chatId), () => topicMemory.forget(chatId));
-		const deps: BotDeps = { settings, client, map, save, chatId, out, load, ownership, ...(group === undefined ? {} : { group }), topicName };
+			const deps: BotDeps = { settings, client, map, save, chatId, out, load, ownership, ...(group === undefined ? {} : { group }), topicName };
 		deps.rememberTopic = (topic) => topicMemory.set(chatId, topic); // ADR-0100 D5-R4 — this chat's return address
 		try {
 			await routeUpdate(update, deps);

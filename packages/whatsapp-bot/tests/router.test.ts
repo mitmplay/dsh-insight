@@ -7,6 +7,7 @@ import type { InboundMedia } from '../src/attachments.ts';
 import { keyOf, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
 import { DsiClientError } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { ARM_TIMEOUT_MS, LEDGER_HEAD } from '@deepseek-insight/chat-bridge/turn-loop.ts';
+import { voiceStatus } from '@deepseek-insight/chat-bridge/voice-note.ts';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,6 +37,7 @@ function deps(over: Partial<Parameters<typeof routeUpdate>[1]> & { final?: strin
 	const { final, outcome, ...rest } = over;
 	const send = vi.fn(async (_chunk: unknown, _options?: unknown) => {});
 	const sendPlain = vi.fn(async (_text: string, _options?: unknown) => {});
+	const sendPhoto = vi.fn(async (_photo: Uint8Array) => {}); // ADR-0125 D2 lockstep: WhatsAppOut gained its media seam
 	const map: ChatMap = {};
 	const save = vi.fn();
 	const client = {
@@ -57,9 +59,78 @@ function deps(over: Partial<Parameters<typeof routeUpdate>[1]> & { final?: strin
 		await opts.strategy.onFinal(outcome === 'never-started' ? '' : (final ?? ''));
 		return { outcome: outcome ?? ((final ?? '').length > 0 ? ('answered' as const) : ('no-reply' as const)) };
 	});
-	const d = { settings, client: merged as unknown as RouterClient, map, save, chatId: OP, out: { send, sendPlain }, me: ME, startPresence, log, run: run as never, ...rest };
-	return { d, send, sendPlain, map, save, client: merged, stop, startPresence, run, log };
+	const d = { settings, client: merged as unknown as RouterClient, map, save, chatId: OP, out: { send, sendPlain, sendPhoto }, me: ME, startPresence, log, run: run as never, ...rest };
+	return { d, send, sendPlain, sendPhoto, map, save, client: merged, stop, startPresence, run, log };
 }
+
+// ADR-0125 D4 (task 2.3-T): the picture hook in the WhatsApp strategy — chunks first, then the PNGs; a render or
+// send failure logs ONE line and never reaches the router.
+describe('promptAndTurn — diagram pictures (ADR-0125 D4)', () => {
+	const A = '```mermaid\ngraph TD\n  A-->B\n```';
+	const PNG = (n: number): Uint8Array => new Uint8Array([0x89, 0x50, 0x4e, 0x47, n]);
+	it('(1) one diagram, render ok → the chunk (with the pointer line) is sent BEFORE the photo; the result keeps its shape', async () => {
+		const order: string[] = [];
+		const { d, send, sendPhoto } = deps({ final: 'Here:\n\n' + A });
+		d.out = {
+			send: vi.fn(async (c: { text: string }) => { order.push('chunk:' + c.text); }),
+			sendPlain: vi.fn(async () => {}),
+			sendPhoto: vi.fn(async (p: Uint8Array) => { order.push('photo:' + p[4]); })
+		};
+		d.renderImage = vi.fn(async () => PNG(7));
+		const r = await routeUpdate(msg({ text: 'draw it' }), d);
+		expect(order).toEqual(['chunk:Here:\n\n📊 diagram — sent as a picture', 'photo:7']);
+		expect(r).toMatchObject({ action: 'turn' });
+		expect((r as { chunks: string[] }).chunks).toEqual(['Here:\n\n📊 diagram — sent as a picture']);
+		expect(send).not.toHaveBeenCalled(); // only the recording seam was used
+		expect(sendPhoto).not.toHaveBeenCalled();
+	});
+	it('(2) render throws → the chunk carries the SOURCE (no pointer), sendPhoto is never called, exactly one “diagram not rendered” line', async () => {
+		const sent: string[] = [];
+		const photos: Uint8Array[] = [];
+		const { d, log } = deps({ final: 'Here:\n\n' + A });
+		d.out = { send: vi.fn(async (c: { text: string }) => { sent.push(c.text); }), sendPlain: vi.fn(async () => {}), sendPhoto: vi.fn(async (p: Uint8Array) => { photos.push(p); }) };
+		d.renderImage = vi.fn(async () => { throw new Error('Chrome could not be launched: no chrome'); });
+		const r = await routeUpdate(msg({ text: 'draw it' }), d);
+		expect(r).toMatchObject({ action: 'turn' });
+		expect(sent).toEqual(['Here:\n\n```\ngraph TD\n  A-->B\n```']);
+		expect(photos).toEqual([]);
+		const lines = log.mock.calls.map((c) => String(c[0]));
+		expect(lines.filter((l) => l.includes('diagram not rendered'))).toEqual(['[whatsapp-bot] diagram not rendered, source sent as text (Chrome could not be launched: no chrome)']);
+	});
+	it('(3) sendPhoto rejects → one “diagram picture not sent” line, the function still resolves with action turn', async () => {
+		const { d, log } = deps({ final: A });
+		d.out = { send: vi.fn(async () => {}), sendPlain: vi.fn(async () => {}), sendPhoto: vi.fn(async () => { throw new Error('connection closed'); }) };
+		d.renderImage = vi.fn(async () => PNG(1));
+		await expect(routeUpdate(msg({ text: 'draw it' }), d)).resolves.toMatchObject({ action: 'turn' });
+		const lines = log.mock.calls.map((c) => String(c[0]));
+		expect(lines.filter((l) => l.includes('not sent'))).toEqual(['[whatsapp-bot] diagram picture not sent (connection closed)']);
+	});
+	it('(4) empty final text → no sources → nothing rendered, nothing sent, picturePointers false path', async () => {
+		const { d, sendPhoto, send } = deps({ final: '' });
+		d.renderImage = vi.fn(async () => PNG(1));
+		const r = await routeUpdate(msg({ text: 'go' }), d);
+		expect(r).toMatchObject({ action: 'turn', chunks: [] });
+		expect(d.renderImage).not.toHaveBeenCalled();
+		expect(sendPhoto).not.toHaveBeenCalled();
+		expect(send).not.toHaveBeenCalled();
+	});
+	it('(5) a reply with no diagram → chunks only, no render, no photo (byte-identical to before)', async () => {
+		const { d, send, sendPhoto } = deps({ final: 'plain **reply**' });
+		d.renderImage = vi.fn(async () => PNG(1));
+		const r = await routeUpdate(msg({ text: 'hi' }), d);
+		expect(r).toMatchObject({ action: 'turn', chunks: ['plain *reply*'] });
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(sendPhoto).not.toHaveBeenCalled();
+		expect(d.renderImage).not.toHaveBeenCalled();
+	});
+	it('(6) every new log line carries the WhatsApp prefix', async () => {
+		const { d, log } = deps({ final: A });
+		d.out = { send: vi.fn(async () => {}), sendPlain: vi.fn(async () => {}), sendPhoto: vi.fn(async () => { throw new Error('x'); }) };
+		d.renderImage = vi.fn(async () => { throw new Error('y'); });
+		await routeUpdate(msg({ text: 'draw' }), d);
+		for (const l of log.mock.calls) expect(String(l[0])).toMatch(/^\[whatsapp-bot\] /);
+	});
+});
 
 describe('router — the gate (W2 2.5-T, kept)', () => {
 	it('fromMe echoes are ignored — nothing sent', async () => {
@@ -1402,5 +1473,59 @@ describe('stale-session verified one-shot recovery & dtime/crid stamping (ADR-01
 			dtime: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
 			crid: 'MSG77'
 		});
+	});
+});
+// ─── ADR-0126 The Heard Voice Note (task 2.2-T): the WhatsApp door hears ───
+describe('router — voice notes (ADR-0126 D3/D5/D6)', () => {
+	const OGG = { audioMessage: { mimetype: 'audio/ogg; codecs=opus', seconds: 7 } };
+	const voiceLines = (log: { mock: { calls: unknown[][] } }) => log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('voice:'));
+
+	it('(1) an audioMessage + a transcriber seam returning ok → the prompt carries the voice line; client.file is NEVER called', async () => {
+		const dl = vi.fn(async () => Buffer.from('ogg'));
+		const transcribeVoice = vi.fn(async () => ({ ok: true as const, seconds: 7, text: 'open slack' }));
+		const { d } = deps({ downloadMediaMessage: dl, transcribeVoice });
+		const r = await routeUpdate(msg({ text: '', message: OGG }), d);
+		expect(r.action).toBe('turn');
+		expect(dl).toHaveBeenCalledTimes(1);
+		expect(transcribeVoice).toHaveBeenCalledWith(Buffer.from('ogg'), { settings: { model: expect.stringMatching(/ggml-base\.bin$/) }, seconds: 7 });
+		expect(d.client.prompt).toHaveBeenCalledWith(expect.any(String), { text: 'Voice note (7 s): "open slack"' });
+		expect(d.client.file).not.toHaveBeenCalled();
+	});
+
+	it('(2) a failing transcriber → the prompt carries the could-not-be-transcribed line and log got exactly ONE voice: line (with its detail)', async () => {
+		const { d, log } = deps({ downloadMediaMessage: async () => Buffer.from('ogg'), transcribeVoice: async () => ({ ok: false as const, seconds: 7, reason: 'failed', detail: 'whisper exited 1' }) });
+		await routeUpdate(msg({ text: '', message: OGG }), d);
+		expect(d.client.prompt).toHaveBeenCalledWith(expect.any(String), { text: 'Voice note (7 s) could not be transcribed (failed)' });
+		expect(d.client.file).not.toHaveBeenCalled();
+		expect(voiceLines(log)).toEqual(['[whatsapp-bot] voice: failed — whisper exited 1']);
+	});
+
+	it('(3) a text message → no voice log line, and the prompt is byte-identical to before', async () => {
+		const { d, log } = deps({ transcribeVoice: async () => ({ ok: true as const, text: 'never' }) });
+		await routeUpdate(msg({ text: 'hello there' }), d);
+		expect(d.client.prompt).toHaveBeenCalledWith(expect.any(String), { text: 'hello there' });
+		expect(voiceLines(log)).toEqual([]);
+	});
+
+	it('/voice → the two reply strings, routed before any session exists (no session created)', async () => {
+		const on = deps({ voiceStatus: () => ({ on: true, detail: 'on (whisper-cli, model ggml-base.bin)' }) });
+		expect(await routeUpdate(msg({ text: '/voice' }), on.d)).toEqual({ action: 'reply', text: 'voice notes: on (whisper-cli, model ggml-base.bin)' });
+		expect(on.client.createSession).not.toHaveBeenCalled();
+		const off = deps({ voiceStatus: () => ({ on: false, detail: 'model missing at /x/ggml-base.bin' }) });
+		expect(await routeUpdate(msg({ text: '/voice' }), off.d)).toEqual({ action: 'reply', text: 'voice notes: off — model missing at /x/ggml-base.bin' });
+		expect(off.client.createSession).not.toHaveBeenCalled();
+	});
+
+	it('/voice with the real voiceStatus and an empty-PATH env is NOT reachable through deps (no env seam) — the probe itself is pinned by chat-bridge 1.1-T(12)', () => {
+		expect(typeof voiceStatus).toBe('function');
+	});
+});
+
+describe('readWhatsAppSettings — the voice block (ADR-0126 D6)', () => {
+	const write = (extra: string) => { const p = join(mkdtempSync(join(tmpdir(), 'wa-voice-')), 'settings.yaml'); writeFileSync(p, 'dsitoken: t\n' + extra); return readWhatsAppSettings(p); };
+	it('a voice block → { model, language } trimmed; no block → no key (the wiring defaults it to on)', () => {
+		expect(write('voice:\n  model: /m.bin\n  language: " id "\n').voice).toEqual({ model: '/m.bin', language: 'id' });
+		expect(write('').voice).toBeUndefined();
+		expect(write('voice: 42\n').voice).toBeUndefined();
 	});
 });

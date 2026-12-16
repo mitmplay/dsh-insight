@@ -12,12 +12,16 @@ const PKG_DIR = join(import.meta.dirname, '..');
 describe('chat-bridge manifest (Named Door W1 1.1-T)', () => {
 	const pkg = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8'));
 
-	it('is @deepseek-insight/chat-bridge 0.8.0, PUBLIC, type module, with yaml as its only runtime dep', () => {
+	// ADR-0125 D3 (2026-12-16): the picture pipeline moved in, and its deps moved with it — marked (the pure
+	// block finder), mermaid + playwright-core (the Chrome renderer). The gates below still pin the exact set.
+	it('is @deepseek-insight/chat-bridge 0.9.0, PUBLIC, type module, with exactly marked + mermaid + playwright-core + yaml as runtime deps', () => {
 		expect(pkg.name).toBe('@deepseek-insight/chat-bridge');
-		expect(pkg.version).toBe('0.8.0');
+		expect(pkg.version).toBe('0.9.0');
 		expect(pkg).not.toHaveProperty('private');
 		expect(pkg.type).toBe('module');
-		expect(Object.keys(pkg.dependencies)).toEqual(['yaml']);
+		expect(Object.keys(pkg.dependencies).sort()).toEqual(['marked', 'mermaid', 'playwright-core', 'yaml']);
+		expect(pkg.dependencies['playwright-core']).toBe('1.61.0'); // the same pin the root and the page use
+		expect(pkg.dependencies['mermaid']).toMatch(/^\^11\.17\.0$/);
 	});
 
 	it('the exports map is exactly the two spellings: ./*.ts → src/, ./*.js → dist/', () => {

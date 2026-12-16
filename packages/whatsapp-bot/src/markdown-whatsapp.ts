@@ -7,8 +7,13 @@
  * Baileys 7 carries no formatting ranges (R2, verified twice), so markers are the whole
  * contract and ESCAPING is the net (BC-6): every text leaf outside code has *, _, ~ and
  * backticks backslash-escaped, so `a*b`, `node_modules` and `file~name` reach the phone
- * literally. Code (fences, codespans) is sent verbatim. No I/O of any kind (BC-4): the only
- * import is marked; the only consumers are whatsapp-out and its tests.
+ * literally. Code (fences, codespans) is sent verbatim. No I/O of any kind (BC-4): the imports
+ * are marked and chat-bridge's PURE mermaid-sources module (the block finder + pointer label,
+ * ADR-0125 D4 — itself I/O-free); the only consumers are whatsapp-out and its tests.
+ *
+ * Picture pointers (ADR-0125 D4): with `{ picturePointers: true }` a CLOSED mermaid block
+ * becomes the one-line pointer both doors share — the rule Telegram has had since ADR-0103 D5.
+ * The pointer context is THREADED through the block renderers as a parameter (no module-level slot).
  *
  * Chunking: Markdown block boundaries first; one oversized block goes through the
  * marker-aware splitter, which closes its open markers at every chunk end, re-opens them
@@ -16,6 +21,8 @@
  * the limit (they are characters WhatsApp receives).
  */
 import { marked } from 'marked';
+
+import { isClosedFence, mermaidSources, picturePointerLabel } from '@deepseek-insight/chat-bridge/mermaid-sources.ts';
 
 /** Characters a chunk may carry, markers included (ADR-0098 D4; the reference's textChunkLimit). */
 export const WHATSAPP_CHUNK_LIMIT = 4_000;
@@ -95,22 +102,17 @@ function blockTokens(t: { tokens?: unknown; text?: unknown; [key: string]: unkno
 	return text ? (marked.lexer(text) as unknown as Tok[]) : [];
 }
 
-/** An unclosed fence (mid-stream) lexes as `code`; it stays literal until it closes. */
-function isClosedFence(raw: string): boolean {
-	const open = raw.match(/^(`{3,}|~{3,})[^\n]*\n/);
-	if (!open) return false;
-	const close = new RegExp(`^\\s*${open[1]![0]!}{${open[1]!.length},}\\s*$`);
-	return raw.slice(open[0].length).split('\n').some((line) => close.test(line));
-}
+/** Pointer mode (ADR-0125 D4): the reply's mermaid sources while pointers replace their blocks; null = verbatim. */
+type PointerMode = { sources: string[] } | null;
 
-function renderBlocks(tokens: unknown, sep: string, depth: number): string {
+function renderBlocks(tokens: unknown, sep: string, depth: number, pointer: PointerMode): string {
 	return arr(tokens)
-		.map((t) => renderBlock(t as Tok, depth))
+		.map((t) => renderBlock(t as Tok, depth, pointer))
 		.filter((s) => s.length > 0)
 		.join(sep);
 }
 
-function renderList(t: Tok, depth: number): string {
+function renderList(t: Tok, depth: number, pointer: PointerMode): string {
 	const ordered = t.ordered === true;
 	const start = typeof t.start === 'number' ? t.start : 1;
 	const loose = t.loose === true;
@@ -119,7 +121,7 @@ function renderList(t: Tok, depth: number): string {
 	arr(t.items).forEach((item, index) => {
 		let bullet = ordered ? `${start + index}. ` : '• ';
 		if (item.task === true) bullet += item.checked === true ? '[x] ' : '[ ] ';
-		const body = renderBlocks(blockTokens(item), loose || item.loose === true ? '\n\n' : '\n', depth + 1);
+		const body = renderBlocks(blockTokens(item), loose || item.loose === true ? '\n\n' : '\n', depth + 1, pointer);
 		const [first, ...rest] = body.split('\n');
 		lines.push(bullet + (first ?? ''));
 		for (const line of rest) lines.push(line.length > 0 ? indent + line : '');
@@ -140,7 +142,7 @@ function renderTable(t: Tok): string {
 	return `${FENCE}\n${grid}\n${FENCE}`;
 }
 
-function renderBlock(t: Tok, depth: number): string {
+function renderBlock(t: Tok, depth: number, pointer: PointerMode): string {
 	switch (t.type) {
 		case 'heading':
 			return '*' + renderInline(t.tokens) + '*'; // headings render bold on their own line
@@ -149,16 +151,17 @@ function renderBlock(t: Tok, depth: number): string {
 			return renderInline(t.tokens);
 		case 'code': {
 			if (!isClosedFence(t.raw)) return escapeMarkers(t.raw); // literal until the fence closes
+			if (pointer && str(t.lang).trim().toLowerCase() === 'mermaid') return picturePointerLabel(pointer.sources, str(t.text));
 			return `${FENCE}\n${str(t.text)}\n${FENCE}`;
 		}
 		case 'blockquote': {
-			return renderBlocks(blockTokens(t), '\n\n', depth)
+			return renderBlocks(blockTokens(t), '\n\n', depth, pointer)
 				.split('\n')
 				.map((l) => '│ ' + l)
 				.join('\n');
 		}
 		case 'list':
-			return renderList(t, depth);
+			return renderList(t, depth, pointer);
 		case 'table':
 			return renderTable(t);
 		case 'checkbox': // the task prefix is drawn by the list renderer
@@ -316,9 +319,19 @@ export function splitWhatsAppText(text: string, limit = WHATSAPP_CHUNK_LIMIT): s
 	return parts.length > 0 ? parts : [text];
 }
 
+export interface RenderWhatsAppOptions {
+	/**
+	 * ADR-0125 D4: replace each closed mermaid block by the shared one-line pointer — ONLY when the
+	 * door has rendered every diagram of this text to a picture it will send after the text
+	 * (all-or-nothing, decided by diagramPictures.beforeFinal, so no pointer can dangle).
+	 */
+	picturePointers?: boolean;
+}
+
 /** Group whole top-level blocks while the limit holds; an oversized block alone is split. */
-export function renderWhatsAppChunks(markdown: string, limit = WHATSAPP_CHUNK_LIMIT): WhatsAppChunk[] {
+export function renderWhatsAppChunks(markdown: string, limit = WHATSAPP_CHUNK_LIMIT, options: RenderWhatsAppOptions = {}): WhatsAppChunk[] {
 	const tokens = arr(marked.lexer(markdown)) as Tok[];
+	const pointer: PointerMode = options.picturePointers === true ? { sources: mermaidSources(markdown) } : null;
 	const parts: string[] = [];
 	let acc: { text: string; soft: boolean }[] = [];
 	const joined = (blocks: { text: string; soft: boolean }[]): string => {
@@ -335,7 +348,7 @@ export function renderWhatsAppChunks(markdown: string, limit = WHATSAPP_CHUNK_LI
 		acc = [];
 	};
 	for (const t of tokens) {
-		const text = renderBlock(t, 0);
+		const text = renderBlock(t, 0, pointer);
 		if (text.length === 0) continue;
 		const block = { text, soft: t.type === 'text' };
 		if (joined([...acc, block]).length <= limit) {

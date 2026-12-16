@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-insight/chat-bridge",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "The platform-neutral half of the floor's chat bots (ADR-0098 D1): typed /api/dsh/* client, chat map, turn loop, slot arithmetic, status listener and floor planners. Ships COMPILED (./*.js from dist/) for the plain-Node launcher (ADR-0102 D1) and as TypeScript SOURCE (./*.ts from src/) for the bots, which bundle it at build.",
   "type": "module",
   "engines": {
@@ -22,9 +22,13 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "prepack": "pnpm run build",
     "prepublishOnly": "pnpm typecheck && pnpm test && pnpm lint:package",
-    "lint:package": "publint"
+    "lint:package": "publint",
+    "voice:smoke": "pnpm run build && node scripts/voice-smoke.mjs"
   },
   "dependencies": {
+    "marked": "^18.4.0",
+    "mermaid": "^11.17.0",
+    "playwright-core": "1.61.0",
     "yaml": "^2.9.0"
   },
   "devDependencies": {

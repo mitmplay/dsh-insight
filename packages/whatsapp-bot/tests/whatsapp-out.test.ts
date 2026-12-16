@@ -86,6 +86,33 @@ describe('whatsapp-out — the one send seam (W3 3.2-T)', () => {
 		expect(sendMessage).toHaveBeenCalledTimes(1);
 		expect(sendMessage.mock.calls[0]?.[1]).toEqual({ text: 'chat id: 1' });
 	});
+	// ADR-0125 D2 (task 2.1-T): the one media seam — `{ image, mimetype }` and nothing else.
+	describe('sendPhoto — the one media seam (ADR-0125 D2)', () => {
+		it('sends exactly one message to the chat: keys are image + mimetype only, a PNG Buffer of the same bytes, no caption, no contextInfo', async () => {
+			const sendMessage = vi.fn(async () => ({}));
+			const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+			await createWhatsAppOut({ sendMessage }, JID).sendPhoto(bytes);
+			expect(sendMessage).toHaveBeenCalledTimes(1);
+			const [jid, content] = sendMessage.mock.calls[0]! as unknown as [string, Record<string, unknown>];
+			expect(jid).toBe(JID);
+			expect(Object.keys(content).sort()).toEqual(['image', 'mimetype']);
+			expect(content['mimetype']).toBe('image/png');
+			const image = content['image'];
+			expect(Buffer.isBuffer(image)).toBe(true);
+			expect([...(image as Uint8Array)]).toEqual([...bytes]);
+		});
+
+		it('a reject propagates with the same error — no retry, no second call, no plain twin, no log line', async () => {
+			const sendMessage = vi.fn(async () => {
+				throw new Error('connection closed');
+			});
+			const log = vi.fn();
+			await expect(createWhatsAppOut({ sendMessage }, JID, log).sendPhoto(new Uint8Array([1]))).rejects.toThrow('connection closed');
+			expect(sendMessage).toHaveBeenCalledTimes(1);
+			expect(log).not.toHaveBeenCalled(); // the caller (diagramPictures.send) owns the one log line
+		});
+	});
+
 	it('source gate: whatsapp-out.ts is the ONLY module in src/ that calls sendMessage (index.ts only READS inbound contextInfo.mentionedJid)', () => {
 		const src = join(import.meta.dirname, '..', 'src');
 		const offenders = readdirSync(src)

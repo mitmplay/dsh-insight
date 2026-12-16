@@ -43,15 +43,9 @@ export type TelegramOutFormatted = TelegramOut & {
 
 const HTML_OPTIONS = { parse_mode: 'HTML', link_preview_options: { is_disabled: true } } as const;
 
-/** One line for a log: Telegram's own description when it has one, else the message. */
-export function describeError(err: unknown): string {
-	if (err !== null && typeof err === 'object') {
-		const e = err as { description?: unknown; message?: unknown };
-		if (typeof e.description === 'string' && e.description.length > 0) return e.description;
-		if (typeof e.message === 'string' && e.message.length > 0) return e.message;
-	}
-	return String(err);
-}
+// The one-line error describer is the bridge's (ADR-0125 D1): the picture hook logs through it too, so a door and its pictures describe a failure identically.
+import { describeError } from '@deepseek-insight/chat-bridge/diagram-pictures.ts';
+export { describeError };
 
 /** Run `html`; on a parse rejection log one line and run the plain fallback once. */
 async function withPlainFallback(

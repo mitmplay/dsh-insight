@@ -74,15 +74,15 @@ In a repo checkout nothing is installed: `pnpm --dir packages/telegram-bot floor
 
 A reply with a `mermaid` diagram arrives as **the text first, then the diagram as a picture**: the text shows a one-line pointer where the diagram was (`📊 diagram 1 of 2 — sent as a picture`), and the pictures follow in order.
 
-The picture is made **on this machine** by the Chrome installed on it, through `playwright-core` — nothing is sent to any rendering service, and no browser is ever downloaded. Chrome is found in this order:
+The picture is made **on this machine** by the Chrome installed on it, through `playwright-core` — nothing is sent to any rendering service, and no browser is ever downloaded. The whole pipeline (block finder, renderer, the beforeFinal/send hook) is the one both doors share, in `packages/chat-bridge` (ADR-0125 D1). Chrome is found in this order:
 
-1. `TELEGRAM_MERMAID_CHROME_PATH` — the path of a Chrome executable, when it is not the standard install;
+1. `DSI_MERMAID_CHROME_PATH` — the path of a Chrome executable, when it is not the standard install (the Telegram-era name `TELEGRAM_MERMAID_CHROME_PATH` is still honoured for one release);
 2. the installed Google Chrome (playwright-core's `chrome` channel).
 
 **Without Chrome the reply still arrives**: the diagram's source is sent as text, exactly as before, and one line is logged. A diagram mermaid cannot parse goes out the same way. A picture never delays a reply by more than 10 s per diagram.
 
 ```bash
-TELEGRAM_MERMAID_CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+DSI_MERMAID_CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
   node node_modules/@deepseek-insight/telegram-bot/dist/index.js --bot default
 ```
 
@@ -164,6 +164,6 @@ pnpm test        # vitest, node environment — one suite per module
 pnpm typecheck   # tsc --noEmit, NodeNext + strict
 ```
 
-Module map: `index.ts` (the bot — socket, the pure router, the only wiring point), `reply-stream.ts` (the Telegram strategy around the shared turn loop), `markdown-telegram.ts` + `telegram-out.ts` (the rendered reply), `attachments.ts`, `commands.ts`, `floor-cli.ts` (the one command behind the skill). The platform-neutral half — `dsi-client`, `chat-map`, `turn-loop`, `slot` (the ONLY home of the port arithmetic), `status-listener`, `floor-plan` — lives in `packages/chat-bridge` (ADR-0098 D1) and is compiled into this package's `dist/chat-bridge/src/` at build time (amendment E1), so the npm tarball is self-contained.
+Module map: `index.ts` (the bot — socket, the pure router, the only wiring point), `reply-stream.ts` (the Telegram strategy around the shared turn loop), `markdown-telegram.ts` + `telegram-out.ts` (the rendered reply), `attachments.ts`, `commands.ts`, `floor-cli.ts` (the one command behind the skill). The platform-neutral half — `dsi-client`, `chat-map`, `turn-loop`, `slot` (the ONLY home of the port arithmetic), `status-listener`, `floor-plan`, and the diagram pipeline (`mermaid-sources`, `mermaid-image`, `diagram-pictures`, ADR-0125 D1) — lives in `packages/chat-bridge` (ADR-0098 D1) and is compiled into this package's `dist/chat-bridge/src/` at build time (amendment E1), so the npm tarball is self-contained.
 
 Companion docs: ADR-0090 (the bot), ADR-0091 (the slot) and ADR-0093 (the second npm package) under `dev/architectural-decission/2026-12/`; KB `dev/kb/telegram/telegram-bridge.md`; `RELEASE.md` for the version history.

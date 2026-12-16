@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { COMMANDS, menuCommands, unknownCommandHint } from '../src/commands.ts';
 import { CODER_PRESET, createTurnOwnership, NEW_USAGE, foreignTurnStrategy, formatSkillList, groupPromptText, matchSkill, parseNewArg, routeUpdate, senderLabel } from '../src/index.ts';
 import { renderTelegramChunks } from '../src/markdown-telegram.ts';
-import { MermaidImageError } from '../src/mermaid-image.ts';
+import { MermaidImageError } from '@deepseek-insight/chat-bridge/mermaid-image.ts';
 import {
 	NOT_AUTHORIZED,
 	NOTHING_TO_ANSWER,
@@ -1248,5 +1248,54 @@ describe('stale-session verified one-shot recovery & dtime/crid stamping on Tele
 			dtime: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
 			crid: '8821'
 		});
+	});
+});
+// ─── ADR-0126 The Heard Voice Note (task 2.4-T): the Telegram door hears ───
+describe('router — voice notes (ADR-0126 D3/D4/D5/D6)', () => {
+	it('/voice replies the two strings and runs before session resolution (no session created)', async () => {
+		const on = deps({ voiceStatus: () => ({ on: true, detail: 'on (whisper-cli, model ggml-base.bin)' }) });
+		await routeUpdate(upd({ text: '/voice' }), on.d);
+		expect(replies(on.out)).toEqual(['voice notes: on (whisper-cli, model ggml-base.bin)']);
+		expect(on.client.createSession).not.toHaveBeenCalled();
+		const off = deps({ voiceStatus: () => ({ on: false, detail: 'whisper-cli not found on PATH' }) });
+		await routeUpdate(upd({ text: '/voice@mybot' }), off.d);
+		expect(replies(off.out)).toEqual(['voice notes: off — whisper-cli not found on PATH']);
+		expect(off.client.createSession).not.toHaveBeenCalled();
+	});
+
+	it('(1) a voice note + a transcriber seam returning ok → the prompt carries the voice line; the file route is never called', async () => {
+		const transcribeVoice = vi.fn(async () => ({ ok: true as const, seconds: 9, text: 'open slack' }));
+		const h = deps({ transcribeVoice });
+		await routeUpdate(upd({ voice: { file_id: 'v1', duration: 9 } }), h.d);
+		expect(h.load).toHaveBeenCalledWith('v1');
+		expect(transcribeVoice).toHaveBeenCalledWith(Buffer.from('jpg'), { settings: expect.objectContaining({ model: expect.stringMatching(/ggml-base\.bin$/) }), seconds: 9 });
+		expect(h.client.prompt).toHaveBeenCalledWith(expect.any(String), { text: 'Voice note (9 s): "open slack"' });
+		expect(h.client.file).not.toHaveBeenCalled();
+	});
+
+	it('(2) a failing transcriber → the prompt carries the could-not-be-transcribed line and log got exactly ONE voice: line', async () => {
+		const log = vi.fn();
+		const h = deps({ log, transcribeVoice: async () => ({ ok: false as const, seconds: 9, reason: 'model-missing', detail: '/m.bin' }) });
+		await routeUpdate(upd({ voice: { file_id: 'v1', duration: 9 } }), h.d);
+		expect(h.client.prompt).toHaveBeenCalledWith(expect.any(String), { text: 'Voice note (9 s) could not be transcribed (model-missing)' });
+		expect(log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('voice:'))).toEqual(['[telegram-bot] voice: model-missing — /m.bin']);
+	});
+
+	it('(2b) production shape — deps WITHOUT a log function: the D5 voice line still reaches console.error (the 2026-12-16 RCA, Bug 3)', async () => {
+		const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			const h = deps({ transcribeVoice: async () => ({ ok: false as const, seconds: 6, reason: 'empty' }) });
+			expect(h.d.log).toBeUndefined();
+			await routeUpdate(upd({ voice: { file_id: 'v1', duration: 6 } }), h.d);
+			expect(h.client.prompt).toHaveBeenCalledWith(expect.any(String), { text: 'Voice note (6 s) could not be transcribed (empty)' });
+			expect(err.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('voice:'))).toEqual(['[telegram-bot] voice: empty']);
+		} finally {
+			err.mockRestore();
+		}
+	});
+	it('toBotUpdate carries msg.voice (file_id + duration), and a voice note in a group needs the bot named like any media', () => {
+		const u = toBotUpdate({ msg: { message_id: 5, from: { id: 42 }, chat: { id: 7 }, voice: { file_id: 'v1', duration: 3, mime_type: 'audio/ogg' } } } as never);
+		expect(u).toMatchObject({ voice: { file_id: 'v1', duration: 3 } });
+		expect(toBotUpdate({ msg: { message_id: 5, from: { id: 42 }, chat: { id: 7 }, text: 'hi' } } as never)).not.toHaveProperty('voice');
 	});
 });

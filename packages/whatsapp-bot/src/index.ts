@@ -13,9 +13,12 @@ import YAML from 'yaml';
 
 import { cleanCrid, clearSession, get, loadChatMap, saveChatMap, setCwd, setSession, touchChat, type ChatMap, type ChatTouchMeta } from '@deepseek-insight/chat-bridge/chat-map.ts';
 import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow, type PromptImagePart, type WhatsAppPairReport } from '@deepseek-insight/chat-bridge/dsi-client.ts';
+import { diagramPictures } from '@deepseek-insight/chat-bridge/diagram-pictures.ts';
+import type { renderMermaidImage } from '@deepseek-insight/chat-bridge/mermaid-image.ts';
 import { classifyPromptError, confirmSessionMissing, imagesToLandings, isSessionNotFound, noImagesLine, recoverStaleSession, withLandedPaths } from '@deepseek-insight/chat-bridge/prompt-fallback.ts';
 import { ARM_TIMEOUT_MS, LEDGER_HEAD, NO_REPLY, runTurn } from '@deepseek-insight/chat-bridge/turn-loop.ts';
 import { httpGet, parseStatusBody } from '@deepseek-insight/chat-bridge/floor-plan.ts';
+import { resolveVoiceSettings, transcribeVoice, voiceStatus, type VoiceSettings } from '@deepseek-insight/chat-bridge/voice-note.ts';
 import { readWhatsAppBots, type WhatsAppBotSpec } from '@deepseek-insight/chat-bridge/bots-config.ts';
 import { readDsiToken } from '@deepseek-insight/chat-bridge/dsi-token.ts';
 import { peekSlotFromStamp, WHATSAPP_BOTS_PER_FLOOR, whatsappPortForSlot, whatsappStatusUrl } from '@deepseek-insight/chat-bridge/slot.ts';
@@ -48,6 +51,8 @@ export const PKG_VERSION: string = (() => {
 	}
 })();
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
 export interface WhatsAppSettings {
 	/** The bridge token — read from top-level `dsitoken`, shared by both doors (ADR-0098 D3, amended ADR-0116 D1). */
 	token: string;
@@ -57,6 +62,8 @@ export interface WhatsAppSettings {
 	wakeupBot: string;
 	/** The file's `wakeupBot` as written, for the boot line (ADR-0113 D8); undefined when absent. */
 	wakeupBotRaw?: unknown;
+	/** The voice-note block (ADR-0126 D6): present when the file has a top-level `voice: { model?, language? }`; absent = defaults = on. */
+	voice?: VoiceSettings;
 }
 
 /** What the router needs of the bot it serves: the chosen bot's allow-list, groups flag, blueprint and cwd. */
@@ -195,6 +202,8 @@ export function readWhatsAppSettings(path = DEFAULT_SETTINGS_PATH): WhatsAppSett
 	const wakeupBot = typeof wakeupBotRaw === 'string' && wakeupBotRaw.trim().length > 0 ? wakeupBotRaw.trim() : DEFAULT_WAKEUP;
 	return {
 		token: readDsiToken(doc),
+		// ADR-0126 D6: the key rides only when the file has the block; the wiring defaults an absent block to on.
+		...(isRecord(doc['voice']) ? { voice: resolveVoiceSettings(doc) } : {}),
 		// ADR-0105 D1: bots[] is authoritative; the flat block is the one bot `whatsapp`
 		bots: readWhatsAppBots(doc),
 		wakeupBot,
@@ -249,8 +258,16 @@ export interface BotDeps {
 	startPresence?: () => PresenceHandle;
 	/** Seam for tests; defaults to chat-bridge's runTurn. */
 	run?: typeof runTurn;
+	/** The diagram picture maker (ADR-0125 D4); defaults to the real Chrome render. Test seam only. */
+	renderImage?: typeof renderMermaidImage;
 	/** Downloads a media item's bytes (Baileys' downloadMediaMessage, bound by main). Absent → media is noted, not fetched. */
 	downloadMediaMessage?: MediaDownloader;
+	/** The voice-note settings (ADR-0126 D6); absent → the defaults, which are on. */
+	voice?: VoiceSettings;
+	/** Seam for tests; defaults to chat-bridge's transcribeVoice (the real engine spawn on the bot host). */
+	transcribeVoice?: typeof transcribeVoice;
+	/** Seam for tests; defaults to chat-bridge's voiceStatus (the real engine + model probe). */
+	voiceStatus?: typeof voiceStatus;
 	/** The bot log — one line per finished turn, so the floor's log is the Live-Verify evidence. */
 	log?: (line: string) => void;
 }
@@ -370,24 +387,26 @@ async function promptAndTurn(deps: BotDeps, msg: WaMessage, sessionId: string, i
 	const presence = deps.startPresence?.() ?? { stop: () => {} };
 	try {
 		let chunks: string[] = [];
+		// ADR-0125 D4: the shared picture hook — renders the FINAL text's diagrams, then the pictures follow the text.
+		const pictures = diagramPictures({ out: deps.out, log: (line) => deps.log?.(line), ...(deps.renderImage ? { renderImage: deps.renderImage } : {}), prefix: LOG_PREFIX });
 		const outcome = await (deps.run ?? runTurn)({
 			client: deps.client,
 			sessionId,
 			since,
 			strategy: {
 				onStart: async () => {},
-				onText: async () => {}, // no edit loop on WhatsApp (D4): the typing presence is the live signal
 				onFinal: async (finalText) => {
-					if (finalText.length === 0) {
-						// nothing to say → nothing sent (the log line is chosen by the outcome, below)
-						return;
+					// The hook runs FIRST, even on empty text: no text → no sources → nothing rendered (picturePointers false).
+					const { picturePointers } = await pictures.beforeFinal(finalText);
+					if (finalText.length > 0) {
+						chunks = renderWhatsAppChunks(finalText, undefined, { picturePointers }).map((c) => c.text);
+						for (const [i, text] of chunks.entries()) {
+							await deps.out.send({ text }, i === 0 ? { quote: quote(msg) } : {});
+						}
 					}
-					chunks = renderWhatsAppChunks(finalText).map((c) => c.text);
-					for (const [i, text] of chunks.entries()) {
-						await deps.out.send({ text }, i === 0 ? { quote: quote(msg) } : {});
-					}
-					deps.log?.(`${LOG_PREFIX} turn done: ${chunks.length} chunk(s), ${finalText.length} chars from ${sessionId}`);
-			}
+					await pictures.send(); // a failed render or send logged one line inside; the turn is already delivered
+					if (finalText.length > 0) deps.log?.(`${LOG_PREFIX} turn done: ${chunks.length} chunk(s), ${finalText.length} chars from ${sessionId}`);
+				}
 			}
 		});
 		if (outcome?.outcome === 'never-started') {
@@ -549,6 +568,14 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 	const meta = touchMetaFor(msg);
 	const c = classify(text);
 	if (c.kind === 'unknown') {
+		// ADR-0126 D6: `/voice` reports, never toggles — answered here, before any session exists. It stays out of COMMANDS
+		// (the pinned vocabulary and README table are byte-identical), so it arrives as an unknown slash word.
+		if (c.name === '/voice') {
+			const st = (deps.voiceStatus ?? voiceStatus)(deps.voice ?? resolveVoiceSettings({}));
+			const text = `voice notes: ${st.on ? st.detail : 'off — ' + st.detail}`;
+			await replyText(deps, msg, text);
+			return { action: 'reply', text };
+		}
 		await replyText(deps, msg, unknownCommandHint());
 		return { action: 'reply', text: unknownCommandHint() };
 	}
@@ -641,10 +668,15 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 	// Media (ADR-0098 D7, ADR-0123 D3): download Baileys media ONCE before recovery so file/prompt retry never re-downloads.
 	let shaped: ShapedInbound | null = null;
 	let ownCaption = '';
-	if (deps.downloadMediaMessage) {
-		shaped = await shapeInbound(msg.message, { downloadMediaMessage: deps.downloadMediaMessage, fullMessage: msg.full });
-		// ADR-0110 D8: a failed download is logged with the shape it was handed — one line per failure, never a prompt line.
-		for (const f of shaped.failures) deps.log?.(`${LOG_PREFIX} media: ${f.name} — ${f.status ?? 'no status'} ${f.message} keys=${f.keys.join(',')}`);
+		if (deps.downloadMediaMessage) {
+			// ADR-0126 D3/D6: the transcriber is always injected — an absent `voice` block is the defaults, which are on.
+			const transcribe = deps.transcribeVoice ?? transcribeVoice;
+			const voice = deps.voice ?? resolveVoiceSettings({});
+			shaped = await shapeInbound(msg.message, { downloadMediaMessage: deps.downloadMediaMessage, fullMessage: msg.full, transcribe: (bytes, seconds) => transcribe(bytes, seconds === undefined ? { settings: voice } : { settings: voice, seconds }) });
+			// ADR-0110 D8: a failed download is logged with the shape it was handed — one line per failure, never a prompt line.
+			for (const f of shaped.failures) deps.log?.(`${LOG_PREFIX} media: ${f.name} — ${f.status ?? 'no status'} ${f.message} keys=${f.keys.join(',')}`);
+			// ADR-0126 D5: a note that could not be transcribed is one prompt line (in shaped) and ONE log line.
+			for (const v of shaped.voice) if (!v.ok) deps.log?.(`${LOG_PREFIX} voice: ${v.reason}${v.detail ? ' — ' + v.detail : ''}`);
 		// the caption is read twice on the wire (message text and the media's own caption) — join what is there
 		// ADR-0113 D4: a caption the gate stripped is carried stripped — the wake word never reaches the prompt.
 		ownCaption = wakeStripped && shaped.caption === gateInput ? body : shaped.caption;
@@ -663,7 +695,7 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 				images = shaped.images;
 				promptText = composePrompt({ ...shaped, caption }, landed, notes);
 			} else {
-				promptText = composePrompt({ images: [], files: [], caption: text, notes: ['media is not supported on this bot'], failures: [] });
+					promptText = composePrompt({ images: [], files: [], caption: text, notes: ['media is not supported on this bot'], failures: [], voice: [] });
 			}
 			return promptAndTurn(deps, msg, sid, { text: promptText, ...(images.length > 0 ? { images } : {}) });
 		}
@@ -1141,6 +1173,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 					meLid,
 					botName,
 					out,
+					voice: settings.voice ?? resolveVoiceSettings({}),
 					startPresence: () => startComposing((type, jid) => sock.sendPresenceUpdate(type, jid), chatId, { log }),
 					log,
 					downloadMediaMessage: (_media, full) => downloadMediaMessage(full as never, 'buffer', {})

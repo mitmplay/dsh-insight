@@ -1,16 +1,18 @@
 /*
- * mermaid-image — the picture maker (ADR-0103 D6/D7/D9). One mermaid source in,
- * PNG bytes out, rendered by the Chrome on THIS machine through playwright-core.
- * Nothing leaves the machine; no browser is ever downloaded.
+ * mermaid-image — the picture maker (ADR-0103 D6/D7/D9, lifted into chat-bridge
+ * by ADR-0125 D3). One mermaid source in, PNG bytes out, rendered by the Chrome
+ * on THE MACHINE THE DOOR RUNS ON through playwright-core. Nothing leaves the
+ * machine; no browser is ever downloaded. One implementation for both doors.
  *
- * Discovery order (D9): TELEGRAM_MERMAID_CHROME_PATH → playwright-core's
- * channel 'chrome' (the installed Chrome) → a classified failure. Every way it
+ * Discovery order (D9, ADR-0125 D3): DSI_MERMAID_CHROME_PATH → (legacy, one
+ * release) TELEGRAM_MERMAID_CHROME_PATH → playwright-core's channel 'chrome'
+ * (the installed Chrome) → a classified failure. Every way it
  * can fail is a MermaidImageError with a reason the orchestrator can log in one
  * line while the reply falls back to the source as text (D7) — this module never
  * throws anything else at a caller that awaits it, and never fails a turn itself.
  *
- * The ONLY module in src/ that imports playwright-core or names the mermaid
- * package (tests/boot.test.ts gate). The launcher is injectable so the default
+ * The ONLY module in chat-bridge (and so in either door's compiled dist) that
+ * imports playwright-core or names the mermaid package. The launcher is injectable so the default
  * test run never starts Chrome.
  */
 import { readFileSync } from 'node:fs';
@@ -23,8 +25,12 @@ export const MERMAID_RENDER_BUDGET_MS = 10_000;
 export const MERMAID_MAX_CSS_WIDTH = 1_600;
 /** deviceScaleFactor of the shot (D9, fixed). */
 export const MERMAID_SCALE = 2;
-export const TELEGRAM_PHOTO_MAX_BYTES = 10 * 1024 * 1024;
-export const TELEGRAM_PHOTO_MAX_PX_SUM = 10_000;
+/** Platform-neutral names (ADR-0125 D3): a photo's byte cap; the width+height CSS-px cap before scale. */
+export const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+export const PHOTO_MAX_PX_SUM = 10_000;
+/** Legacy spellings (ADR-0103 D9) — the same numbers under their old names. */
+export const TELEGRAM_PHOTO_MAX_BYTES = PHOTO_MAX_BYTES;
+export const TELEGRAM_PHOTO_MAX_PX_SUM = PHOTO_MAX_PX_SUM;
 
 export type MermaidImageReason = 'no-chrome' | 'parse' | 'budget' | 'too-large';
 
@@ -58,7 +64,7 @@ export type MermaidLauncher = (opts: {
 export interface RenderOptions {
 	/** Seam for tests; defaults to playwright-core's chromium.launch (no Chrome is started by a fake). */
 	launch?: MermaidLauncher;
-	/** Overrides TELEGRAM_MERMAID_CHROME_PATH. */
+	/** Overrides DSI_MERMAID_CHROME_PATH (and its legacy name). */
 	chromePath?: string;
 	/** Overall budget; defaults to MERMAID_RENDER_BUDGET_MS. */
 	budgetMs?: number;
@@ -83,7 +89,12 @@ export function fitWithin(
 /** The launch options of the discovery order: the env path wins; else the 'chrome' channel. */
 export type ChromeLaunchLocation = { executablePath: string; channel?: never } | { channel: 'chrome'; executablePath?: never };
 
-export function chromeLaunchOptions(chromePath = process.env.TELEGRAM_MERMAID_CHROME_PATH || undefined): ChromeLaunchLocation {
+/** The configured Chrome path: the new env name wins; the Telegram-era name is honoured for one release (ADR-0125 D3). */
+export function configuredChromePath(env: NodeJS.ProcessEnv = process.env): string | undefined {
+	return env.DSI_MERMAID_CHROME_PATH || env.TELEGRAM_MERMAID_CHROME_PATH || undefined;
+}
+
+export function chromeLaunchOptions(chromePath = configuredChromePath()): ChromeLaunchLocation {
 	return chromePath ? { executablePath: chromePath } : { channel: 'chrome' };
 }
 
@@ -193,8 +204,8 @@ export async function renderMermaidImage(source: string, opts: RenderOptions = {
 		const el = await page.$('#root');
 		if (!el) throw new MermaidImageError('parse', 'the diagram left the page');
 		const png = await within(el.screenshot(), deadline);
-		if (png.byteLength > TELEGRAM_PHOTO_MAX_BYTES) throw new MermaidImageError('too-large', `PNG is ${png.byteLength} bytes`);
-		if ((fit.width + fit.height) * MERMAID_SCALE > TELEGRAM_PHOTO_MAX_PX_SUM) throw new MermaidImageError('too-large', `picture is ${fit.width}×${fit.height} CSS px at scale ${MERMAID_SCALE}`);
+		if (png.byteLength > PHOTO_MAX_BYTES) throw new MermaidImageError('too-large', `PNG is ${png.byteLength} bytes`);
+		if ((fit.width + fit.height) * MERMAID_SCALE > PHOTO_MAX_PX_SUM) throw new MermaidImageError('too-large', `picture is ${fit.width}×${fit.height} CSS px at scale ${MERMAID_SCALE}`);
 		return png;
 	} catch (err) {
 		if (err instanceof MermaidImageError) throw err;

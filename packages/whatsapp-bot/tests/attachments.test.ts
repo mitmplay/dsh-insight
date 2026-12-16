@@ -165,9 +165,70 @@ describe('landing + prompt composition', () => {
 	});
 
 	it('composePrompt: Attached files first, then the caption, then the notes — and nothing when there is nothing', () => {
-		expect(composePrompt({ images: [], files: [], caption: 'what is this?', notes: [], failures: [] }, ['/ws/.telegram-inbox/t/a.pdf'])).toBe('Attached files:\n- /ws/.telegram-inbox/t/a.pdf\n\nwhat is this?');
-		expect(composePrompt({ images: [], files: [], caption: '', notes: ['"z" is too large (20 MB, cap 20 MB) — not attached'], failures: [] })).toBe('"z" is too large (20 MB, cap 20 MB) — not attached');
-		expect(composePrompt({ images: [], files: [], caption: '', notes: [], failures: [] })).toBe('');
-		expect(composePrompt({ images: [], files: [], caption: 'c', notes: ['n1'], failures: [] }, [], ['n2'])).toBe('c\n\nn1\nn2');
+		expect(composePrompt({ images: [], files: [], caption: 'what is this?', notes: [], failures: [], voice: [] }, ['/ws/.telegram-inbox/t/a.pdf'])).toBe('Attached files:\n- /ws/.telegram-inbox/t/a.pdf\n\nwhat is this?');
+		expect(composePrompt({ images: [], files: [], caption: '', notes: ['"z" is too large (20 MB, cap 20 MB) — not attached'], failures: [], voice: [] })).toBe('"z" is too large (20 MB, cap 20 MB) — not attached');
+		expect(composePrompt({ images: [], files: [], caption: '', notes: [], failures: [], voice: [] })).toBe('');
+		expect(composePrompt({ images: [], files: [], caption: 'c', notes: ['n1'], failures: [], voice: [] }, [], ['n2'])).toBe('c\n\nn1\nn2');
+	});
+});
+// ─── ADR-0126 The Heard Voice Note (task 2.1-T): audio → words when a transcriber is injected ───
+describe('attachments — the audio branch (ADR-0126 D3/D5)', () => {
+	const OGG = { mimetype: 'audio/ogg; codecs=opus', seconds: 7 };
+	const ok7 = vi.fn(async () => ({ ok: true as const, seconds: 7, text: 'hello there' }));
+	const full = (message: Record<string, unknown>) => ({ key: KEY, message });
+
+	it('(1) audioMessage + an ok transcriber → files EMPTY, caption is the voice line, the transcriber got the downloaded bytes and 7', async () => {
+		const dl = downloader(bytes(4, 'o'));
+		const s = await shapeInbound({ audioMessage: OGG }, { fullMessage: FULL, downloadMediaMessage: dl, transcribe: ok7 });
+		expect(s.files).toEqual([]);
+		expect(s.caption).toBe('Voice note (7 s): "hello there"');
+		expect(s.voice).toEqual([{ ok: true, seconds: 7, text: 'hello there' }]);
+		expect(s.notes).toEqual([]);
+		expect(dl).toHaveBeenCalledTimes(1);
+		expect(ok7).toHaveBeenCalledWith(bytes(4, 'o'), 7);
+	});
+
+	it('(2) a failing transcriber → files empty, the could-not-be-transcribed line in notes, caption empty', async () => {
+		const s = await shapeInbound({ audioMessage: OGG }, { fullMessage: FULL, downloadMediaMessage: downloader(bytes(2)), transcribe: async () => ({ ok: false, seconds: 7, reason: 'engine-missing' }) });
+		expect(s.files).toEqual([]);
+		expect(s.caption).toBe('');
+		expect(s.notes).toEqual(['Voice note (7 s) could not be transcribed (engine-missing)']);
+		expect(s.voice).toEqual([{ ok: false, seconds: 7, reason: 'engine-missing' }]);
+	});
+
+	it('(3) no transcribe in deps → today\'s behaviour: the audio is a file, voice is empty', async () => {
+		const now = () => Date.parse('2026-12-16T01:02:03.456Z');
+		const s = await shapeInbound({ audioMessage: OGG }, { fullMessage: FULL, downloadMediaMessage: downloader(bytes(2, 'a')), now });
+		expect(s.files[0]?.name).toBe('audio-2026-12-16T01-02-03-456Z.bin');
+		expect(s.files[0]?.mediaType).toBe('audio/ogg; codecs=opus');
+		expect(s.voice).toEqual([]);
+		expect(s.caption).toBe('');
+	});
+
+	it('(4) a caption AND an ok transcript → the voice line first, the caption after it', async () => {
+		const s = await shapeInbound({ audioMessage: { ...OGG, caption: 'and this?' } }, { fullMessage: FULL, downloadMediaMessage: downloader(bytes(2)), transcribe: ok7 });
+		expect(s.caption).toBe('Voice note (7 s): "hello there"\nand this?');
+	});
+
+	it('(5) a transcriber that THROWS → caught, a (failed) note, and the loop goes on to the next media item', async () => {
+		const dl = downloader(bytes(2, 'a'), bytes(3, 'p'));
+		const s = await shapeInbound(
+			{ audioMessage: OGG, documentMessage: { mimetype: 'application/pdf', fileName: 'spec.pdf' } },
+			{ fullMessage: full({ audioMessage: OGG }), downloadMediaMessage: dl, transcribe: async () => { throw new Error('spawn EACCES'); } }
+		);
+		expect(s.notes).toEqual(['Voice note (7 s) could not be transcribed (failed)']);
+		expect(s.voice).toEqual([{ ok: false, seconds: 7, reason: 'failed', detail: 'spawn EACCES' }]);
+		expect(s.files.map((f) => f.name)).toEqual(['spec.pdf']);
+		expect(dl).toHaveBeenCalledTimes(2);
+	});
+
+	it('(6) readInboundMedia reads seconds when present and omits it when absent or non-finite', () => {
+		expect(readInboundMedia({ audioMessage: { mimetype: 'audio/ogg', seconds: 9 } })[0]).toMatchObject({ kind: 'audio', seconds: 9 });
+		expect(readInboundMedia({ audioMessage: { mimetype: 'audio/ogg', seconds: { toNumber: () => 11 } } })[0]).toMatchObject({ seconds: 11 });
+		const absent = readInboundMedia({ audioMessage: { mimetype: 'audio/ogg' } })[0]!;
+		expect('seconds' in absent).toBe(false);
+		for (const bad of [NaN, Infinity, '7', {}]) {
+			expect('seconds' in readInboundMedia({ audioMessage: { mimetype: 'audio/ogg', seconds: bad } })[0]!).toBe(false);
+		}
 	});
 });

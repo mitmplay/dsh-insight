@@ -167,8 +167,6 @@ describe('SettingsSkillsPanel branches', () => {
 		click(gated.target, 'shelf-install');
 		gated.release();
 		await new Promise((r) => setTimeout(r, 100));
-		console.log('CALLS', gated.fetchMock.mock.calls.map((c) => String(c[0])));
-		console.log('TAIL', gated.target.innerHTML.slice(-1200));
 		await vi.waitFor(() => {
 			expect(noteText(gated.target, 'shelf-rescan')).not.toBeNull();
 		});

@@ -107,3 +107,69 @@ describe('shapeAttachments (ADR-0090 D5)', () => {
 		expect(load).toHaveBeenCalledTimes(1);
 	});
 });
+// ─── ADR-0126 The Heard Voice Note (task 2.3-T): voice as a media kind ───
+describe('attachments — voice notes (ADR-0126 D3/D4/D5)', () => {
+	const ok9 = vi.fn(async () => ({ ok: true as const, seconds: 9, text: 'open slack' }));
+	const harness = (over: Partial<Parameters<typeof shapeAttachments>[0]> = {}) => {
+		const load = vi.fn(async () => ({ bytes: Buffer.from('ogg'), size: 3 }));
+		const client = { file: vi.fn(async () => ({ ok: true, path: '/ws/.telegram-inbox/t/f' })) };
+		const input = { caption: '', load, client: client as never, sessionId: 's1', ...over };
+		return { load, client, input };
+	};
+
+	it('(1) voice + an ok transcriber → the caption is the voice line; client.file never called; load got the fileId', async () => {
+		const h = harness({ voice: { fileId: 'v1', duration: 9 }, transcribe: ok9 });
+		const s = await shapeAttachments(h.input);
+		expect(s.text).toBe('Voice note (9 s): "open slack"');
+		expect(s.voice).toEqual([{ ok: true, seconds: 9, text: 'open slack' }]);
+		expect(h.client.file).not.toHaveBeenCalled();
+		expect(h.load).toHaveBeenCalledTimes(1);
+		expect(h.load).toHaveBeenCalledWith('v1');
+		expect(ok9).toHaveBeenCalledWith(Buffer.from('ogg'), 9);
+	});
+
+	it('(1b) voice + a caption → the voice line first, then the caption', async () => {
+		const h = harness({ caption: 'and this?', voice: { fileId: 'v1', duration: 9 }, transcribe: ok9 });
+		expect((await shapeAttachments(h.input)).text).toBe('Voice note (9 s): "open slack"\nand this?');
+	});
+
+	it('(2) a failing transcriber → the could-not-be-transcribed line among the notes; a throwing one → (failed)', async () => {
+		const h = harness({ voice: { fileId: 'v1', duration: 9 }, transcribe: async () => ({ ok: false as const, seconds: 9, reason: 'engine-missing' }) });
+		expect((await shapeAttachments(h.input)).text).toBe('Voice note (9 s) could not be transcribed (engine-missing)');
+		const t = harness({ voice: { fileId: 'v1' }, transcribe: async () => { throw new Error('boom'); } });
+		const s = await shapeAttachments(t.input);
+		expect(s.text).toBe('Voice note could not be transcribed (failed)');
+		expect(s.voice).toEqual([{ ok: false, reason: 'failed', detail: 'boom' }]);
+	});
+
+	it('(3) voice + document together → the document still lands as a file, the voice does not', async () => {
+		const h = harness({ voice: { fileId: 'v1', duration: 4 }, document: { fileId: 'd1', mimeType: 'application/pdf', fileName: 'spec.pdf' }, transcribe: ok9 });
+		const s = await shapeAttachments(h.input);
+		expect(h.client.file).toHaveBeenCalledWith('s1', { name: 'spec.pdf', mediaType: 'application/pdf', data: Buffer.from('ogg').toString('base64') });
+		expect(s.text).toBe('Attached files:\n- /ws/.telegram-inbox/t/f\n\nVoice note (9 s): "open slack"');
+		expect(h.load).toHaveBeenCalledTimes(2);
+	});
+
+	it('(4) voice without a transcriber → the not-configured note, nothing landed', async () => {
+		const h = harness({ voice: { fileId: 'v1', duration: 4 } });
+		const s = await shapeAttachments(h.input);
+		expect(s.text).toBe('Voice note received — transcription is not configured on this door');
+		expect(h.client.file).not.toHaveBeenCalled();
+		expect(h.load).not.toHaveBeenCalled();
+		expect(s.voice).toEqual([]);
+	});
+
+	it('(5) photo + voice → the image still rides in images[]', async () => {
+		const h = harness({ photo: { fileId: 'p1' }, voice: { fileId: 'v1', duration: 2 }, transcribe: ok9 });
+		const s = await shapeAttachments(h.input);
+		expect(s.images).toEqual([{ mediaType: 'image/jpeg', data: Buffer.from('ogg').toString('base64'), name: 'photo.jpg' }]);
+		expect(s.text).toBe('Voice note (9 s): "open slack"');
+	});
+
+	it('a voice download that fails → one note, the turn goes on; a message with no voice → voice [] and no voice lines', async () => {
+		const h = harness({ voice: { fileId: 'v1' }, transcribe: ok9, load: async () => { throw new Error('Telegram file download failed (400)'); } });
+		expect((await shapeAttachments(h.input)).text).toBe('voice note could not be downloaded (Telegram file download failed (400))');
+		const plain = harness();
+		expect((await shapeAttachments(plain.input)).voice).toEqual([]);
+	});
+});

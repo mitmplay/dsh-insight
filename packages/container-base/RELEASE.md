@@ -1,5 +1,9 @@
 # RELEASE — @deepseek-insight/container-base
 
+## 0.3.5
+
+Bumped from 0.3.4 - test-only PATCH (ADR-0064 D3): `tests/components/panels-zoom-teardown-guards.test.ts` (`454349d9`) covers the `PanelsZoom` teardown guards — Svelte 5 nulls `bind:this` on unmount, so a deferred rAF delivered after teardown now has a test. No source or API change; the root's `^0.3.4` range already covers it. Constant `CONTAINER_BASE_VERSION` bumped in step with the manifest (the 0.3.3 lesson). Publish stays OPERATOR-gated.
+
 ## 0.3.4
 
 Bumped from 0.3.3 - a11y fix: icon ink on accent-blue fills is theme-paired. `CanvasCopyButton` (cf64bb48, part of the 0.14.4 wave) stopped hardcoding white-on-light-blue: the global svg purple default overrode `currentColor` on the accent-blue fill, so copy glyphs rendered white-on-light-blue in light theme; the new `--color-accent-blue-ink` token pairs the ink with the fill in both themes and the canvas copy button inherits it. PATCH per ADR-0064 D3 (pure fix, no API change). Constant `CONTAINER_BASE_VERSION` bumped in step with the manifest (the 0.3.3 lesson). Publish stays OPERATOR-gated.

@@ -1,5 +1,13 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.11.0
+
+2026-12-16 — **The Heard Voice Note on the Telegram door (ADR-0126 D3/D4/D5/D6, `b5d17295`, `0e2d69eb`) and the diagram pipeline re-pointed at chat-bridge (ADR-0125 D1/D3, `b0c5c812`).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi` 0.21.0 and `@deepseek-insight/chat-bridge` 0.9.0. Bumped from 0.10.0 as MINOR (ADR-0093 D5: features).
+
+- **Voice as a media kind (`src/attachments.ts`, `src/index.ts`)** — a Telegram voice message is downloaded, passed to the bot as `msg.voice`, transcribed through the injected chat-bridge transcriber, and reported by `/voice`; the D5 log line gets its production fallback. Pinned by `tests/attachments.test.ts`, `tests/commands.test.ts`, `tests/boot.test.ts`.
+- **Diagram pipeline re-pointed (`b0c5c812`)** — mermaid rendering now comes from chat-bridge's `mermaid-sources` / `mermaid-image` / `diagram-pictures`; behaviour unchanged.
+
+## 0.10.0
 ## 0.10.0
 
 2026-12-14 — **The Self-Healing Notebook (verified stale-session recovery, split media download/landing, stale `/cancel` cleanup, `dtime`/`crid` audit stamping, ADR-0123 W2, `6bcaf002`, `a9f5abd1`).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi` and `@deepseek-insight/chat-bridge` 0.8.0.

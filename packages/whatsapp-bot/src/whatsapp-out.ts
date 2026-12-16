@@ -6,7 +6,10 @@
  * the SAME chunk is resent as plain text — markers stripped, escapes removed — and ONE line is
  * logged: a formatting fault never fails a turn (D6). `sendPlain` is the command path.
  *
- * This is the ONLY module in src/ that calls sendMessage (pinned by tests/whatsapp-out.test.ts).
+ * This is the ONLY module in src/ that calls sendMessage (pinned by tests/whatsapp-out.test.ts),
+ * and it makes exactly two kinds of call: a text chunk (`{ text, contextInfo? }`) and — ADR-0125 D2 —
+ * a picture (`{ image, mimetype }`, the door's one media seam: no caption, no quote, no plain
+ * twin; a rejection propagates to `diagramPictures.send()`, which logs one line and moves on).
  * It imports the `WhatsAppChunk` TYPE and the plain-text renderer from markdown-whatsapp,
  * which never imports it.
  */
@@ -31,6 +34,8 @@ export interface SendOptions {
 export interface WhatsAppOut {
 	/** A rendered chunk; on any send reject → the plain form, once, with one warn line. */
 	send(chunk: WhatsAppChunk, options?: SendOptions): Promise<void>;
+	/** A PNG for this chat — `{ image, mimetype: 'image/png' }` and nothing else (ADR-0125 D2). A rejection propagates. */
+	sendPhoto(photo: Uint8Array): Promise<void>;
 	/** Plain text exactly as given (command replies) — no fallback. */
 	sendPlain(text: string, options?: SendOptions): Promise<void>;
 }
@@ -60,6 +65,11 @@ function describe(err: unknown): string {
 
 export function createWhatsAppOut(sock: WhatsAppSock, jid: string, log: (line: string) => void = console.error): WhatsAppOut {
 	const out: WhatsAppOut = {
+		async sendPhoto(photo) {
+			// baileys@7.0.2 lib/Types/Message.d.ts L125–127 + L152: `image: WAMediaUpload` with the shared `mimetype?`.
+			// No caption, no contextInfo: the picture speaks for itself, and it quotes nothing (D2).
+			await sock.sendMessage(jid, { image: Buffer.from(photo), mimetype: 'image/png' });
+		},
 		async sendPlain(text, options) {
 			const contextInfo = contextInfoFor(options?.quote);
 			await sock.sendMessage(jid, { text, ...(contextInfo ? { contextInfo } : {}) });

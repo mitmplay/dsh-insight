@@ -12,6 +12,8 @@
  */
 import { marked } from 'marked';
 
+import { isClosedFence, mermaidSources, picturePointerLabel } from '@deepseek-insight/chat-bridge/mermaid-sources.ts';
+
 /** Visible characters (tags stripped, entities decoded) a chunk may carry. */
 export const TELEGRAM_CHUNK_VISIBLE_LIMIT = 4_000;
 /** Telegram's hard limit on the bytes it receives — the html ceiling of a chunk. */
@@ -93,36 +95,6 @@ function blockTokens(t: { tokens?: unknown; text?: unknown; type?: unknown }): T
 	return text ? (marked.lexer(text) as unknown as Tok[]) : [];
 }
 
-/** An unclosed fence (mid-stream) lexes as `code`; it stays literal until it closes. */
-function isClosedFence(raw: string): boolean {
-	const open = raw.match(/^(`{3,}|~{3,})[^\n]*\n/);
-	if (!open) return false;
-	const close = new RegExp(`^\\s*${open[1]![0]!}{${open[1]!.length},}\\s*$`);
-	return raw.slice(open[0].length).split('\n').some((line) => close.test(line));
-}
-
-/**
- * The mermaid sources a reply carries (ADR-0103 D5): every CLOSED ```mermaid
- * fence in document order — under list items too — duplicates removed by exact
- * match. A fence quoted inside another fence is that fence's text, never a
- * diagram. Pure: the platform decides what to do with them.
- */
-export function mermaidSources(markdown: string): string[] {
-	const out: string[] = [];
-	const walk = (tokens: unknown): void => {
-		for (const t of arr(tokens) as Tok[]) {
-			if (t.type === 'code' && str(t.lang).trim().toLowerCase() === 'mermaid' && isClosedFence(t.raw)) {
-				const text = str(t.text);
-				if (!out.includes(text)) out.push(text);
-			}
-			walk(t.items);
-			walk(t.tokens);
-		}
-	};
-	walk(marked.lexer(markdown));
-	return out;
-}
-
 function renderBlocks(tokens: unknown, sep: string, depth: number): string {
 	return arr(tokens)
 		.map((t) => renderBlock(t as Tok, depth))
@@ -167,14 +139,9 @@ function renderTable(t: Tok): string {
  */
 let pointerMode: { sources: string[] } | null = null;
 
-/** The line that replaces a mermaid block whose picture is sent after the text. */
-export const PICTURE_POINTER = '📊 diagram — sent as a picture';
-
+/** The line that replaces a mermaid block whose picture is sent after the text — the label both doors share (ADR-0125 D1). */
 function pointerLine(text: string): string {
-	const m = pointerMode?.sources.length ?? 0;
-	const n = (pointerMode?.sources.indexOf(text) ?? -1) + 1;
-	const label = m > 1 ? `📊 diagram ${n} of ${m} — sent as a picture` : PICTURE_POINTER;
-	return escapeHtml(label);
+	return escapeHtml(picturePointerLabel(pointerMode?.sources ?? [], text));
 }
 
 function renderBlock(t: Tok, depth: number): string {

@@ -1,6 +1,6 @@
 {
 	"name": "@deepseek-insight/dsi",
-	"version": "0.20.1",
+	"version": "0.21.0",
 	"description": "See your multiple agents run on the floor (agent, sub-agent, etc), each conversation on the floor are updated instantly.",
 	"keywords": [
 		"Deepseek",
@@ -43,8 +43,8 @@
 		"webVersion": "0.3.0-alpha.1"
 	},
 	"bots": {
-		"telegram": "0.10.0",
-		"whatsapp": "0.10.0"
+		"telegram": "0.11.0",
+		"whatsapp": "0.11.0"
 	},
 	"bin": {
 		"dsi": "bin/dsi.mjs"

@@ -231,6 +231,35 @@ describe('POST /api/terminal', () => {
 		expect(spec.cols).toBe(80);
 	});
 
+	it.each([
+		['holder automation + holderId string', { holder: 'automation', holderId: 'curl-driver' }, 'automation', 'curl-driver'],
+		['holder operator + holderId string', { holder: 'operator', holderId: 'op-1' }, 'operator', 'op-1'],
+		['holder mistyped (object) → operator', { holder: { claim: 'automation' } }, 'operator', null],
+		['holderId empty string → null', { holder: 'automation', holderId: '' }, 'automation', null],
+		['holderId non-string → null', { holderId: 42 }, 'operator', null],
+		['absent labels → operator + null', {}, 'operator', null]
+	])('mint labels resolve without a 400: %s', async (_name, body, holder, holderId) => {
+		configSpies.readTerminalConfig.mockReturnValueOnce({ ...enabledCfg });
+		registrySpies.create.mockReturnValueOnce({ session: session('s5'), token: 't5' });
+		const res = (await terminalPost(post(body as never))) as Response;
+		expect(res.status).toBe(200);
+		expect(registrySpies.create.mock.calls[0]?.[1]).toMatchObject({ holder, holderId });
+	});
+
+	it.each([
+		['new-tab', 'new-tab'],
+		['split-down', 'split-down'],
+		['garbage', undefined],
+		['mistyped object', undefined]
+	])('desk %s resolves to deskIntent %s (malformed is headless, never a 400)', async (desk, intent) => {
+		configSpies.readTerminalConfig.mockReturnValueOnce({ ...enabledCfg });
+		registrySpies.create.mockReturnValueOnce({ session: session('s6'), token: 't6' });
+		const body = desk === 'mistyped object' ? { desk: { where: 'new-tab' } } : { desk };
+		const res = (await terminalPost(post(body as never))) as Response;
+		expect(res.status).toBe(200);
+		expect(registrySpies.create.mock.calls[0]?.[1].deskIntent).toBe(intent);
+	});
+
 	it('an empty cwd string falls back to homedir', async () => {
 		configSpies.readTerminalConfig.mockReturnValueOnce({ ...enabledCfg });
 		registrySpies.create.mockReturnValueOnce({ session: session('s4'), token: 't4' });

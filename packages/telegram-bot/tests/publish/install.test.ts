@@ -41,7 +41,9 @@ describe('installed tarball runs outside the checkout (E1 — self-contained dis
 
 	it('the bridge rides inside dist/ and is NOT an installed package', () => {
 		const bridge = readdirSync(join(INSTALLED, 'dist', 'chat-bridge', 'src')).sort();
-		expect(bridge).toEqual(['bots-config.js', 'browser-launch.js', 'chat-map.js', 'dsi-client.js', 'dsi-token.js', 'floor-plan.js', 'prompt-fallback.js', 'slot.js', 'status-listener.js', 'turn-loop.js', 'turn-watcher.js']);
+		expect(bridge).toEqual(// 14 since ADR-0125 D1 (2026-12-16): the diagram pipeline rides in every door's dist
+		// 15 since ADR-0126 D1 (2026-12-16): voice-note rides in every door's dist
+		['bots-config.js', 'browser-launch.js', 'chat-map.js', 'diagram-pictures.js', 'dsi-client.js', 'dsi-token.js', 'floor-plan.js', 'mermaid-image.js', 'mermaid-sources.js', 'prompt-fallback.js', 'slot.js', 'status-listener.js', 'turn-loop.js', 'turn-watcher.js', 'voice-note.js']);
 		const pkg = JSON.parse(readFileSync(join(INSTALLED, 'package.json'), 'utf8'));
 		expect(pkg.dependencies).not.toHaveProperty('@deepseek-insight/chat-bridge');
 		expect(existsSync(join(APP, 'node_modules', '@deepseek-insight', 'chat-bridge'))).toBe(false);

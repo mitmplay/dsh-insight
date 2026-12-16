@@ -1,8 +1,10 @@
 /*
  * attachments — shape WhatsApp media into prompt parts (ADR-0098 D7, the Telegram split of ADR-0090 D5).
- *  - imageMessage / an image document with a whitelisted mimetype → prompt.images[] as base64 (native sight)
- *  - document / audio / video → the guarded file route; the prompt text is prefixed `Attached files:` + one
- *    `- <path>` line per landing — the agent reads the file with its own tools
+*  - imageMessage / an image document with a whitelisted mimetype → prompt.images[] as base64 (native sight)
+ *  - audio → words, when a transcriber is injected (ADR-0126 D3): one `Voice note (N s): "…"` caption line, the
+ *    bytes are never landed; without a transcriber audio is a file like any other
+ *  - document / video (and audio without a transcriber) → the guarded file route; the prompt text is prefixed `Attached files:` + one
+*    `- <path>` line per landing — the agent reads the file with its own tools
  *  - over the 20 MB cap → skipped with a `too large` line in the prompt text
  * Pure shaping + injected effects: the Baileys download is injected (index.ts), the landing goes through
  * dsi-client. R3 (recorded, not changed): the file route hard-codes its inbox to `<workspace>/.telegram-inbox/`
@@ -13,6 +15,9 @@
 import { PROMPT_IMAGE_MEDIA_TYPES } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import type { DsiClient, PromptImageMediaType, PromptImagePart } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { isSessionNotFound } from '@deepseek-insight/chat-bridge/prompt-fallback.ts';
+import { voiceNoteLine, type VoiceResult, type VoiceTranscriber } from '@deepseek-insight/chat-bridge/voice-note.ts';
+
+export type { VoiceTranscriber };
 
 /** The cap the Telegram door also applies (ADR-0090 D5); WhatsApp documents above it are not downloaded. */
 export const WHATSAPP_FILE_CAP_BYTES = 20 * 1024 * 1024;
@@ -27,6 +32,8 @@ export interface InboundMedia {
 	/** Declared length in bytes, when WhatsApp sent one. */
 	fileLength?: number;
 	caption?: string;
+	/** The note's duration in seconds, when the proto carries a finite number (ADR-0126 D3). */
+	seconds?: number;
 }
 
 /** The message that carries the media — Baileys' WAMessage, read structurally. */
@@ -53,6 +60,8 @@ export interface ShapeDeps {
 	capBytes?: number;
 	/** Seam for the generated fallback name's timestamp. */
 	now?: () => number;
+	/** The voice transcriber (ADR-0126 D3): present → `audio` becomes a prompt line instead of a file. */
+	transcribe?: VoiceTranscriber;
 }
 
 export interface LandedFile {
@@ -71,6 +80,8 @@ export interface ShapedInbound {
 	notes: string[];
 	/** One entry per FAILED download — the log's record of the shape it was handed (ADR-0110 D8). */
 	failures: MediaFailure[];
+	/** One entry per transcribed voice note, ok or not (ADR-0126 D5: the failures become log lines in index.ts). */
+	voice: VoiceResult[];
 }
 
 const MEDIA_KEYS: Record<string, MediaKind> = {
@@ -95,14 +106,16 @@ export function readInboundMedia(message: MediaMessage | undefined): InboundMedi
 	const out: InboundMedia[] = [];
 	if (!message) return out;
 	for (const [key, kind] of Object.entries(MEDIA_KEYS)) {
-		const m = message[key] as { mimetype?: unknown; fileName?: unknown; fileLength?: unknown; caption?: unknown } | undefined;
+		const m = message[key] as { mimetype?: unknown; fileName?: unknown; fileLength?: unknown; caption?: unknown; seconds?: unknown } | undefined;
 		if (!m || typeof m !== 'object') continue;
 		const fileLength = lengthOf(m.fileLength);
+		const seconds = lengthOf(m.seconds);
 		out.push({
 			kind,
 			mimetype: typeof m.mimetype === 'string' ? m.mimetype : '',
 			...(typeof m.fileName === 'string' && m.fileName.length > 0 ? { fileName: m.fileName } : {}),
 			...(fileLength !== undefined ? { fileLength } : {}),
+			...(seconds !== undefined ? { seconds } : {}),
 			...(typeof m.caption === 'string' && m.caption.trim().length > 0 ? { caption: m.caption.trim() } : {})
 		});
 	}
@@ -128,10 +141,12 @@ function isPromptImageMediaType(value: string): value is PromptImageMediaType {
 export async function shapeInbound(message: MediaMessage | undefined, deps: ShapeDeps): Promise<ShapedInbound> {
 	const cap = deps.capBytes ?? WHATSAPP_FILE_CAP_BYTES;
 	const now = deps.now ?? (() => Date.now());
-	const shaped: ShapedInbound = { images: [], files: [], caption: '', notes: [], failures: [] };
+	const shaped: ShapedInbound = { images: [], files: [], caption: '', notes: [], failures: [], voice: [] };
 	const captions: string[] = [];
 	for (const media of readInboundMedia(message)) {
-		if (media.caption) captions.push(media.caption);
+		// ADR-0126 D3: with a transcriber the voice line comes FIRST, then the note's own caption (2.1-T(4)).
+		const voiced = media.kind === 'audio' && deps.transcribe !== undefined;
+		if (media.caption && !voiced) captions.push(media.caption);
 		const name = inboxSafeName(media.fileName ?? fallbackName(media.kind, now));
 		if (media.fileLength !== undefined && media.fileLength > cap) {
 			shaped.notes.push(`"${name}" is too large (${Math.round(media.fileLength / 1_048_576)} MB, cap ${Math.round(cap / 1_048_576)} MB) — not attached`);
@@ -147,6 +162,20 @@ export async function shapeInbound(message: MediaMessage | undefined, deps: Shap
 		}
 		if (bytes.length > cap) {
 			shaped.notes.push(`"${name}" is too large (${Math.round(bytes.length / 1_048_576)} MB, cap ${Math.round(cap / 1_048_576)} MB) — not attached`);
+			continue;
+		}
+		if (voiced) {
+			// ADR-0126 D3/D5: the transcript replaces the file; a failure (or a throw) is one line, never a failed turn.
+			let r: VoiceResult;
+			try {
+				r = await deps.transcribe!(bytes, media.seconds);
+			} catch (err) {
+				r = { ok: false, ...(media.seconds !== undefined ? { seconds: media.seconds } : {}), reason: 'failed', detail: err instanceof Error ? err.message : String(err) };
+			}
+			shaped.voice.push(r);
+			if (r.ok) captions.push(voiceNoteLine(r));
+			else shaped.notes.push(voiceNoteLine(r));
+			if (media.caption) captions.push(media.caption);
 			continue;
 		}
 		const isImage = media.kind === 'image' || isPromptImageMediaType(media.mimetype);

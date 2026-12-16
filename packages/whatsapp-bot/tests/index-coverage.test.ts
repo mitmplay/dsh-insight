@@ -196,6 +196,7 @@ function makeDeps(
 	const { final, outcome, omitRun, omitStartPresence, omitLog, ...rest } = over;
 	const send = vi.fn(async (_chunk: unknown, _options?: unknown) => {});
 	const sendPlain = vi.fn(async (_text: string, _options?: unknown) => {});
+	const sendPhoto = vi.fn(async (_photo: Uint8Array) => {}); // ADR-0125 D2 lockstep: WhatsAppOut gained its media seam
 	const map: ChatMap = rest.map ?? {};
 	const save = rest.save ?? vi.fn();
 	const client = makeDsiClientMock();
@@ -215,7 +216,7 @@ function makeDeps(
 		map,
 		save,
 		chatId: rest.chatId ?? OP,
-		out: rest.out ?? { send, sendPlain },
+		out: rest.out ?? { send, sendPlain, sendPhoto },
 		me: 'me' in rest ? rest.me : ME,
 		...(rest.meLid !== undefined ? { meLid: rest.meLid } : {}),
 		...(rest.botName !== undefined ? { botName: rest.botName } : {}),
@@ -224,7 +225,7 @@ function makeDeps(
 		...(rest.downloadMediaMessage ? { downloadMediaMessage: rest.downloadMediaMessage } : {}),
 		...(omitLog ? {} : { log: rest.log ?? log })
 	};
-	return { deps, send, sendPlain, map, save, client, stop, startPresence, run, log };
+	return { deps, send, sendPlain, sendPhoto, map, save, client, stop, startPresence, run, log };
 }
 
 const originalArgv = [...process.argv];

@@ -1,3 +1,23 @@
+## 0.21.0
+
+Bumped from 0.20.1 — pictures and voice notes through both bot doors: the diagram pipeline lives in chat-bridge so Telegram and WhatsApp render mermaid to PNG the same way (ADR-0125), and an audio note is transcribed by whisper.cpp before it reaches the agent (ADR-0126). Plus the coverage gate is green again: 42 failing tests fixed, no file under 80%.
+
+### Features
+- **The Heard Voice Note (ADR-0126 D1–D6, `98725aea`, `0e2d69eb`)** — a voice message on the WhatsApp or Telegram door is transcribed through chat-bridge's injected whisper.cpp spawn and lands in the prompt as a `voice:` line; `/voice` reports the transcriber state on both doors. Live-Verified on the host pin (`voice:smoke` PASS, both doors heard real voice notes). The first cut read the wav via `-f -`, which routed the transcript away from stdout (`b38acce6` RCA); the fix reads a 0600 temp wav, unlinks it on every exit and sweeps stale ones.
+- **Pictures Through Both Doors, Wave A (ADR-0125 D1–D4, `b0c5c812`, `b25f9748`)** — the mermaid → PNG pipeline is lifted out of telegram-bot into chat-bridge (`mermaid-sources`, `mermaid-image`, `diagram-pictures`); WhatsApp gains the `sendPhoto` seam and `picturePointers` so diagrams ship as photos on both doors. Env renamed `DSI_MERMAID_CHROME_PATH` (legacy name honoured one release).
+- **`dsi-settings` bot skill (`1c6b373d`)** — the Blueprint Shelf bot-presets gain a skill that reads Face DSI settings via `/api/settings?target=dsi`; pinned in `tests/unit/blueprint-shelf.test.ts`.
+
+### Bug fixes
+- **Sidebar title regression (`dc713ec2` → `454349d9`)** — the BirthDoorBadge reformat of `SidebarSessionOpenHeader.svelte` introduced whitespace text nodes, so the open-panels header rendered `Focused - One ` instead of the exact `Focused - One` contract. Fixed at the source; `tests/unit/components/sessions/sidebar-panel-list.test.ts` is 82/82 and its `afterEach` now unmounts survivors so one failure can no longer cascade across 33 tests.
+- **`template-pack-gate` tests leaked local sidecars (`454349d9`)** — gitignored `*.sqlite-shm/-wal` files in `template/dsi-preset/` were copied into every scratch copy; the tests now `clean(real)` first. README markdown pins refreshed for the unified setup guide (`26285c61`, `1bad9952`).
+- **Coverage gate (`454349d9`)** — `pnpm test:coverage` exits 0 again: `browse-client.ts` 78.6 → 96.8% statements (`tests/unit/server/mcp/browse-client.test.ts` 8 → 16 tests), `hooks.server.ts` 100% (`tests/unit/hooks-server.test.ts`), `NextStepsCard` 100% lines (`next-steps-card-i18n-fallback.test.ts`), `SettingsSkillsPanel` 95% branches (`settings-skills-panel-arms.test.ts`), `birth-registry` 100%.
+
+### Sub-packages
+- chat-bridge 0.8.0 → 0.9.0 — the diagram pipeline moves in (ADR-0125) and the voice-note transcriber lands (ADR-0126); stale since `chat-bridge-v0.8.0` (published separately; the installed dsi requires it through its range)
+- telegram-bot 0.10.0 → 0.11.0 — the heard voice note on the Telegram door, re-pointed at chat-bridge's diagram pipeline (pinned in root `package.json` `bots.telegram`; `--tg` installs/aligns it)
+- whatsapp-bot 0.10.0 → 0.11.0 — pictures through the WhatsApp door and the heard voice note (pinned in root `package.json` `bots.whatsapp`; `--wa` installs/aligns it)
+- container-base 0.3.4 → 0.3.5 — test-only: the `PanelsZoom` teardown guards are now covered; covered by the root's existing `^0.3.4` range
+
 ## 0.20.1
 
 Bumped from 0.20.0 — `dsi dsh --blueprints` names its own version first: the verb runs via `npx -y @deepseek-insight/dsi@latest`, so the one fact the operator cannot know from the command line is which `dsi` just produced the output.

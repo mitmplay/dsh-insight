@@ -186,3 +186,44 @@ describe('whatsappToPlainText — the fallback (W2 3.1-T)', () => {
 		expect(whatsappToPlainText('just words')).toBe('just words');
 	});
 });
+
+// ADR-0125 D4 (task 2.2-T): the picturePointers option — the pointer rule Telegram has had since ADR-0103 D5.
+describe('renderWhatsAppChunks — picturePointers (ADR-0125 D4)', () => {
+	const ONE = 'Intro\n\n```mermaid\ngraph TD\n  A-->B\n```\n\nOutro';
+	const TWO = '```mermaid\ngraph TD\n  A-->B\n```\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```';
+	it('(1) one mermaid block, NO option → the fenced source is in the chunk (today\'s behaviour)', () => {
+		const text = one(ONE);
+		expect(text).toContain('```\ngraph TD\n  A-->B\n```');
+		expect(text).not.toContain('sent as a picture');
+	});
+	it('(2) same input with { picturePointers: true } → the source is GONE, the shared pointer line is there', () => {
+		const chunks = renderWhatsAppChunks(ONE, undefined, { picturePointers: true });
+		expect(chunks).toHaveLength(1);
+		expect(chunks[0]!.text).toBe('Intro\n\n📊 diagram — sent as a picture\n\nOutro');
+		expect(chunks[0]!.text).not.toContain('graph TD');
+	});
+	it('(3) two blocks → “1 of 2” then “2 of 2”, in document order', () => {
+		const text = one(TWO); // sanity: without the option both sources are present
+		expect(text.match(/graph TD|sequenceDiagram/g)).toHaveLength(2);
+		const pointed = renderWhatsAppChunks(TWO, undefined, { picturePointers: true }).map((c) => c.text).join('\n');
+		expect(pointed).toContain('📊 diagram 1 of 2 — sent as a picture\n\n📊 diagram 2 of 2 — sent as a picture');
+		expect(pointed).not.toContain('graph TD');
+	});
+	it('(4) an unterminated fence with the option on → still literal source, and no pointer', () => {
+		const text = renderWhatsAppChunks('text\n\n```mermaid\ngraph TD\n  A-->B', undefined, { picturePointers: true })[0]!.text;
+		// a literal fence is PLAIN TEXT here, so its backticks are marker-escaped (BC-6) — the fence is still shown verbatim to the eye
+		expect(text).toContain('\\`\\`\\`mermaid\ngraph TD\n  A-->B');
+		expect(text).not.toContain('sent as a picture');
+	});
+	it('(5) a non-mermaid fence with the option on → unchanged', () => {
+		const md = 'x\n\n```js\nconst x = 1;\n```';
+		expect(one(md)).toBe(one(md));
+		expect(renderWhatsAppChunks(md, undefined, { picturePointers: true })[0]!.text).toBe('x\n\n```\nconst x = 1;\n```');
+	});
+	it('(6) the two-argument form still works — the limit is honoured and the option defaults off', () => {
+		const md = ['a'.repeat(300), 'b'.repeat(300)].join('\n\n');
+		expect(renderWhatsAppChunks(md, 500)).toHaveLength(2);
+		expect(renderWhatsAppChunks(md, 500)[0]!.text).toHaveLength(300);
+		expect(renderWhatsAppChunks(md, 500)[0]!.text).toBe('a'.repeat(300));
+	});
+});

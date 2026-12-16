@@ -1,5 +1,6 @@
 /*
- * mermaid-image tests (ADR-0103 D6/D7/D9, task 3.1-T). The default run never
+ * mermaid-image tests (ADR-0103 D6/D7/D9, task 3.1-T; moved into chat-bridge by
+ * ADR-0125 D3, task 1.2-T — imports re-pointed, the D3 cases appended). The default run never
  * starts Chrome: a fake launcher records every page call. The ONE live case is
  * behind DSH_LIVE=1 and renders the RCA sequence diagram on this machine.
  */
@@ -9,7 +10,12 @@ import { describe, expect, it, vi } from 'vitest';
 import {
 	MERMAID_MAX_CSS_WIDTH,
 	MermaidImageError,
+	PHOTO_MAX_BYTES,
+	PHOTO_MAX_PX_SUM,
+	TELEGRAM_PHOTO_MAX_BYTES,
+	TELEGRAM_PHOTO_MAX_PX_SUM,
 	chromeLaunchOptions,
+	configuredChromePath,
 	fitWithin,
 	renderMermaidImage,
 	type MermaidLauncher
@@ -141,6 +147,55 @@ describe('fitWithin (ADR-0103 D9 / BC-11)', () => {
 	it('honours a custom cap and never returns zero pixels', () => {
 		expect(fitWithin(2_000, 1_000, 1_000)).toEqual({ width: 1_000, height: 500, scale: 0.5 });
 		expect(fitWithin(0, 10).width).toBe(1);
+	});
+});
+
+describe('chrome discovery + limit aliases (ADR-0125 D3, task 1.2-T)', () => {
+	const NAMES = ['DSI_MERMAID_CHROME_PATH', 'TELEGRAM_MERMAID_CHROME_PATH'] as const;
+	const saved: Record<string, string | undefined> = {};
+	const withEnv = async (env: Record<string, string | undefined>, run: () => void) => {
+		for (const n of NAMES) {
+			saved[n] = process.env[n];
+			if (env[n] === undefined) delete process.env[n];
+			else process.env[n] = env[n]!;
+		}
+		try {
+			run();
+		} finally {
+			for (const n of NAMES) {
+				if (saved[n] === undefined) delete process.env[n];
+				else process.env[n] = saved[n]!;
+			}
+		}
+	};
+
+	it('(1) neither env name set → the chrome channel', async () => {
+		await withEnv({}, () => {
+			expect(configuredChromePath()).toBeUndefined();
+			expect(chromeLaunchOptions()).toEqual({ channel: 'chrome' });
+		});
+	});
+	it('(2) DSI_MERMAID_CHROME_PATH alone → that executable', async () => {
+		await withEnv({ DSI_MERMAID_CHROME_PATH: '/x' }, () => {
+			expect(chromeLaunchOptions()).toEqual({ executablePath: '/x' });
+		});
+	});
+	it('(3) ONLY the legacy TELEGRAM_MERMAID_CHROME_PATH → still honoured for one release', async () => {
+		await withEnv({ TELEGRAM_MERMAID_CHROME_PATH: '/y' }, () => {
+			expect(chromeLaunchOptions()).toEqual({ executablePath: '/y' });
+		});
+	});
+	it('(4) both set → the new name wins', async () => {
+		await withEnv({ DSI_MERMAID_CHROME_PATH: '/x', TELEGRAM_MERMAID_CHROME_PATH: '/y' }, () => {
+			expect(configuredChromePath()).toBe('/x');
+			expect(chromeLaunchOptions()).toEqual({ executablePath: '/x' });
+		});
+	});
+	it('(5) the limits were renamed, not changed: the legacy names alias the new ones', () => {
+		expect(PHOTO_MAX_BYTES).toBe(10 * 1024 * 1024);
+		expect(TELEGRAM_PHOTO_MAX_BYTES).toBe(PHOTO_MAX_BYTES);
+		expect(PHOTO_MAX_PX_SUM).toBe(10_000);
+		expect(TELEGRAM_PHOTO_MAX_PX_SUM).toBe(PHOTO_MAX_PX_SUM);
 	});
 });
 

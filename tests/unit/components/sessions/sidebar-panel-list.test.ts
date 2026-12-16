@@ -118,6 +118,12 @@ function publishState(initial: { rows: PanelRow[]; selectedPanelId: string | nul
 
 /** Open the pinned-panel group via its header toggle — the same user
  *  gesture the collapse suite below exercises (collapse default 2026-08-26). */
+/** Every mounted instance — afterEach unmounts the survivors, so a test
+  that fails BEFORE its own unmount cannot leave a live component whose
+  $effects (fold-on-add, reveal-on-focus) write localStorage into the
+  NEXT test's desk (the 2026-12 cascade: one failure → 33). */
+const liveInstances: Array<Record<string, unknown>> = [];
+
 function expandGroup(target: HTMLElement): void {
 	target.querySelector<HTMLButtonElement>('[data-testid="sidebar-panel-group-toggle"]')?.click();
 	flushSync();
@@ -130,6 +136,7 @@ function mountPanelList(opts: { expand?: boolean; workspaces?: DsiWorkspaceSumma
 		target,
 		props: { workspaces: opts.workspaces ?? NO_WORKSPACES }
 	});
+	liveInstances.push(instance);
 	// Mount-time $effect (desk prefs) flush, then the row tests' default:
 	// the group OPEN (the shipped default since 2026-09-18) — a seeded
 	// collapsed desk is expanded here; collapse behavior has its own suite.
@@ -180,6 +187,7 @@ function mountSpine(props: {
 			onspinechange
 		}
 	});
+	liveInstances.push(instance);
 	// Effects flush before the test acts — bind:this (the filter input's
 	// refocus target) assigns in a post-mount effect, not during render.
 	flushSync();
@@ -211,6 +219,13 @@ function click(el: Element, opts: { shift?: boolean } = {}): boolean {
 }
 
 afterEach(() => {
+	for (const instance of liveInstances.splice(0)) {
+		try {
+			unmount(instance as Parameters<typeof unmount>[0]);
+		} catch {
+			// already unmounted by its own test
+		}
+	}
 	resetPanelRegistryForTests();
 	setWorkspaceState(null);
 	document.body.innerHTML = '';
@@ -2043,4 +2058,3 @@ describe('SidebarOpenPanels — sub-agent view filter (2026-10-31)', () => {
 		unmount(b.instance);
 	});
 });
-
