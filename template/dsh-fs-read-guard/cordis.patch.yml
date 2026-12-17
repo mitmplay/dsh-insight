@@ -1,0 +1,26 @@
+# @local/dsh-fs-read-guard — the read fence (ADR-0128, the one-line blacklist). Two entries,
+# on purpose.
+#
+# A by-id patch can override a row's config/disabled but NOT its name: `name` is a guard,
+# and a mismatched one makes the loader skip the whole patch with one warning while the
+# base row stays — the fence would be silently absent (cordis-plugin-include src/patch.ts
+# L156–158). So: disable the base backend row by id (the name here is the guard — a renamed
+# base package skips loudly instead of disabling a stranger), and insert the fence as its
+# own row. It registers as ctx.fs through the FileSystem base, so the row id is only the
+# loader's address for later patches.
+#
+# Config keys are documented in README.md; every one is validated at mount — a bad value
+# fails the row (fs consumers stay pending: visible), never a silent fallback.
+#
+# The whole question is `deny`: the canonical paths on this list are refused, everything
+# else passes untouched. No roots, no workspaces, no derived paths.
+- id: fs-sandbox
+  name: '@deepseek-ai/dsh-fs-sandbox'
+  disabled: true
+- insert:
+    - id: fs-read-fence
+      name: '@local/dsh-fs-read-guard'
+      config:
+        enforce: true
+        deny:
+          - '/etc/passwd'

@@ -1,0 +1,27 @@
+{
+  "name": "@local/dsh-fs-read-guard",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The One-Line Blacklist (ADR-0128): SandboxedFileSystem plus one read check — a path on the deny list (default: /etc/passwd) is refused with the reason, in enforce (default) or audit. Everything else passes untouched; writes are untouched; shell and search are not fenced.",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "cordis.patch.yml",
+    "README.md",
+    "package.json"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-fs": ">=0.3.0-alpha.1",
+    "@deepseek-ai/dsh-fs-sandbox": ">=0.3.0-alpha.1"
+  }
+}

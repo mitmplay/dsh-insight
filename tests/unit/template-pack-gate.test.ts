@@ -43,7 +43,7 @@ afterEach(() => {
 });
 
 describe('template-pack-gate', () => {
-	it('EXPECTED is the eight template files of ADR-0109 plus the blueprint and dispatch files of ADR-0111', () => {
+	it('EXPECTED is the eight template files of ADR-0109 plus the blueprint and dispatch files of ADR-0111 plus the read-fence bundle (ADR-0127)', () => {
 		expect([...EXPECTED].sort()).toEqual([
 			'bot-presets/blueprints.json',
 			'bot-presets/cordis.patch.yml',
@@ -51,6 +51,13 @@ describe('template-pack-gate', () => {
 			'bot-presets/markers/ops-marker/SKILL.md',
 			'bot-presets/markers/std-marker/SKILL.md',
 			'bot-presets/package.json',
+			'dsh-fs-read-guard/README.md',
+			'dsh-fs-read-guard/cordis.patch.yml',
+			'dsh-fs-read-guard/package.json',
+			'dsh-fs-read-guard/src/fence.js',
+			'dsh-fs-read-guard/src/index.js',
+			'dsh-fs-read-guard/src/refusal.js',
+			'dsh-fs-read-guard/src/roots.js',
 			'dsi-preset/a2a.sqlite',
 			'dsi-preset/config.json',
 			'dsi-preset/prompts.sqlite',
@@ -132,8 +139,8 @@ describe('template bot-presets — the Blueprint Shelf (ADR-0111)', () => {
 		};
 	const blueprintRows = () => (rowsOf('bot-presets').insert ?? []).filter((row) => row.config?.id?.startsWith('bot-'));
 
-	it('the manifest names the three shipped bundles, by the package name each carries, dispatch first', () => {
-		expect(manifest.bundles.map((bundle) => bundle.dir)).toEqual(['tool-dispatch', 'bot-presets', 'local-chat-preset']);
+	it('the manifest names the four shipped bundles, by the package name each carries: the read fence first, dispatch second (ADR-0127, RCA 2026-12-10)', () => {
+		expect(manifest.bundles.map((bundle) => bundle.dir)).toEqual(['dsh-fs-read-guard', 'tool-dispatch', 'bot-presets', 'local-chat-preset']);
 		for (const bundle of manifest.bundles) {
 			const pkg = JSON.parse(readFileSync(join(real, bundle.dir, 'package.json'), 'utf-8')) as { name: string; dsh?: { bundle?: unknown } };
 			expect(pkg.name).toBe(bundle.name);
@@ -141,8 +148,31 @@ describe('template bot-presets — the Blueprint Shelf (ADR-0111)', () => {
 		}
 	});
 
-	it('the dispatch bundle is a prerequisite: listed first, no preset of its own, an empty overlay, plain JavaScript (RCA 2026-12-10)', () => {
-		expect(manifest.bundles[0]).toEqual({ name: '@local/dsh-tool-dispatch', dir: 'tool-dispatch' });
+	it('the read-fence bundle is a prerequisite: listed first, no preset of its own, two declared peers, the sanctioned swap, plain JavaScript (ADR-0128)', () => {
+		expect(manifest.bundles[0]).toEqual({ name: '@local/dsh-fs-read-guard', dir: 'dsh-fs-read-guard' });
+		const pkg = JSON.parse(readFileSync(join(real, 'dsh-fs-read-guard', 'package.json'), 'utf-8')) as { name: string; files: string[]; scripts?: Record<string, string>; dependencies?: unknown; peerDependencies: Record<string, string> };
+		expect(pkg.name).toBe('@local/dsh-fs-read-guard');
+		expect(pkg.dependencies ?? {}).toEqual({}); // no runtime dependency: the peers come from the running dsh installation
+		expect(Object.keys(pkg.peerDependencies).sort()).toEqual(['@deepseek-ai/dsh-fs', '@deepseek-ai/dsh-fs-sandbox']); // the backend and the error; the temp-area derivation went with tempRoots (ADR-0128)
+		expect(pkg.scripts ?? {}).toEqual({}); // no build step
+		const shipped = files(join(real, 'dsh-fs-read-guard')).map((rel) => rel.split('/').slice(0, 1)[0]);
+		expect([...new Set(shipped)].sort()).toEqual([...pkg.files].sort());
+		// the sanctioned swap: base row disabled by id with its name as the guard, the fence inserted (Completion Notes §0.7)
+		const rows = parse(readFileSync(join(real, 'dsh-fs-read-guard', 'cordis.patch.yml'), 'utf-8'), CORDIS_YAML_OPTIONS) as { id?: string; name?: string; disabled?: boolean; insert?: { id: string; name: string }[] }[];
+		expect(rows[0]).toEqual({ id: 'fs-sandbox', name: '@deepseek-ai/dsh-fs-sandbox', disabled: true });
+		expect(rows[1]?.insert?.map((row) => [row.id, row.name])).toEqual([['fs-read-fence', '@local/dsh-fs-read-guard']]);
+		// only index.js binds the peers; the other sources import node built-ins and their own files
+		for (const file of readdirSync(join(real, 'dsh-fs-read-guard', 'src'))) {
+			for (const match of readFileSync(join(real, 'dsh-fs-read-guard', 'src', file), 'utf-8').matchAll(/from\s+'([^']+)'/g)) {
+				const own = match[1]!.startsWith('node:') || match[1]!.startsWith('./');
+				const peer = file === 'index.js' && match[1]! in pkg.peerDependencies;
+				expect(own || peer, `${file} imports ${match[1]}`).toBe(true);
+			}
+		}
+	});
+
+	it('the dispatch bundle is a prerequisite: listed second, no preset of its own, an empty overlay, plain JavaScript (RCA 2026-12-10)', () => {
+		expect(manifest.bundles[1]).toEqual({ name: '@local/dsh-tool-dispatch', dir: 'tool-dispatch' });
 		const pkg = JSON.parse(readFileSync(join(real, 'tool-dispatch', 'package.json'), 'utf-8')) as { name: string; files: string[]; scripts?: Record<string, string>; dependencies?: unknown; devDependencies?: unknown };
 		expect(pkg.name).toBe('@local/dsh-tool-dispatch');
 		expect(pkg.dependencies ?? {}).toEqual({}); // no runtime dependency

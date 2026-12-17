@@ -10,7 +10,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { applySeal, blueprintsReady, ensureBlueprints, planInstalls, planSeal, readBlueprints, verifyPresets, waitForBlueprints } from '../../bin/lib/blueprint-shelf.mjs';
+import { REQUIRED_BLUEPRINTS, applySeal, blueprintsReady, ensureBlueprints, planInstalls, planSeal, readBlueprints, requiredBlueprints, verifyPresets, waitForBlueprints } from '../../bin/lib/blueprint-shelf.mjs';
 import { isRecord } from '../../bin/lib/dsi-config.mjs';
 import { mirrorSkills } from '../../bin/lib/mirror-skills.mjs';
 import { profileHasBundle } from '../../bin/lib/ov-plugin.mjs';
@@ -22,6 +22,7 @@ const realTemplate = join(repo, 'template');
 const PKG_BOT = '@local/dsh-telegram-presets';
 const PKG_CHAT = '@local/dsh-local-chat-preset';
 const PKG_DISPATCH = '@local/dsh-tool-dispatch';
+const PKG_FENCE = '@local/dsh-fs-read-guard';
 
 let roots: string[] = [];
 /** register a temp dir for removal after the test */
@@ -81,6 +82,7 @@ describe('readBlueprints — the manifest, validated, never a throw', () => {
 		expect(read.ok).toBe(true);
 		if (!read.ok) return;
 		expect(read.manifest.bundles.map((bundle) => [bundle.name, bundle.dir, bundle.required, bundle.advisory] as unknown[])).toEqual([
+			[PKG_FENCE, 'dsh-fs-read-guard', undefined, undefined],
 			[PKG_DISPATCH, 'tool-dispatch', undefined, undefined],
 			[PKG_BOT, 'bot-presets', ['bot-std', 'bot-ops', 'bot-coder'], undefined],
 			[PKG_CHAT, 'local-chat-preset', undefined, ['local-chat']]
@@ -224,14 +226,15 @@ describe('planInstalls — an existing profile always wins', () => {
 	const base = '@deepseek-ai/dsh-base';
 	const profile = (deps: Record<string, string>, bundles: string[]) => ({
 		name: 'dsh-profile-web',
-		// a pre-made profile has the dispatch bundle mounted from this package's own folder
-		dependencies: { [PKG_DISPATCH]: 'link:' + join(bundlesDir, 'tool-dispatch'), ...deps },
-		dsh: { profile: { bundles: [...new Set(['@deepseek-ai/dsh-base', PKG_DISPATCH, ...bundles])] } }
+		// a pre-made profile has the read-fence and dispatch bundles mounted from this package's own folder
+		dependencies: { [PKG_FENCE]: 'link:' + join(bundlesDir, 'dsh-fs-read-guard'), [PKG_DISPATCH]: 'link:' + join(bundlesDir, 'tool-dispatch'), ...deps },
+		dsh: { profile: { bundles: [...new Set(['@deepseek-ai/dsh-base', PKG_FENCE, PKG_DISPATCH, ...bundles])] } }
 	});
 
 	it('no profile installs every bundle, from the home bundles folder', () => {
 		const plan = planInstalls(manifest, null, { bundlesDir });
 		expect(plan.installs).toEqual([
+			{ name: PKG_FENCE, dir: 'dsh-fs-read-guard', path: join(bundlesDir, 'dsh-fs-read-guard') },
 			{ name: PKG_DISPATCH, dir: 'tool-dispatch', path: join(bundlesDir, 'tool-dispatch') },
 			{ name: PKG_BOT, dir: 'bot-presets', path: join(bundlesDir, 'bot-presets') },
 			{ name: PKG_CHAT, dir: 'local-chat-preset', path: join(bundlesDir, 'local-chat-preset') }
@@ -244,7 +247,7 @@ describe('planInstalls — an existing profile always wins', () => {
 		const ours = 'link:' + join(bundlesDir, 'bot-presets');
 		const plan = planInstalls(manifest, profile({ [PKG_BOT]: ours, [PKG_CHAT]: 'link:' + join(bundlesDir, 'local-chat-preset') }, [base, PKG_BOT, PKG_CHAT]), { bundlesDir });
 		expect(plan.installs).toEqual([]);
-		expect(plan.already).toEqual([{ name: PKG_DISPATCH, from: 'link:' + join(bundlesDir, 'tool-dispatch') }, { name: PKG_BOT, from: ours }, { name: PKG_CHAT, from: 'link:' + join(bundlesDir, 'local-chat-preset') }]);
+		expect(plan.already).toEqual([{ name: PKG_FENCE, from: 'link:' + join(bundlesDir, 'dsh-fs-read-guard') }, { name: PKG_DISPATCH, from: 'link:' + join(bundlesDir, 'tool-dispatch') }, { name: PKG_BOT, from: ours }, { name: PKG_CHAT, from: 'link:' + join(bundlesDir, 'local-chat-preset') }]);
 		expect(plan.foreign).toEqual([]);
 	});
 
@@ -266,15 +269,37 @@ describe('planInstalls — an existing profile always wins', () => {
 
 	it('an unparseable profile is not a profile: nothing is planned against it (the caller names the error)', () => {
 		const plan = planInstalls(manifest, { unparseable: 'x' }, { bundlesDir });
-		expect(plan.installs.map((install) => install.name)).toEqual([PKG_DISPATCH, PKG_BOT, PKG_CHAT]);
+		expect(plan.installs.map((install) => install.name)).toEqual([PKG_FENCE, PKG_DISPATCH, PKG_BOT, PKG_CHAT]);
 	});
 
-	it('lists the dispatch bundle before the blueprint bundle, so a clean profile mounts it first (RCA 2026-12-10)', () => {
+	it('lists the read-fence bundle first (ADR-0127), then dispatch before the blueprint bundle, so a clean profile mounts them in that order (RCA 2026-12-10)', () => {
 		const plan = planInstalls(manifest, null, { bundlesDir });
-		expect(plan.installs.map((install) => install.dir)).toEqual(['tool-dispatch', 'bot-presets', 'local-chat-preset']);
-		// it carries no preset of its own: it is a prerequisite, and never gates a door
-		expect(manifest.bundles[0]).toEqual({ name: PKG_DISPATCH, dir: 'tool-dispatch' });
+		expect(plan.installs.map((install) => install.dir)).toEqual(['dsh-fs-read-guard', 'tool-dispatch', 'bot-presets', 'local-chat-preset']);
+		// neither carries a preset of its own: both are prerequisites, and never gate a door
+		expect(manifest.bundles[0]).toEqual({ name: PKG_FENCE, dir: 'dsh-fs-read-guard' });
+		expect(manifest.bundles[1]).toEqual({ name: PKG_DISPATCH, dir: 'tool-dispatch' });
 		expect(verifyPresets(['bot-std', 'bot-ops', 'bot-coder'], manifest).advisoryMissing).toEqual(['local-chat']);
+	});
+
+	it('ADR-0127 2.3-T — the read-fence bundle: installed on a fresh profile, already when mounted from ~/.dsi/bundles, foreign from elsewhere; it gates nothing', () => {
+		const ours = 'link:' + join(bundlesDir, 'dsh-fs-read-guard');
+		// fresh profile → first install, copied to the home bundles folder
+		expect(planInstalls(manifest, null, { bundlesDir }).installs[0]).toEqual({ name: PKG_FENCE, dir: 'dsh-fs-read-guard', path: join(bundlesDir, 'dsh-fs-read-guard') });
+		// mounted from our folder with its bundle entry → already, no command
+		const mounted = planInstalls(manifest, profile({ [PKG_FENCE]: ours }, [base, PKG_FENCE, PKG_DISPATCH]), { bundlesDir });
+		expect(mounted.already.map((entry) => entry.name)).toContain(PKG_FENCE);
+		expect(mounted.installs.map((install) => install.name)).not.toContain(PKG_FENCE);
+		// the dependency alone, entry lost → re-added from the same path
+		const lostEntry = planInstalls(manifest, { name: 'dsh-profile-web', dependencies: { [PKG_FENCE]: ours }, dsh: { profile: { bundles: [base, PKG_DISPATCH] } } }, { bundlesDir });
+		expect(lostEntry.installs.map((install) => install.name)).toContain(PKG_FENCE);
+		expect(lostEntry.already.map((entry) => entry.name)).not.toContain(PKG_FENCE);
+		// mounted from anywhere else → foreign, named, left alone
+		const theirs = planInstalls(manifest, profile({ [PKG_FENCE]: 'link:/elsewhere/dsh-fs-read-guard' }, [base, PKG_FENCE, PKG_DISPATCH]), { bundlesDir });
+		expect(theirs.foreign).toEqual([{ name: PKG_FENCE, from: 'link:/elsewhere/dsh-fs-read-guard' }]);
+		expect(theirs.installs.map((install) => install.name)).not.toContain(PKG_FENCE);
+		// no preset of its own: the three blueprints gate exactly as before
+		expect([...REQUIRED_BLUEPRINTS]).toEqual(['bot-std', 'bot-ops', 'bot-coder']);
+		expect(requiredBlueprints(manifest)).toEqual(['bot-std', 'bot-ops', 'bot-coder']);
 	});
 
 	it('profileHasBundle is the one definition, shared with runOvPlugin', () => {
@@ -312,9 +337,9 @@ function runEnsure(profile: 'none' | 'mounted' | 'foreign' | 'lost' | 'broken', 
 	if (profile !== 'none') {
 		const web = join(h.home, '.dsh', 'profiles', 'web');
 		mkdirSync(web, { recursive: true });
-		// every pre-made profile has the dispatch bundle mounted from this package's own folder
-		const deps = { [PKG_DISPATCH]: 'link:' + join(dir, 'tool-dispatch'), ...(profile === 'mounted' || profile === 'lost' ? { [PKG_BOT]: ours } : profile === 'foreign' ? { [PKG_BOT]: 'link:/elsewhere/telegram-presets' } : {}) };
-		const bundles = ['@deepseek-ai/dsh-base', PKG_DISPATCH, ...(profile === 'mounted' || profile === 'foreign' ? [PKG_BOT] : [])];
+		// every pre-made profile has the read-fence and dispatch bundles mounted from this package's own folder
+		const deps = { [PKG_FENCE]: 'link:' + join(dir, 'dsh-fs-read-guard'), [PKG_DISPATCH]: 'link:' + join(dir, 'tool-dispatch'), ...(profile === 'mounted' || profile === 'lost' ? { [PKG_BOT]: ours } : profile === 'foreign' ? { [PKG_BOT]: 'link:/elsewhere/telegram-presets' } : {}) };
+		const bundles = ['@deepseek-ai/dsh-base', PKG_FENCE, PKG_DISPATCH, ...(profile === 'mounted' || profile === 'foreign' ? [PKG_BOT] : [])];
 		writeFileSync(join(web, 'package.json'), profile === 'broken' ? '{ not json' : JSON.stringify({ name: 'dsh-profile-web', dependencies: deps, dsh: { profile: { bundles } } }));
 	}
 	const commands: string[] = [];
@@ -333,16 +358,18 @@ describe('ensureBlueprints — installs only what the plan says, never throws', 
 	it('no profile: the seal is built, both bundles are copied and installed through the dsh launcher rule', () => {
 		const h = runEnsure('none');
 		expect(h.report.ok).toBe(true);
-		expect(h.report.installs).toEqual([PKG_DISPATCH, PKG_BOT, PKG_CHAT]);
+		expect(h.report.installs).toEqual([PKG_FENCE, PKG_DISPATCH, PKG_BOT, PKG_CHAT]);
 		expect(h.commands).toEqual([
+			dshLauncherCmd('web', 'add', join(h.bundlesDir, 'dsh-fs-read-guard'), '0.2.3-alpha.4'),
 			dshLauncherCmd('web', 'add', join(h.bundlesDir, 'tool-dispatch'), '0.2.3-alpha.4'),
 			dshLauncherCmd('web', 'add', join(h.bundlesDir, 'bot-presets'), '0.2.3-alpha.4'),
 			dshLauncherCmd('web', 'add', join(h.bundlesDir, 'local-chat-preset'), '0.2.3-alpha.4')
 		]);
 		// the spike's answer (a): the <spec> is the bare absolute path
-		// the manifest lists the dispatch bundle FIRST, so a clean profile mounts it before the blueprints (RCA 2026-12-10)
-		expect(h.commands[0]).toBe('npx --yes @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add ' + join(h.bundlesDir, 'tool-dispatch'));
-		expect(h.commands[1]).toBe('npx --yes @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add ' + join(h.bundlesDir, 'bot-presets'));
+		// the manifest lists the read-fence bundle FIRST and dispatch second, so a clean profile mounts both before the blueprints (RCA 2026-12-10)
+		expect(h.commands[0]).toBe('npx --yes @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add ' + join(h.bundlesDir, 'dsh-fs-read-guard'));
+		expect(h.commands[1]).toBe('npx --yes @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add ' + join(h.bundlesDir, 'tool-dispatch'));
+		expect(h.commands[2]).toBe('npx --yes @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add ' + join(h.bundlesDir, 'bot-presets'));
 		// copied byte-for-byte from the shipped folder
 		expect(readFileSync(join(h.bundlesDir, 'bot-presets', 'blueprints.json'), 'utf-8')).toBe(readFileSync(join(h.templateRoot, 'bot-presets', 'blueprints.json'), 'utf-8'));
 		// the seal: three folders, links read true, markers are copies
@@ -371,7 +398,7 @@ describe('ensureBlueprints — installs only what the plan says, never throws', 
 		expect(h.commands).toEqual([dshLauncherCmd('web', 'add', join(h.bundlesDir, 'local-chat-preset'), '0.2.3-alpha.4')]);
 		expect(h.lines).toContain('dsi dsh: blueprint bundle ' + PKG_BOT + ' already mounted in the web profile (link:' + join(h.bundlesDir, 'bot-presets') + ') — nothing to install');
 		expect(existsSync(join(h.bundlesDir, 'bot-presets'))).toBe(false); // not even copied
-		expect(h.report.already.map((entry) => entry.name)).toEqual([PKG_DISPATCH, PKG_BOT]);
+		expect(h.report.already.map((entry) => entry.name)).toEqual([PKG_FENCE, PKG_DISPATCH, PKG_BOT]);
 	});
 
 	it('a foreign mount is left alone, named in the report, and runs no command for it', () => {
@@ -390,9 +417,9 @@ describe('ensureBlueprints — installs only what the plan says, never throws', 
 	it('a spawn exit of 1 is one loud line per bundle, no throw, and the report names the bundles', () => {
 		const h = runEnsure('none', 1);
 		expect(h.report.ok).toBe(false);
-		expect(h.report.failed.map((failure) => [failure.name, failure.exit])).toEqual([[PKG_DISPATCH, 1], [PKG_BOT, 1], [PKG_CHAT, 1]]);
+		expect(h.report.failed.map((failure) => [failure.name, failure.exit])).toEqual([[PKG_FENCE, 1], [PKG_DISPATCH, 1], [PKG_BOT, 1], [PKG_CHAT, 1]]);
 		expect(h.report.installs).toEqual([]);
-		expect(h.warned.filter((line) => line.includes('was NOT installed (exit 1)'))).toHaveLength(3);
+		expect(h.warned.filter((line) => line.includes('was NOT installed (exit 1)'))).toHaveLength(4);
 		expect(h.report.seal?.failed).toEqual([]); // the seal still landed
 		expect(names(h.sealedRoot)).toEqual(['bot-coder', 'bot-ops', 'bot-std']);
 	});
@@ -403,8 +430,8 @@ describe('ensureBlueprints — installs only what the plan says, never throws', 
 		const warned: string[] = [];
 		const report = ensureBlueprints({ templateRoot, home, profile: 'web', spawn: () => { throw new Error('spawn /bin/sh ENOENT'); }, log: () => {}, warn: (line) => warned.push(line) });
 		expect(report.ok).toBe(false);
-		expect(report.failed.map((failure) => failure.name)).toEqual([PKG_DISPATCH, PKG_BOT, PKG_CHAT]);
-		expect(warned.filter((line) => line.includes('was NOT installed (exit 1)'))).toHaveLength(3);
+		expect(report.failed.map((failure) => failure.name)).toEqual([PKG_FENCE, PKG_DISPATCH, PKG_BOT, PKG_CHAT]);
+		expect(warned.filter((line) => line.includes('was NOT installed (exit 1)'))).toHaveLength(4);
 	});
 
 	it('an installed copy equal to the shipped one is kept; a differing one is replaced', () => {
@@ -417,12 +444,12 @@ describe('ensureBlueprints — installs only what the plan says, never throws', 
 		expect(existsSync(join(first.bundlesDir, 'local-chat-preset', 'stale.txt'))).toBe(false); // content differed → replaced
 		expect(commands).toHaveLength(1); // the entry is still not recorded by the fake dsh, so it is asked again
 		// record the mount as dsh would, then a third run copies nothing and runs nothing for it
-		writeFileSync(join(first.home, '.dsh', 'profiles', 'web', 'package.json'), JSON.stringify({ dependencies: { [PKG_DISPATCH]: 'link:' + join(first.bundlesDir, 'tool-dispatch'), [PKG_BOT]: 'link:' + join(first.bundlesDir, 'bot-presets'), [PKG_CHAT]: 'link:' + join(first.bundlesDir, 'local-chat-preset') }, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', PKG_DISPATCH, PKG_BOT, PKG_CHAT] } } }));
+		writeFileSync(join(first.home, '.dsh', 'profiles', 'web', 'package.json'), JSON.stringify({ dependencies: { [PKG_FENCE]: 'link:' + join(first.bundlesDir, 'dsh-fs-read-guard'), [PKG_DISPATCH]: 'link:' + join(first.bundlesDir, 'tool-dispatch'), [PKG_BOT]: 'link:' + join(first.bundlesDir, 'bot-presets'), [PKG_CHAT]: 'link:' + join(first.bundlesDir, 'local-chat-preset') }, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', PKG_FENCE, PKG_DISPATCH, PKG_BOT, PKG_CHAT] } } }));
 		commands.length = 0;
 		const third = ensureBlueprints({ templateRoot: first.templateRoot, home: first.home, profile: 'web', webVersion: '0.2.3-alpha.4', spawn: (cmd) => { commands.push(cmd); return { status: 0 }; }, log: () => {} });
 		expect(third.ok).toBe(true);
 		expect(commands).toEqual([]);
-		expect(third.already.map((entry) => entry.name)).toEqual([PKG_DISPATCH, PKG_BOT, PKG_CHAT]);
+		expect(third.already.map((entry) => entry.name)).toEqual([PKG_FENCE, PKG_DISPATCH, PKG_BOT, PKG_CHAT]);
 	});
 
 	it('an unparseable manifest yields no plan, a named error and no command', () => {

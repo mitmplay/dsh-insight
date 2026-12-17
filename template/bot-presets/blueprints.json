@@ -1,7 +1,11 @@
 {
-  "bundles": [
+ "bundles": [
     {
-      "name": "@local/dsh-tool-dispatch",
+      "name": "@local/dsh-fs-read-guard",
+      "dir": "dsh-fs-read-guard"
+    },
+   {
+     "name": "@local/dsh-tool-dispatch",
       "dir": "tool-dispatch"
     },
     {

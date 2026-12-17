@@ -1,3 +1,15 @@
+## 0.22.0
+
+Bumped from 0.21.0 — The One-Line Blacklist: the read-fence bundle refuses `/etc/passwd` and nothing else (ADR-0128, Accepted; ADR-0127's whitelist kaput), plus the onboarding guide for spinning a second slot.
+
+### Features
+- **The One-Line Blacklist (`a56398b0`, ADR-0128 D1–D8)** — `template/dsh-fs-read-guard` is rewritten from a whitelist of roots to a deny list: the `fs-read-fence` row carries exactly `{ enforce: true, deny: ['/etc/passwd'] }` and refuses only the canonical paths on that list (`/etc/passwd` ↔ `/private/etc/passwd` on macOS, `..` escapes included); everything else passes untouched with nothing logged. Same mount / `_check` / `_report` / `_refuse` / `_decide` spine; the metadata truth rule now covers `stat`, `lstat` and `listDir` (existing → the four-part refusal, absent → answered as absent with a `masked` line); the refusal names the configured spelling, the mount and log lines the canonical one; a stale `roots:` / `workspaces:` / `tempRoots:` key fails the mount loudly; `index.js` binds two peers. Proven on the lane from the DSI page (`/new` → the reply carrying the sentence verbatim → a workspace preview) — `dev/specs/2026-12/2026-12-17 - The One-Line Blacklist/Completion Notes.md`. Pinned by `tests/unit/read-fence-{roots,refusal,fence,bundle}.test.ts` (57) and the `template-pack-gate` peer pin.
+- **ADR-0127 marked kaput, ADR-0128 Accepted (`173cb07b`, `a56398b0`)** — the RCA *The Whitelist That Policed Its Own House* records why a whitelist cannot predict the harness's own reads; the KB note *How to Read a Refusal* gains a deny-list section; ADR-0128's amendments record the operator's lane test and that the bundle reached the floor through the Blueprint Shelf at boot.
+- **Onboarding: spin a second slot without touching the active floor (`a56398b0`)** — `dev/onboard/spin-a-second-slot.md`: `DSH_HOME=.dsh-spin/home` + `DSI_CONFIG_PATH=.dsi-spin/settings.yaml`, slot ports, local build via `link:`, the collision checks, two diagrams.
+
+### Bug fixes
+- **`read-fence` `lstat` refused without looking (`a56398b0`)** — the kaput bundle answered `lstat` of an absent listed path with the refusal; PRD L2-(d) wants absent-as-absent. All three metadata probes now share one `_truth()` helper (`read-fence-fence.test.ts`: "a metadata probe of an ABSENT listed path answers as absent…").
+
 ## 0.21.0
 
 Bumped from 0.20.1 — pictures and voice notes through both bot doors: the diagram pipeline lives in chat-bridge so Telegram and WhatsApp render mermaid to PNG the same way (ADR-0125), and an audio note is transcribed by whisper.cpp before it reaches the agent (ADR-0126). Plus the coverage gate is green again: 42 failing tests fixed, no file under 80%.
