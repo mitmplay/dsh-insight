@@ -104,6 +104,8 @@ Instead of giving a chat window every tool and skill on your machine, Harness-bo
 npx -y @deepseek-insight/dsi@latest dsh --sync --zai --tg
 ```
 
+`--tg` and `--wa` also open the Face MCP door for **your own desk session**: the bootstrap writes the `mcp-server-dsi` row into the active profile (`~/.dsh/profiles/web/cordis.patch.yml`), so `/dsi-telegram` and `/dsi-whatsapp` work from the desk — on `dsi web` (attaching to a running Harness), restart `dsh web` once after the first `--tg`/`--wa` run.
+
 Telegram needs two one-time values only you can create: a bot token from [@BotFather](https://t.me/BotFather) and your own Telegram user id (so nobody else can drive your agents). Set them up **once**, and `--tg` handles every start after that:
 
 1. In Telegram, message **@BotFather** → `/newbot` → copy the token.
@@ -125,7 +127,7 @@ telegram:
 
 </details>
 
-`--tg` installs `@deepseek-insight/telegram-bot` globally the first time (you watch it run), reads `telegram.bots[]`, and starts every declared bot once the page answers — following `DSI_PORT` / `DSI_SLOT` automatically so a second floor gets its own bot slots. Start a single bot with `--tg=<name>`. Invalid settings print one clear warning quoting the parser and boot the floor without the bot. Bots run detached so Ctrl-C on the floor leaves them up; check status with `dsi-telegram` (or `/dsi-telegram`) and stop one with `dsi-telegram off --bot <name>`. Full command list and manual controls live in the `@deepseek-insight/telegram-bot` README on npm.
+`--tg` installs `@deepseek-insight/telegram-bot` globally the first time (you watch it run), reads `telegram.bots[]`, and starts every declared bot once the page answers — following `DSI_PORT` / `DSI_SLOT` automatically so a second floor gets its own bot slots. Start a single bot with `--tg=<name>`. Invalid settings print one clear warning quoting the parser and boot the floor without the bot. Bots run detached so Ctrl-C on the floor leaves them up; check status with `dsi-telegram` (or `/dsi-telegram` at the desk once the `mcp-server-dsi` row is in your profile — `--tg`/`--wa` or `dsi dsh --blueprints` writes it) and stop one with `dsi-telegram off --bot <name>`. Full command list and manual controls live in the `@deepseek-insight/telegram-bot` README on npm.
 
 ## WhatsApp (`--wa`)
 
@@ -150,7 +152,7 @@ pairing (slot 1, bot whatsapp-1, pid 4242, log ~/.dsi/logs/whatsapp-bot-1-whatsa
 ```
 On SSH or headless Linux VMs (such as OrbStack `ssh debian@orb`), the CLI skips `xdg-open` and prints the exact URL to paste into your host browser. Scan the live QR in **WhatsApp → Settings → Linked devices → Link a device** (or inspect the fallback log `cat ~/.dsi/logs/whatsapp-bot-1-whatsapp-1.log`). With multiple unpaired bots, bare `--wa` pairs one per run and prints the command for the rest (`/dsi-whatsapp --pair --bot <name>`), or target one with `--wa=<name>`.
 
-Credentials persist per floor in `~/.dsi/whatsapp-auth-<k>/` so scanning is a one-time step. Like Telegram, bots stay detached across Ctrl-C; check them with `dsi-whatsapp` (or `/dsi-whatsapp`) and stop one with `dsi-whatsapp off --bot <name>`. **The floor must be running** when using manual commands (`dsi-whatsapp …`, `/dsi-whatsapp …`), because they read the floor's address from the live page. Full command table and multi-number pairing details live in the `@deepseek-insight/whatsapp-bot` README on npm.
+Credentials persist per floor in `~/.dsi/whatsapp-auth-<k>/` so scanning is a one-time step. Like Telegram, bots stay detached across Ctrl-C; check them with `dsi-whatsapp` (or `/dsi-whatsapp` at the desk once the `mcp-server-dsi` row is in your profile — `--tg`/`--wa` or `dsi dsh --blueprints` writes it) and stop one with `dsi-whatsapp off --bot <name>`. **The floor must be running** when using manual commands (`dsi-whatsapp …`, `/dsi-whatsapp …`), because they read the floor's address from the live page. Full command table and multi-number pairing details live in the `@deepseek-insight/whatsapp-bot` README on npm.
 
 <details>
 <summary><strong>WhatsApp Settings</strong></summary>
@@ -422,7 +424,7 @@ A floor started through `dsi` automatically passes its own addresses (`DSI_UI`, 
 
 - **Separate helper vs `--playwright-mcp`:** by default, the Glass browser's MCP helper runs as its own background process so a browser crash cannot take down your DSI page. Adding `--playwright-mcp` moves that helper inside the DSI page server for a slightly faster start with one fewer process; drop the flag anytime to switch back.
 - **Remote visible window (`dsi-chassis`):** if DSI runs on a screenless VM and you want Shift+Click to pop open a fresh disposable browser window on your Mac (never your real Chrome profile), run the host companion on your Mac (`node bin/dsi-chassis.mjs --bind <mac-ip> --port 9525`) and set `GLASS_CHASSIS_URL=http://<mac-ip>:9525` on the VM floor.
-- **Bare `dsh web` + DSI Face MCP & Glass drivers:** a bare `dsh web` boot (outside `dsi dsh --sync`) does not automatically stamp `DSI_UI`; export `DSI_UI=http://127.0.0.1:<dsi-port>` (or `http://host.internal:<dsi-port>` inside an OrbStack VM) in that Harness's environment so agents can reach both DSI's Face MCP door (`/api/mcp` for `/dsi-whatsapp` and `/dsi-telegram`) and Glass/session drivers.
+- **Bare `dsh web` + DSI Face MCP & Glass drivers:** a bare `dsh web` boot (outside `dsi dsh --sync`) does not automatically stamp `DSI_UI`; export `DSI_UI=http://127.0.0.1:<dsi-port>` (or `http://host.internal:<dsi-port>` inside an OrbStack VM) in that Harness's environment so agents can reach both DSI's Face MCP door (`/api/mcp` for `/dsi-whatsapp` and `/dsi-telegram`) and Glass/session drivers. The door's config row itself (`mcp-server-dsi`) is written into the active profile's `cordis.patch.yml` by `--tg`, `--wa`, or `dsi dsh --blueprints` (ADR-0129).
 
 </details>
 

@@ -27,7 +27,7 @@ Companions: ADR-0122 (The Face MCP Door — DSI serves `/api/mcp` and DSH connec
 
 Do **NOT** fall back to running local `dsi-telegram` in `bash` or reading local `~/.dsi/settings.yaml`! On Setup 4 the Brain VM has no `~/.dsi/settings.yaml`, and on Setup 5 a local fallback **silently mutates and kills the wrong machine's bots** on the Mac instead of the VM (ADR-0122 D4). Stop and tell the operator:
 
-- Ensure the Brain DSH host has the latest blueprints installed (`dsi dsh --blueprints`) so the `mcp-server-dsi` server row is registered.
+- Ensure the DSH host's active profile carries the `mcp-server-dsi` row — `dsi dsh --blueprints` (or any `--tg`/`--wa` start) writes it into `~/.dsh/profiles/<profile>/cordis.patch.yml`; restart `dsh web` once (ADR-0129 D1/D3).
 - Ensure `dsh web` carries the Face address in `DSI_UI` (for Setup 4: `DSI_UI=http://host.internal:<dsi-port>`, e.g. `http://host.internal:5274`; for Setup 5: `DSI_UI=http://127.0.0.1:5174`) and that DSI is running.
 
 *(Operator-only Face terminal note: an operator sitting directly in a terminal on the Face machine can still run `dsi-telegram …` or `pnpm --dir packages/telegram-bot floor …` by hand — that is never an agent fallback.)*
@@ -88,7 +88,7 @@ With more than one declared bot the table gains a `bot` column and one row per b
 5. The bot is a floor citizen, not your child: it is spawned detached on purpose. Do not "help" by restarting it inside your turn.
 6. The settings (`~/.dsi/settings.yaml`) are machine-wide: top-level `dsitoken` directly above `telegram:` (the shared bridge secret, auto-generated on DSI boot and before `on` spawns; older configs upgrade automatically on restart — ADR-0116) and `telegram.bots[]` (`name`, `botToken`, `allowUserIds`, optional `agentPreset`). `agentPreset` absent → `bot-std`, sealed; the host default is never used by a bot (ADR-0108 D2; telegram-bot 0.6.0). `not starting: … missing telegram.botToken …` in the log means an entry is incomplete; `not starting: duplicate bot name …` / `no bot named …` means the list is wrong; `has no bots list — wrap the block in bots:` means a pre-amendment flat block — point at `packages/telegram-bot/README.md` (*Many bots*).
 7. Verify on the surface via MCP: after `on` or `off`, re-call `mcp__dsi__telegram({ verb: "status" })` (passing the same `slot` if one was specified) instead of probing local `127.0.0.1:4k9i/`. Confirm the bot row reports `up` (with its Face `upstream` and matching bot name) after `on`, or `down` after `off`. Report what you saw verbatim, not what you expect.
-8. Never fall back to local `dsi-telegram` CLI or local `~/.dsi/settings.yaml` when `mcp__dsi__*` is missing or errors — fail loud and point the operator at `dsi dsh --blueprints` and `DSI_UI` (ADR-0122 D4).
+8. Never fall back to local `dsi-telegram` CLI or local `~/.dsi/settings.yaml` when `mcp__dsi__*` is missing or errors — fail loud and point the operator at `dsi dsh --blueprints` and `DSI_UI` (ADR-0122 D4, ADR-0129).
 
 ## Open question
 

@@ -240,6 +240,7 @@ describe('planInstalls — an existing profile always wins', () => {
 			{ name: PKG_CHAT, dir: 'local-chat-preset', path: join(bundlesDir, 'local-chat-preset') }
 		]);
 		expect(plan.foreign).toEqual([]);
+		expect(plan.unmounted).toEqual([]);
 		expect(plan.already).toEqual([]);
 	});
 
@@ -249,6 +250,7 @@ describe('planInstalls — an existing profile always wins', () => {
 		expect(plan.installs).toEqual([]);
 		expect(plan.already).toEqual([{ name: PKG_FENCE, from: 'link:' + join(bundlesDir, 'dsh-fs-read-guard') }, { name: PKG_DISPATCH, from: 'link:' + join(bundlesDir, 'tool-dispatch') }, { name: PKG_BOT, from: ours }, { name: PKG_CHAT, from: 'link:' + join(bundlesDir, 'local-chat-preset') }]);
 		expect(plan.foreign).toEqual([]);
+		expect(plan.unmounted).toEqual([]); // ours + mounted is never unmounted
 	});
 
 	it('a profile carrying the dependency from another path installs nothing and is named in foreign', () => {
@@ -256,6 +258,19 @@ describe('planInstalls — an existing profile always wins', () => {
 		const plan = planInstalls(manifest, profile({ [PKG_BOT]: theirs, [PKG_CHAT]: 'link:' + join(bundlesDir, 'local-chat-preset') }, [base, PKG_BOT, PKG_CHAT]), { bundlesDir });
 		expect(plan.installs).toEqual([]);
 		expect(plan.foreign).toEqual([{ name: PKG_BOT, from: theirs }]); // the operator's Mac: left alone
+		expect(plan.unmounted).toEqual([]); // foreign, but listed in dsh.profile.bundles → mounted, so not unmounted
+	});
+
+	it('ADR-0129 2.1-T / AC-7 — a foreign dependency NOT in dsh.profile.bundles is in BOTH foreign and unmounted: nothing it ships is mounted', () => {
+		const theirs = 'link:/elsewhere/telegram-presets';
+		const stranded = planInstalls(manifest, profile({ [PKG_BOT]: theirs }, [base, PKG_FENCE, PKG_DISPATCH]), { bundlesDir }); // dependency present, bundle entry absent — the operator's Mac
+		expect(stranded.foreign).toEqual([{ name: PKG_BOT, from: theirs }]);
+		expect(stranded.unmounted).toEqual([{ name: PKG_BOT, from: theirs }]);
+		expect(stranded.installs.map((install) => install.name)).toEqual([PKG_CHAT]);
+		// ours + unmounted (entry lost) is still an install, never unmounted
+		const lost = planInstalls(manifest, profile({ [PKG_BOT]: 'link:' + join(bundlesDir, 'bot-presets') }, [base, PKG_FENCE, PKG_DISPATCH]), { bundlesDir });
+		expect(lost.unmounted).toEqual([]);
+		expect(lost.installs.map((install) => install.name)).toContain(PKG_BOT);
 	});
 
 	it('a mount whose bundle entry was lost: ours is re-added from the same path; a foreign one is still left alone', () => {
@@ -406,7 +421,47 @@ describe('ensureBlueprints — installs only what the plan says, never throws', 
 		expect(h.commands).toHaveLength(1);
 		expect(h.commands[0]).toContain('local-chat-preset');
 		expect(h.report.foreign).toEqual([{ name: PKG_BOT, from: 'link:/elsewhere/telegram-presets' }]);
+		expect(h.report.unmounted).toEqual([]); // the foreign fixture lists it in dsh.profile.bundles → mounted
 		expect(h.lines.some((line) => line.includes('mounted in the web profile from link:/elsewhere/telegram-presets — left alone'))).toBe(true);
+	});
+
+	it('ADR-0129 AC-8 — a foreign mount warns "left alone" once, at warn level, naming name and from; the neutral say line stays', () => {
+		const h = runEnsure('foreign');
+		const warned = h.warned.filter((line) => line.includes('left alone'));
+		expect(warned).toHaveLength(1);
+		expect(warned[0]).toBe(`dsi dsh: blueprint bundle ${PKG_BOT} is mounted in the web profile from link:/elsewhere/telegram-presets — left alone (ADR-0111 D6)`);
+	});
+
+	it('ADR-0129 AC-8 — an unmounted dependency warns once that its rows (mcp-server-dsi) and presets are absent; the mount is never re-pointed, no command runs for it', () => {
+		// the operator's Mac shape: telegram-presets linked from elsewhere AND absent from dsh.profile.bundles
+		const templateRoot = fakePackage();
+		const h = fakeHome();
+		const dir = join(h.home, '.dsi', 'bundles');
+		const web = join(h.home, '.dsh', 'profiles', 'web');
+		mkdirSync(web, { recursive: true });
+		const deps = { [PKG_FENCE]: 'link:' + join(dir, 'dsh-fs-read-guard'), [PKG_DISPATCH]: 'link:' + join(dir, 'tool-dispatch'), [PKG_BOT]: 'link:/elsewhere/telegram-presets' };
+		const bundles = ['@deepseek-ai/dsh-base', PKG_FENCE, PKG_DISPATCH]; // PKG_BOT absent — not mounted
+		writeFileSync(join(web, 'package.json'), JSON.stringify({ name: 'dsh-profile-web', dependencies: deps, dsh: { profile: { bundles } } }));
+		const commands: string[] = [];
+		const warned: string[] = [];
+		const lines: string[] = [];
+		const report = ensureBlueprints({ templateRoot, home: h.home, profile: 'web', webVersion: '0.2.3-alpha.4', spawn: (cmd) => { commands.push(cmd); return { status: 0 }; }, log: (line) => lines.push(line), warn: (line) => warned.push(line) });
+		expect(report.unmounted).toEqual([{ name: PKG_BOT, from: 'link:/elsewhere/telegram-presets' }]);
+		expect(report.ok).toBe(true);
+		const absent = warned.filter((line) => line.includes('absent from this profile'));
+		expect(absent).toHaveLength(1);
+		expect(absent[0]).toContain(PKG_BOT);
+		expect(absent[0]).toContain('link:/elsewhere/telegram-presets');
+		expect(absent[0]).toContain('absent');
+		expect(absent[0]).toContain('mcp-server-dsi');
+		expect(absent[0]).toContain('bot-std, bot-ops, bot-coder'); // the bundle's declared required presets
+		expect(warned.filter((line) => line.includes('left alone'))).toHaveLength(1); // still exactly one foreign warn
+		expect(lines.some((line) => line.includes('— left alone'))).toBe(true); // the neutral say line stays
+		expect(commands.some((cmd) => cmd.includes('telegram-presets'))).toBe(false); // never installed, never re-pointed
+		// a mounted (already) profile emits no new warn at all
+		const m = runEnsure('mounted');
+		expect(m.report.unmounted).toEqual([]);
+		expect(m.warned.filter((line) => line.includes('left alone') || line.includes('absent from this profile'))).toHaveLength(0);
 	});
 
 	it('a mount whose entry was lost is re-added from the same path', () => {

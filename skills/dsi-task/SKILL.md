@@ -91,6 +91,26 @@ Before any execution, load exactly these files:
 
 Read these files at the start. Do NOT carry them from previous conversation context — reload fresh.
 
+**Dispatcher session id (Step 8 needs it):** the session that dispatched this executor — the
+planner that ran `dsi-adr` → `dsi-spec` → `schedule_create`. Resolve it NOW, in this order,
+and keep it for Step 8: (1) the dispatch prompt names it (`parent session`/`planner session`);
+(2) `get_goal`, when it carries a parent; (3) the operator names it. If none resolves, ask ONCE
+at kickoff — never at the end, when the report is already written and the only missing piece is
+the address. ⛔ Without it Step 8 is a question, and a question is exactly what this step exists to remove.
+
+⛔ **Never take the dispatcher id from `schedule_view`.** The reminder's `schedule_id_json` names the
+schedule, and `schedule_view` → `lastDelivery.targetSessionId` is the session the reminder was
+*delivered to* — by definition THIS executor session. Sending there fails with
+`session_send_message requires another session`, and a planner that assumes instead of checking
+ends the run with no report (2026-12-17, ADR-0130: the operator had to type the send). When the
+prompt is silent and no goal names a parent, find the planner by its ledger, not by the schedule:
+list candidates with `curl 127.0.0.1:5175/api/dsh/sessions?limit=12` (newest first, same
+workspace), then `zstd -dc ~/.dsh/sessions/<workspace-slug>/session-<id>/session.v4.jsonl.zstd |
+grep -c <schedule-id-prefix>` — the planner is the ONE other session whose ledger holds the
+schedule id (and `schedule_create`); every other candidate reads 0. Verify before sending; a
+refusal is proof you picked yourself, not a reason to ask the operator.
+<!-- RCA: 2026-12-17 deepseek-insight The Start Handshake — Step 1's fallback (2) named the delivered-to session as the dispatcher; the executor 'resolved' its own id, skipped Step 8 as a self-send, and the operator had to demand the report. -->
+
 > **Handoff-valid (2026-11-07, the 5.7M lesson):** this skill is designed to be loaded by a FRESH
 > NORMAL session dispatched by the planner via `schedule_create` `new_once` (AGENTS.md, Split-Session
 > Execution — never a subagent: Step 3.10/Step 4 need depth-1 children) — Step 1's
@@ -326,3 +346,37 @@ Include: tasks completed, files modified, test results, blockers encountered.
 After completing a wave, ask the user before proceeding to the next wave.
 
 "✅ {Wave N} complete. Ready to start {Wave N+1}? Tasks: {brief list}"
+
+---
+
+## Step 8: Return the Flow to the Dispatcher — MANDATORY (2026-12-17, the Desk Door lesson)
+
+The last wave's gate is not the end of the skill. ASDLC is a loop (AGENTS.md split-session
+rule): the planner waits on THIS session's report to run its DoD verification and close the
+goal. Until the report reaches it, the whole flow stalls on a human relaying chat — which is
+what happened on ADR-0129: the executor ended with "Do you want me to send it?" and the
+operator had to type `send`. Never ask. Send.
+
+**When:** after Step 6's notes are written and committed, on the LAST wave (or when stopping
+early: blocked, S1 stop, operator-gated action pending). One report per execution, not per wave.
+
+**How:** `session_send_message({ session_id: <dispatcher id from Step 1>, message })` — the
+report is data, not prose for the operator. Send it BEFORE the final chat answer, so the
+chat can say "report sent to the planner" instead of offering to.
+
+**The report must carry (the planner cannot see this session):**
+1. **State** — branch/commit on `main`, tree clean or not, lane closed or not.
+2. **Verdict per wave** — gate outputs pasted, not described; the live-gate evidence verbatim
+   (H1/F1/P1/S1/R1) when the wave had a live surface.
+3. **What the planner OWNS next** — spelled out as actions, because the executor has no
+   authority there: ADR status/decision-body changes, PRD/Tasks/Karpathy corrections when the
+   execution proved the spec wrong (name the exact sections and the proof), DoD sign-off,
+   `update_goal complete`, lane removal if left in place.
+4. **Deviations and follow-ups** — each with its evidence and file:line.
+5. **Where the full record lives** — the Completion Notes path and section numbers.
+
+**Then** end the turn with the final checklist (Step 2) and one line: `report → <session id>`.
+
+<!-- RCA: 2026-12-17 deepseek-insight The Desk Door — the executor stopped at "Do you want me
+to send the handoff note?"; the operator typed `send`; the planner landed the close-out in one
+commit. The question was the only manual step left in an otherwise automatic pipeline. -->

@@ -1,9 +1,10 @@
 /**
- * commands — THE command list (ADR-0092 D2). One owner, four readers, zero
+ * commands — THE command list (ADR-0092 D2). One owner, five readers, zero
  * typists: the Telegram menu (pushed at boot by index.ts pushCommandMenu),
- * the `unknown command` hint, the README table (pinned by tests/commands.test.ts)
- * and the router's `switch` (pinned: every entry is routed). Pure — no grammy
- * runtime, no side effects; nothing here knows Telegram's API beyond BotCommand's shape.
+ * the `unknown command` hint, the /start + /help greeting (ADR-0130 D2), the README
+ * table (pinned by tests/commands.test.ts) and the router's `switch` (pinned: every
+ * entry is routed). Pure — no grammy runtime, no side effects; nothing here knows
+ * Telegram's API beyond BotCommand's shape.
  */
 import type { BotCommand } from 'grammy/types';
 
@@ -34,4 +35,12 @@ export function menuCommands(): BotCommand[] {
 export function unknownCommandHint(): string {
 	const names = COMMANDS.map((c) => c.command).filter((c) => c !== '/1');
 	return `unknown command — ${[...names.slice(0, -1), PATTERN_COMMAND, names[names.length - 1]].join(' ')}`;
+}
+
+/** The first line of the greeting — the only typed text on that path (ADR-0130 D2). */
+export const START_HEAD = 'hello — this chat is bridged to your DSI floor. send a message to talk to the agent, or type a command:';
+
+/** The greeting `/start` and `/help` answer (ADR-0130 D2) — derived from COMMANDS, never typed. */
+export function startGreeting(): string {
+	return [START_HEAD, ...COMMANDS.map((c) => `${c.command === '/1' ? PATTERN_COMMAND : c.command} — ${c.description}`)].join('\n');
 }

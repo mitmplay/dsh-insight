@@ -8,6 +8,7 @@
  *   /id /new /ws /status /cancel /N   as before (ADR-0090 D4/D8)
  *   /skills [name [args]]             the skill door: bare lists the host catalog; with a
  *                                     name it forwards /name args as a prompt (ADR-0092 D4-D8)
+ *   /start /help → greeting (ADR-0130)  the Start button's answer: hello + the command list, derived, zero DSI calls
  *   any other slash                    the unknown-command hint
  *   anything else                     a prompt (text, photo, document)
  * Replies go out through telegram-out's seam (ADR-0097 D5): every command reply
@@ -36,7 +37,7 @@ import { renderMermaidImage } from '@deepseek-insight/chat-bridge/mermaid-image.
 import { LEDGER_HEAD } from '@deepseek-insight/chat-bridge/turn-loop.ts';
 import { resolveVoiceSettings, transcribeVoice, voiceStatus, type VoiceSettings } from '@deepseek-insight/chat-bridge/voice-note.ts';
 
-import { menuCommands, unknownCommandHint } from './commands.ts';
+import { menuCommands, startGreeting, unknownCommandHint } from './commands.ts';
 import { routeGroupMessage, type Peer } from './mention.ts';
 
 import { splitMessage, streamReply, type StreamReplyOptions, type TelegramOut } from './reply-stream.ts';
@@ -611,6 +612,12 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 				}
 				case '/id':
 				await replyText(deps, `chat id: ${deps.chatId}\nuser id: ${update.from.id}`);
+				return;
+			// ADR-0130 D2/D4: Telegram's Start button and /help answer the greeting — local, derived from
+			// COMMANDS, before `rec` is consulted; a deep-link payload (`arg`) is read and ignored.
+			case '/start':
+			case '/help':
+				await replyText(deps, startGreeting());
 				return;
 			case '/new': {
 				const parsed = parseNewArg(arg);

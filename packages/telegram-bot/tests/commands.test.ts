@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
-import { COMMANDS, menuCommands, unknownCommandHint } from '../src/commands.ts';
+import { COMMANDS, menuCommands, START_HEAD, startGreeting, unknownCommandHint } from '../src/commands.ts';
 import { CODER_PRESET, createTurnOwnership, NEW_USAGE, foreignTurnStrategy, formatSkillList, groupPromptText, matchSkill, parseNewArg, routeUpdate, senderLabel } from '../src/index.ts';
 import { renderTelegramChunks } from '../src/markdown-telegram.ts';
 import { MermaidImageError } from '@deepseek-insight/chat-bridge/mermaid-image.ts';
@@ -380,6 +380,38 @@ describe('COMMANDS — the one list (ADR-0092 D2/D3)', () => {
 		}
 	});
 });
+describe('startGreeting() — ADR-0130 D2', () => {
+	it('AC-1 — the first line is START_HEAD, exactly', () => {
+		expect(startGreeting().split('\n')[0]).toBe(START_HEAD);
+	});
+
+	it('AC-2 — every COMMANDS row is present as `/<name> — <description>`, /1 spelled /N', () => {
+		const g = startGreeting();
+		for (const c of COMMANDS) {
+			const name = c.command === '/1' ? '/N' : c.command;
+			expect(g, c.command).toContain(`${name} — ${c.description}`);
+		}
+	});
+
+	it('AC-3 — /start, /help and `unknown` never appear (the greeting does not list itself or the hint)', () => {
+		const g = startGreeting();
+		expect(g).not.toContain('/start');
+		expect(g).not.toContain('/help');
+		expect(g).not.toContain('unknown');
+		expect(g).not.toContain('/1');
+	});
+
+	it('AC-4 — exactly COMMANDS.length + 1 lines: the head, then one row per command, in order', () => {
+		const lines = startGreeting().split('\n');
+		expect(lines).toHaveLength(COMMANDS.length + 1);
+		expect(lines.slice(1).map((l) => l.split(' — ')[0])).toEqual(COMMANDS.map((c) => (c.command === '/1' ? '/N' : c.command)));
+	});
+
+	it('AC-5 — the hint string is untouched', () => {
+		expect(unknownCommandHint()).toBe('unknown command — /id /new /ws /status /cancel /N /skills');
+	});
+});
+
 
 describe('routeUpdate — the hint is the list (ADR-0092 D2)', () => {
 	it('an unknown slash replies EXACTLY unknownCommandHint()', async () => {
@@ -394,6 +426,61 @@ describe('routeUpdate — the hint is the list (ADR-0092 D2)', () => {
 		await routeUpdate(upd({ text: '/skills' }), d);
 		expect(replies(out)).not.toContain(unknownCommandHint());
 		expect(client.catalog).toHaveBeenCalledTimes(1);
+	});
+});
+
+/** ADR-0130 D1/D3/D4 — the Start handshake: /start and /help answer startGreeting() locally. */
+describe('routeUpdate — the Start handshake (ADR-0130 D1/D3/D4)', () => {
+	/** The local-only contract: one plain reply equal to the greeting, zero DSI calls, no map write, the map object untouched. */
+	function expectGreetingOnly(r: ReturnType<typeof deps>): void {
+		expect(replies(r.out)).toEqual([startGreeting()]);
+		expect(r.out.sendMessage.mock.calls[0]).toHaveLength(1); // plain one-argument text (ADR-0097 D5)
+		for (const fn of Object.values(r.client)) expect(fn).not.toHaveBeenCalled();
+		expect(r.save).not.toHaveBeenCalled();
+	}
+
+	it('AC-6 — /start replies exactly startGreeting() with zero client calls and no map write', async () => {
+		// The record in its normalized shape (get() at routeUpdate stamps dtime/crid for EVERY update, before the switch — ADR-0123).
+		const map = { '7': { sessionId: 's-old', cwd: '/w', dtime: null, crid: null } };
+		const before = structuredClone(map);
+		const r = deps({ map });
+		await routeUpdate(upd({ text: '/start' }), r.d);
+		expectGreetingOnly(r);
+		expect(r.d.map).toBe(map); // reference-equal: no new map was swapped in
+		expect(r.d.map).toEqual(before); // and deep-equal: nothing was written
+	});
+
+	it('AC-7 — /help is the same answer', async () => {
+		const r = deps();
+		await routeUpdate(upd({ text: '/help' }), r.d);
+		expectGreetingOnly(r);
+	});
+
+	it('AC-8 — a deep-link payload is dropped and @botname is stripped: /start payload123, /start@whezagl-bot, /START', async () => {
+		for (const text of ['/start payload123', '/start@whezagl-bot', '/START', '/help@whezagl-bot']) {
+			const r = deps();
+			await routeUpdate(upd({ text }), r.d);
+			expectGreetingOnly(r);
+		}
+	});
+
+	it('AC-9 — the chat map on disk is never saved for the greeting (save not called even with a live session)', async () => {
+		const r = deps({ map: { '7': { sessionId: 's-old', cwd: '/w', dtime: null, crid: null } } });
+		await routeUpdate(upd({ text: '/help' }), r.d);
+		expect(r.save).not.toHaveBeenCalled();
+	});
+
+	it('AC-10 — in a group chat /start still answers the greeting (commands bypass the group rules)', async () => {
+		const r = deps({ chatId: -7, group: { me: 'whezagl_bot', peers: ['relaywizard_bot'] } });
+		await routeUpdate(upd({ text: '/start' }), r.d);
+		expectGreetingOnly(r);
+	});
+
+	it('AC-11 — /zzz still replies exactly the hint, and never the greeting', async () => {
+		const r = deps();
+		await routeUpdate(upd({ text: '/zzz' }), r.d);
+		expect(replies(r.out)).toEqual([unknownCommandHint()]);
+		expect(replies(r.out)[0]).not.toContain(START_HEAD);
 	});
 });
 

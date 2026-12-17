@@ -11,6 +11,10 @@
 // legacy flat ~/.dsh/settings.yaml is DSH's import-tombstoned past; the
 // standalone `dsi zai` command was
 // decommissioned — the flag does the same work before anything boots.
+// `--tg` / `--wa` (on `dsi dsh --sync`) and `dsi dsh --blueprints` write the Face
+// MCP door row (mcp-server-dsi) into the active profile's cordis.patch.yml, so
+// the operator's own desk session answers /dsi-telegram and /dsi-whatsapp
+// (ADR-0129 The Desk Door, 2026-12-17). Idempotent — an existing row wins.
 // `dsi dsh --token <token>` copies a dsh launch token into DSI's config
 // ($DSI_CONFIG_PATH or ~/.dsi/settings.yaml, key dsh.authToken — the same
 // file scripts/dsh-web-synced.sh keeps fresh). `dsi dsh --sync` runs that
@@ -41,6 +45,10 @@ import { dshLauncherCmd, parsePluginArgs, takeoverFloorPorts, hostBounceDecision
 import { parseDevArg, devModeEnv, modeFromBoolean, resolveBounceMode, extractInspectArgs, parseInspectArgsFromEnv } from './lib/dev-mode.mjs';
 import { brainBannerLines } from './lib/mcp-banner.mjs';
 import { addZaiProvider as addZaiPatch, zaiPatchPath } from './lib/zai-patch.mjs';
+// ADR-0129 The Desk Door: the door flag owns its door — --tg/--wa (on --sync)
+// and --blueprints write the mcp-server-dsi row into the active profile so the
+// operator's OWN desk session answers /dsi-telegram and /dsi-whatsapp.
+import { addFaceDoorRow, planFaceDoor } from './lib/face-door-patch.mjs';
 import { ensureGlassBrowser } from './lib/glass-browser-bootstrap.mjs';
 import { acquireFloorLock, releaseFloorLock } from './lib/floor-lock.mjs';
 import { wireFloorTeardown } from './lib/floor-teardown.mjs';
@@ -148,11 +156,15 @@ const USAGE = [
 	'                   one-shot Brain provisioning on the DSH machine: installs',
 	'                   bot blueprints, sealed skills, and optional --zai/--ov',
 	'                   into ~/.dsh without starting a host or page',
+	'                   also writes the Face MCP row (mcp-server-dsi) into the',
+	'                   active profile so /dsi-telegram and /dsi-whatsapp work at the desk',
 	'      dsi dsh --token <token>',
 	'                   store the dsh launch token in ~/.dsi/settings.yaml',
 	'      dsi dsh --sync [--zai] [--dev] [--ov]',
 	'                   run dsh-web-synced.sh (dsh web + token sync) AND serve',
 	'                   dsi — see the recommended command above',
+	'                   --tg / --wa also write the Face MCP row (mcp-server-dsi) into',
+	'                   the active profile before the host boots (ADR-0129)',
 	'                   DSH_PATH=<dsh checkout> runs the host from that source',
 	'                   tree instead of the npm pin (needs pnpm install there)',
 	'                   DSH_VERSION=x.y.z runs that npm version instead of the pin',
@@ -253,6 +265,9 @@ if (command === 'dsh') {
 		if (withOv) runOvPlugin();
 		if (tg.flag) ensureTelegramBot();
 		if (wa.flag) ensureWhatsAppBot();
+		// ADR-0129 D1/D3: a door flag writes the desk row BEFORE the host spawns,
+		// so it is composed on this very boot (a bare --sync writes nothing).
+		if (planFaceDoor({ verb: 'sync', tg: tg.flag, wa: wa.flag })) addFaceDoor();
 		runSkillsMirror();
 		applyDshPathSugar();
 		applyDshVersionSugar();
@@ -399,6 +414,9 @@ if (command === 'dsh') {
 		applyDshVersionSugar();
 		if (withZai) addZaiProvider();
 		if (withOv) runOvPlugin();
+		// ADR-0129 D3: the one-shot verb writes the desk row unconditionally —
+		// this is what makes the skills' `dsi dsh --blueprints` advice true.
+		addFaceDoor();
 		runSkillsMirror();
 		const report = ensureBlueprints({ templateRoot: path.resolve(dsiTemplatePath(), '..'), webVersion: process.env.DSH_WEB_VERSION ?? dshWebVersion() });
 		if (report.ok) {
@@ -768,6 +786,27 @@ function addZaiProvider() {
 	}
 	for (const entry of result.added) console.log(`dsi zai: added ${entry}`);
 	console.log(`dsi zai: ${target} updated — set ZAI_API_KEY in the harness env, then restart dsh web`);
+}
+
+/** Plant the shipped skills into the operator's skill mirror
+/** Write the desk's mcp-server-dsi row into the active profile's
+ *  cordis.patch.yml (bin/lib/face-door-patch.mjs, ADR-0129 D1/D2). An
+ *  existing row always wins. Exits 65 when the patch file exists but is
+ *  not a parseable patch array — the same fail-loud contract as --zai. */
+function addFaceDoor() {
+	const target = zaiPatchPath();
+	let result;
+	try {
+		result = addFaceDoorRow(target);
+	} catch (error) {
+		console.error(`dsi face-door: ${error?.message ?? error}`);
+		process.exit(65);
+	}
+	if (result.added.length === 0) {
+		console.log(`dsi face-door: ${target} already has mcp-server-dsi — nothing to do`);
+		return;
+	}
+	console.log(`dsi face-door: added mcp-server-dsi to ${target} — restart dsh web if it is already running`);
 }
 
 /** Plant the shipped skills into the operator's skill mirror

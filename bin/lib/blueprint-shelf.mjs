@@ -48,9 +48,10 @@ import { profileHasBundle } from './ov-plugin.mjs';
 /** @typedef {{ mirrored: string[], linked: string[], copied: string[], kept: KeptEntry[], missing: MissingSkill[], failed: SealFailure[] }} SealReport */
 /** @typedef {{ name: string, dir: string, path: string }} InstallPlan */
 /** @typedef {{ name: string, from: string }} Mount */
-/** @typedef {{ installs: InstallPlan[], foreign: Mount[], already: Mount[] }} InstallPlans */
+/** ADR-0129 D4: a foreign dependency that is also NOT in dsh.profile.bundles — nothing it ships is mounted (subset of `foreign`) */
+/** @typedef {{ installs: InstallPlan[], foreign: Mount[], unmounted: Mount[], already: Mount[] }} InstallPlans */
 /** @typedef {{ name: string, exit: number | null }} InstallFailure */
-/** @typedef {{ ok: boolean, seal: SealReport | null, installs: string[], failed: InstallFailure[], foreign: Mount[], already: Mount[], error: string | null }} EnsureReport */
+/** @typedef {{ ok: boolean, seal: SealReport | null, installs: string[], failed: InstallFailure[], foreign: Mount[], unmounted: Mount[], already: Mount[], error: string | null }} EnsureReport */
 /** @typedef {{ ok: boolean, missing: string[], advisoryMissing: string[] }} VerifyVerdict */
 /** @typedef {VerifyVerdict & { unreachable: string | null, presets: string[], authRejected: boolean }} ReadinessVerdict */
 
@@ -193,8 +194,11 @@ export function planSeal(manifest, { agentsDir, sealedRoot, packageRoot, exists 
  * Plan the installs. A profile that never existed installs every bundle. A
  * profile that carries the dependency installs nothing when it mounts the
  * bundle from this package's own bundles folder; from anywhere else it is
- * left alone and named in `foreign` (D6).
- * @param {BlueprintManifest} manifest
+* left alone and named in `foreign` (D6).
+ * ADR-0129 D4: a foreign dependency that is also absent from dsh.profile.bundles
+ * mounts nothing it ships — the Face MCP row included — and is named in
+ * `unmounted` so the launcher can say what the skip costs. Reporting only.
+* @param {BlueprintManifest} manifest
  * @param {Record<string, unknown> | { unparseable: string } | null} profileManifest
  * @param {{ bundlesDir?: string }} [opts]
  * @returns {InstallPlans}
@@ -202,7 +206,7 @@ export function planSeal(manifest, { agentsDir, sealedRoot, packageRoot, exists 
 export function planInstalls(manifest, profileManifest, { bundlesDir = join(homedir(), '.dsi', 'bundles') } = {}) {
 	/** @type {InstallPlans} */
 	/** @type {InstallPlans} */
-	const plan = { installs: [], foreign: [], already: [] };
+	const plan = { installs: [], foreign: [], unmounted: [], already: [] };
 	const rawDeps = profileManifest !== null && 'dependencies' in profileManifest && isRecord(profileManifest.dependencies) ? profileManifest.dependencies : {};
 	const deps = /** @type {Record<string, string>} */ (rawDeps);
 	for (const bundle of manifest.bundles) {
@@ -214,6 +218,7 @@ export function planInstalls(manifest, profileManifest, { bundlesDir = join(home
 		const ours = spec === `link:${join(bundlesDir, bundle.dir)}` || spec === join(bundlesDir, bundle.dir);
 		if (!ours) {
 			plan.foreign.push({ name: bundle.name, from: spec }); // a working mount is never re-pointed
+			if (!profileHasBundle(profileManifest, bundle.name)) plan.unmounted.push({ name: bundle.name, from: spec }); // ADR-0129 D4: not mounted at all — its rows and presets are absent
 		} else if (profileHasBundle(profileManifest, bundle.name)) {
 			plan.already.push({ name: bundle.name, from: spec });
 		} else {
@@ -345,7 +350,7 @@ export function ensureBlueprints({
 }) {
 	const say = (/** @type {string} */ line) => log(`dsi dsh: ${line}`);
 	/** @type {EnsureReport} */
-	const report = { ok: false, seal: null, installs: [], failed: [], foreign: [], already: [], error: null };
+	const report = { ok: false, seal: null, installs: [], failed: [], foreign: [], unmounted: [], already: [], error: null };
 	const read = readBlueprints(templateRoot);
 	if (!read.ok) {
 		report.error = read.error;
@@ -370,8 +375,16 @@ export function ensureBlueprints({
 	}
 	const installs = planInstalls(manifest, profileManifest, { bundlesDir: join(home, '.dsi', 'bundles') });
 	report.foreign = installs.foreign;
+	report.unmounted = installs.unmounted;
 	report.already = installs.already;
 	for (const entry of installs.already) say(`blueprint bundle ${entry.name} already mounted in the ${profile} profile (${entry.from}) — nothing to install`);
+	// ADR-0129 D4: the skip still costs something — say what, at warn level, but
+	// never touch the mount (ADR-0111 D6: a working mount is never re-pointed).
+	for (const entry of installs.foreign) warn(`dsi dsh: blueprint bundle ${entry.name} is mounted in the ${profile} profile from ${entry.from} — left alone (ADR-0111 D6)`);
+	for (const entry of installs.unmounted) {
+		const required = manifest.bundles.find((bundle) => bundle.name === entry.name)?.required?.join(', ') ?? 'none declared';
+		warn(`dsi dsh: blueprint bundle ${entry.name} (${entry.from}) is a dependency of the ${profile} profile but NOT in dsh.profile.bundles — nothing it ships is mounted: its rows (mcp-server-dsi) and current presets (${required}) are absent from this profile`);
+	}
 	for (const entry of installs.foreign) say(`blueprint bundle ${entry.name} is mounted in the ${profile} profile from ${entry.from} — left alone`);
 	for (const install of installs.installs) {
 		const source = join(templateRoot, install.dir);

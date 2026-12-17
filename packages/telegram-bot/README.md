@@ -59,6 +59,8 @@ On start it prints one line: `[telegram-bot] bridging Telegram → <DSI_URL> (�
 
 On start the bot declares this command list to Telegram (setMyCommands), so the client's `/` menu matches this table after the first boot (ADR-0092 D1).
 
+`/start` (Telegram's Start button) and `/help` answer a greeting listing the same commands; neither is a menu row (ADR-0130).
+
 ### 5. Install the bot (outside a checkout)
 
 The bot is its own npm package (ADR-0093) — it does **not** come with `@deepseek-insight/dsi`. Install it on its own, then drive it with the same command the skill uses:
