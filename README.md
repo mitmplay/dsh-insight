@@ -310,17 +310,17 @@ DSI-2 opens on `:5274`, reads DSI-1's login token automatically from `~/.dsi/set
 
 ### Setup 4: DSH in an OrbStack VM, DSI and WhatsApp on your Mac
 
-Run agents safely inside a Linux VM (or test a new DSH release candidate like `0.3.0-rc.1`) while keeping the DSI desk, desktop Chrome `/pair` QR screen, and WhatsApp credentials on your Mac. OrbStack automatically forwards the VM's port `3080` to your Mac's `127.0.0.1:3080`.
+Run agents safely inside a Linux VM (or test a new DSH release candidate like `0.3.0-rc.4`) while keeping the DSI desk, desktop Chrome `/pair` QR screen, and WhatsApp credentials on your Mac. OrbStack automatically forwards the VM's port `3080` to your Mac's `127.0.0.1:3080`.
 
 **Step 1 — Inside the VM (once, only needed if you use `--tg` or `--wa`):** install the sealed bot blueprints into the VM's `~/.dsh`:
 ```bash
-DSH_VERSION=0.3.0-rc.1 npx -y @deepseek-insight/dsi@latest dsh --blueprints
+DSH_VERSION=0.3.0-rc.4 npx -y @deepseek-insight/dsi@latest dsh --blueprints
 ```
 *(Drop `DSH_VERSION=...` to use DSI's default pinned Harness version; add `--zai` here if the VM Harness needs the Z.AI provider.)*
 
 **Step 2 — Inside the VM:** start DSH with `DSI_UI` pointing at your Mac DSI desk (so `/dsi-whatsapp` and `/dsi-telegram` talk to your Mac over `/api/mcp`) and copy the printed `http://127.0.0.1:3080/?token=<TOK>` URL (or just `<TOK>`):
 ```bash
-DSI_UI=http://host.internal:5274 npx @deepseek-ai/dsh@0.3.0-rc.1 web
+DSI_UI=http://host.internal:5274 npx @deepseek-ai/dsh@0.3.0-rc.4 web
 ```
 *(Use `http://host.internal:5174` if you omit `DSI_SLOT=2` on your Mac, or `5275`/`5175` when running `dsi web --dev`.)*
 
@@ -412,7 +412,7 @@ A floor started through `dsi` automatically passes its own addresses (`DSI_UI`, 
 | `DSH_PORT` | `3180` | Loopback Harness port (`127.0.0.1:<n>`). Moves the spawned Harness on `dsh --sync`, or sets the target port on `dsi web` (CLI `--port` wins) |
 | `DSH_BASE_URL` | *(from `DSH_PORT`)* | Full `http://` or `https://` URL for a Harness on another host (e.g. `http://host.internal:3180`). Beats `DSH_PORT` and `DSI_SLOT`; CLI `--dsh-url` wins |
 | `DSI_AUTH_TOKEN` | *(from `~/.dsi/settings.yaml`)* | In-memory Harness launch token for one DSI run — never writes to `~/.dsi/settings.yaml` (CLI `--token` wins) |
-| `DSH_VERSION` | *(pinned in `package.json`)* | Run a specific `@deepseek-ai/dsh` npm version on `dsh --sync` or `dsh --blueprints` (e.g. `0.3.0-rc.1`) |
+| `DSH_VERSION` | *(pinned in `package.json`)* | Run a specific `@deepseek-ai/dsh` npm version on `dsh --sync` or `dsh --blueprints` (e.g. `0.3.0-rc.4`) |
 | `GLASS_PORT` | `9515` | Port for the local Glass browser MCP helper |
 | `GLASS_BRAIN_URL` | `http://127.0.0.1:<GLASS_PORT>/sse` | Full URL when the Glass helper lives on another machine (e.g. `http://host.internal:9515/sse`) |
 | `GLASS_CHASSIS_URL` | *(unset = this machine)* | Host companion URL where Shift+Click opens a visible browser window when DSI runs on a headless VM |
