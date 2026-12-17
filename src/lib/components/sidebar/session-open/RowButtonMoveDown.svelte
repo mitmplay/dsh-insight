@@ -30,7 +30,7 @@
 {#if can}
 	<button
 		type="button"
-		class="row-btn move"
+		class="row-btn move down"
 		data-testid="sidebar-panel-move-down"
 		aria-label={t(m.movePanelDown)}
 		title={t(m.movePanelDown)}

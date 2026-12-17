@@ -98,3 +98,93 @@ describe('chord-machine — arm / decay / dispatch (W5 5.1-T)', () => {
 		expect(hasAnyPreset({ agent: {}, glass: {}, sidebar: {} })).toBe(false);
 	});
 });
+
+/**
+ * Residual branch arms (coverage-raise lane): the code-first letter path,
+ * the non-letter key with no code, the un-armed keydown through chordKey
+ * itself, the editable-target nullish guards, and every logical arm of
+ * decideChordKeydown's isArm predicate.
+ */
+describe('chord-machine — residual branch arms', () => {
+	it('isEditableTarget: null / undefined / no-closest targets are never editable (L101 guards)', () => {
+		expect(isEditableTarget(null)).toBe(false);
+		expect(isEditableTarget(undefined)).toBe(false);
+		expect(isEditableTarget({})).toBe(false);
+		expect(isEditableTarget(42)).toBe(false);
+	});
+
+	it('chordKey on an UN-armed state passes any key through (L146)', () => {
+		expect(chordKey(IDLE_CHORD, key('1'), true, 1000, T)).toEqual({
+			state: IDLE_CHORD,
+			action: { type: 'none' }
+		});
+		expect(chordKey(IDLE_CHORD, key('b'), true, 1000, T).action).toEqual({ type: 'none' });
+	});
+
+	it('a non-letter key with no code disarms (the key regex false arm + both optional-chain null arms)', () => {
+		const r = chordKey(armed('s'), key('Shift'), true, 1200, T);
+		expect(r).toEqual({ state: IDLE_CHORD, action: { type: 'disarm' } });
+		// a code that is not Key<Letter> and not a digit → same disarm
+		expect(chordKey(armed('s'), key('Shift', { code: 'ShiftLeft' }), true, 1200, T).action).toEqual({
+			type: 'disarm'
+		});
+	});
+
+	it('letter lookup falls back to the physical code when e.key is not a single letter', () => {
+		// prefix s: KeyB → 'b' is in verbs → fires even though e.key is 'Shift'
+		expect(chordKey(armed('s'), key('Shift', { code: 'KeyB' }), true, 1200, T).action).toEqual({
+			type: 'verb',
+			verb: 'b',
+			prefix: 's'
+		});
+		// prefix t: KeyA is not in the terminal table → disarm
+		expect(chordKey(armed('t'), key('Shift', { code: 'KeyA' }), true, 1200, T).action).toEqual({
+			type: 'disarm'
+		});
+	});
+
+	it('terminal prefix WITHOUT a terminal table falls through to the plain verbs table (L165 false arm)', () => {
+		const noTerminal: ChordTables = { verbs: 'b', terminalPrefix: 't' };
+		expect(chordKey(armed('t'), key('b'), true, 1200, noTerminal).action).toEqual({
+			type: 'verb',
+			verb: 'b',
+			prefix: 't'
+		});
+		// and a letter outside verbs disarms
+		expect(chordKey(armed('t'), key('q'), true, 1200, noTerminal).action).toEqual({ type: 'disarm' });
+	});
+
+	it('digits under the terminal prefix are NOT lanes — the key falls to the letter path (digit null arm)', () => {
+		// '1' is not a letter → the "any other key" disarm
+		expect(chordKey(armed('t'), key('1', { code: 'Digit1' }), true, 1200, T).action).toEqual({
+			type: 'disarm'
+		});
+	});
+
+	it('decideChordKeydown: a clean arming keydown captures everywhere, also when arming is refused', () => {
+		const ok = decideChordKeydown(IDLE_CHORD, key('s', { altKey: true }), true, 1000, T);
+		expect(ok.preventDefault).toBe(true);
+		expect(ok.state).toEqual({ armed: true, since: 1000, prefix: 's' });
+		const refused = decideChordKeydown(IDLE_CHORD, key('t', { altKey: true }), false, 1000, T);
+		expect(refused.preventDefault).toBe(true); // still swallowed — it IS the arming key
+		expect(refused.state).toEqual(IDLE_CHORD);
+		expect(refused.action).toEqual({ type: 'none' });
+	});
+
+	it('decideChordKeydown: every modifier arm of isArm — no Alt / ctrl / meta all pass through', () => {
+		const noAlt = decideChordKeydown(IDLE_CHORD, key('s', { altKey: false }), true, 1000, T);
+		expect(noAlt.preventDefault).toBe(false);
+		const ctrl = decideChordKeydown(IDLE_CHORD, key('t', { altKey: true, ctrlKey: true }), true, 1000, T);
+		expect(ctrl.preventDefault).toBe(false);
+		expect(ctrl.state).toEqual(IDLE_CHORD);
+		const meta = decideChordKeydown(IDLE_CHORD, key('s', { altKey: true, metaKey: true }), true, 1000, T);
+		expect(meta.preventDefault).toBe(false);
+		expect(meta.action).toEqual({ type: 'none' });
+	});
+
+	it('decideChordKeydown: an arming-shaped KEYUP passes (type arm of the capture rule)', () => {
+		const ku = decideChordKeydown(IDLE_CHORD, key('s', { altKey: true, type: 'keyup' }), true, 1000, T);
+		expect(ku.preventDefault).toBe(false);
+		expect(ku.state).toEqual(IDLE_CHORD);
+	});
+});

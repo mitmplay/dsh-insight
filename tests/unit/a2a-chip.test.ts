@@ -188,6 +188,25 @@ describe('A2aChipStack — rendering the ledger honestly (Task 4.2-T)', () => {
 		expect(chips(target)).toHaveLength(0);
 		unmount(instance);
 	});
+
+	it('gone + timeout + replied render alone: tone classes per state, no overflow when under the cap', async () => {
+		const { target, instance } = await mountPanel({
+			a2aRows: [
+				row({ id: 'a2a-g1', state: 'gone' }),
+				row({ id: 'a2a-g2', state: 'replied' }),
+				row({ id: 'a2a-g3', state: 'timeout', toSession: 'session-untitled-xyz' })
+			]
+		});
+		const [gone, replied, timeout] = chips(target);
+		expect(gone.textContent).toContain('target gone');
+		expect(gone.querySelector('[data-testid="a2a-chip-button"]')?.className).toContain('tone-gone');
+		expect(replied.querySelector('[data-testid="a2a-chip-button"]')?.className).toContain('tone-replied');
+		expect(timeout.querySelector('[data-testid="a2a-chip-button"]')?.className).toContain('tone-timeout');
+		// Untitled target: the id prefix (session- stripped) names the chip.
+		expect(timeout.querySelector('[data-testid="a2a-chip-button"]')?.getAttribute('title')).toContain('untitled');
+		expect(target.querySelector('[data-testid="a2a-chip-overflow"]')).toBeNull();
+		unmount(instance);
+	});
 });
 
 describe('ConversationPanel — no new client timers (Task 4.2-T, BC-7)', () => {

@@ -840,11 +840,14 @@ test('17 · sidebar move up/down reorder the floor; edges hide their buttons', a
 	const rows = page.locator('[data-testid="sidebar-panel-row"], [data-testid="sidebar-session-current"]');
 
 	// Edge gating: first row has no up, last none down; the middle has both.
+	// Move chevrons rest hidden (2026-12-18): hover reveals them; count
+	// gating (0 at the edges) is DOM truth and holds either way.
 	await expect(rows.nth(0).getByTestId('sidebar-panel-move-up')).toHaveCount(0);
 	await expect(rows.nth(2).getByTestId('sidebar-panel-move-down')).toHaveCount(0);
 	await expect(rows.nth(1).getByTestId('sidebar-panel-move-up')).toHaveCount(1);
 
 	// Last row (stub) moves UP: [third, stub, second] on the floor.
+	await rows.nth(2).hover();
 	await rows.nth(2).getByTestId('sidebar-panel-move-up').click();
 	await expect(page.getByTestId('panel-column').nth(0)).toContainText(THIRD_TEXT);
 	await expect(page.getByTestId('panel-column').nth(1)).toContainText(STUB_USER_HELLO);
@@ -852,6 +855,7 @@ test('17 · sidebar move up/down reorder the floor; edges hide their buttons', a
 
 	// First row (third) moves DOWN: [stub, third, second] — and the ACTIVE
 	// panel (stub, selected in openThreePanels) is still selected, now first.
+	await rows.nth(0).hover();
 	await rows.nth(0).getByTestId('sidebar-panel-move-down').click();
 	await expect(page.getByTestId('panel-column').nth(0)).toContainText(STUB_USER_HELLO);
 	await expect(page.getByTestId('panel-column').nth(0)).toHaveClass(/selected/);
@@ -1289,6 +1293,10 @@ test('24 · a move reshuffle re-reveals the focused panel (move up/down)', async
 	// Move the FOCUSED panel one slot up (its sidebar row's chevron): the
 	// reshuffle lands it at the front, off-view LEFT. The follow must
 	// return to it — scrollLeft collapses back to the row start.
+	// Move chevrons rest hidden (2026-12-18) — hover the row to reveal.
+	await page
+		.locator(`[data-testid="sidebar-panel-pane"] [data-session-id="${STUB_SESSION_ID}"]`)
+		.hover();
 	await page
 		.locator(`[data-testid="sidebar-panel-pane"] [data-session-id="${STUB_SESSION_ID}"]`)
 		.getByTestId('sidebar-panel-move-up')

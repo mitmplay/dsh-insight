@@ -293,6 +293,10 @@ test('05 · lineage grammar for ALL child kinds: a move never strands the docume
 	// block (source + doc child) — the block leaps WHOLE, so the doc child
 	// travels WITH its source (the consolidated grammar: one block math
 	// for fork, sub-agent, and injected-doc children).
+	// Move chevrons rest hidden (2026-12-18) — hover the row to reveal.
+	await page
+		.locator('[data-testid="sidebar-panel-row"][data-session-id="e2e-blank-session-0002"]')
+		.hover();
 	await page
 		.locator('[data-testid="sidebar-panel-row"][data-session-id="e2e-blank-session-0002"]')
 		.getByTestId('sidebar-panel-move-down')

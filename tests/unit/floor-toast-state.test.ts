@@ -10,7 +10,8 @@ import {
 	disposeFloorToast,
 	floor,
 	resetFloorState,
-	showFloorToast
+	showFloorToast,
+	st
 } from '$lib/services/panels/floor-registry.svelte';
 
 describe('floor-registry toast lifecycle (ADR-0120)', () => {
@@ -79,6 +80,16 @@ describe('floor-registry toast lifecycle (ADR-0120)', () => {
 	it('resetFloorState clears toast and cancels pending timer', () => {
 		showFloorToast('c.md');
 		resetFloorState();
+		expect(floor.toast).toBeNull();
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it('a timer that fires after the state home was cleared directly (st.toast nulled) is a no-op', () => {
+		showFloorToast('d.md');
+		expect(vi.getTimerCount()).toBe(1);
+		// another writer on the state home (no dismiss call) — the pending timer is orphaned
+		st.toast = null;
+		expect(() => vi.advanceTimersByTime(FLOOR_TOAST_MS)).not.toThrow();
 		expect(floor.toast).toBeNull();
 		expect(vi.getTimerCount()).toBe(0);
 	});

@@ -115,6 +115,32 @@ describe('POST closetab', () => {
 		expect(spies.closeTab).toHaveBeenCalledWith(ID, 't1');
 	});
 
+	it.each([
+		['numeric tabId', { tabId: 3 }, 3],
+		['numeric-string tabId', { tabId: '3' }, '3']
+	])('%s is forwarded as the ordinal ref', async (_label, body, ref) => {
+		const res = await postJson(postClose, body);
+		expect(res.status).toBe(200);
+		expect(spies.closeTab).toHaveBeenCalledWith(ID, ref);
+	});
+
+	it('a NON-numeric string tabId falls through to the targetId grammar', async () => {
+		const ok = await postJson(postClose, { tabId: 'abc', targetId: 't1' });
+		expect(ok.status).toBe(200);
+		expect(spies.closeTab).toHaveBeenLastCalledWith(ID, 't1');
+
+		const bad = await postJson(postClose, { tabId: 'abc' });
+		expect(bad.status).toBe(400);
+		expect(await bad.json()).toEqual({ error: 'BAD_REQUEST' });
+	});
+
+	it('NO_SESSION refusal maps to 404 with the reason', async () => {
+		spies.closeTab.mockRejectedValueOnce(new BrowserRegistryRefusal('NO_SESSION', 'no session'));
+		const res = await postJson(postClose, { targetId: 't1' });
+		expect(res.status).toBe(404);
+		expect(await res.json()).toEqual({ error: 'NO_SESSION', reason: 'no session' });
+	});
+
 	it('NO_TARGET refusal maps to 404, other refusals to 409', async () => {
 		spies.closeTab.mockRejectedValueOnce(new BrowserRegistryRefusal('NO_TARGET', 'gone'));
 		expect((await postJson(postClose, { targetId: 't1' })).status).toBe(404);

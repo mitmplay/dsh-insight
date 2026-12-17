@@ -19,17 +19,29 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Production surface fallback (surface() with no injected fake): mocked so
+// the one test that exercises it never builds a real DSH connection.
+const dshConn = vi.hoisted(() => ({ getDshConnection: vi.fn() }));
+vi.mock('$lib/server/dsh-connection.js', () => ({
+	getDshConnection: dshConn.getDshConnection
+}));
+
 import {
 	__resetA2aDbCache,
 	A2A_DB_ENV,
 	getRow,
 	insertWaiting,
 	listWaiting,
+	settleRow,
 	type A2aInsertWaiting
 } from '$lib/server/a2a/db.js';
 import {
 	__resetWatcherForTests,
 	configureWatcher,
+	ensureStarted,
+	extractLatestAssistantText,
+	extractReplySpan,
 	isTicking,
 	registerWatch,
 	sweepOnBoot,
@@ -716,5 +728,228 @@ describe('a2a-watcher — SEQ lane (2026-08-25 fix)', () => {
 		expect(one?.replyText).not.toContain('Answer two');
 		expect(two?.replyText).toContain('Answer two');
 		expect(two?.replyText).not.toContain('Answer one');
+	});
+});
+
+// ── Branch arms (lane2 coverage pass) — the pure span helpers' null/skip
+//    paths and the tick() lanes the contract tests above never trip. ──
+
+describe('a2a-watcher — span helpers (null / skip arms)', () => {
+	const assistant = (seq: number, text: string, turn?: number) => ({
+		event: {
+			type: 'assistant/message',
+			seq,
+			time: seq * 10,
+			data: { step: 0, message: { content: [{ type: 'text', text }] }, ...(turn === undefined ? {} : { turn }) }
+		}
+	});
+	const user = (seq: number, text: string) => ({
+		event: { type: 'user/message', seq, time: seq * 10, data: { content: [{ type: 'text', text }] } }
+	});
+	const other = (seq: number, type: string) => ({ event: { type, seq, time: seq * 10, data: {} } });
+
+	it('extractLatestAssistantText skips non-assistant tails and empty text; null when nothing survives', () => {
+		const page = {
+			events: [other(1, 'approval/asked'), user(2, 'go'), assistant(3, ''), other(4, 'weird/thing')],
+			hasMore: false
+		};
+		expect(extractLatestAssistantText(page as never)).toBeNull();
+	});
+
+	it('extractLatestAssistantText: a reply without a numeric turn settles turn -1', () => {
+		const page = { events: [assistant(5, 'no turn here')], hasMore: false };
+		expect(extractLatestAssistantText(page as never)).toEqual({ text: 'no turn here', turn: -1 });
+	});
+
+	it('extractReplySpan: no anchor and no assistant text → null (never a whole-page guess)', () => {
+		const page = { events: [user(1, 'go'), other(2, 'weird/thing')], hasMore: false };
+		expect(extractReplySpan(page as never, 'a2a-none', null)).toBeNull();
+	});
+
+	it('extractReplySpan: watermark anchor + a turn-less assistant message → turn -1, anchorSeq = watermark', () => {
+		const page = { events: [user(1, 'go'), assistant(2, 'bare reply')], hasMore: false };
+		expect(extractReplySpan(page as never, 'a2a-bare', 1)).toEqual({
+			text: 'bare reply',
+			turn: -1,
+			anchorSeq: 1
+		});
+	});
+
+	it('promptAnchorSeq ignores prompts whose text did not survive mapping (empty user bubble)', () => {
+		// The only user bubble is EMPTY (text did not survive mapping): no prompt
+		// anchor → the register-time watermark (0) anchors the span instead.
+		const page = {
+			events: [user(1, ''), assistant(2, 'reply _a2a-empty;')],
+			hasMore: false
+		};
+		const span = extractReplySpan(page as never, 'a2a-empty', 0);
+		expect(span).toEqual({ text: 'reply _a2a-empty;', turn: -1, anchorSeq: 0 });
+		// …and with NO watermark either, the legacy newest-only fallback runs
+		expect(extractReplySpan(page as never, 'a2a-empty', null)).toEqual({
+			text: 'reply _a2a-empty;',
+			turn: -1,
+			anchorSeq: -1
+		});
+	});
+});
+
+describe('a2a-watcher — tick() branch arms', () => {
+	it('a tick is never re-entered: a second tick while the first is in flight returns at once', async () => {
+		let release!: () => void;
+		const parked = new Promise<void>((r) => {
+			release = r;
+		});
+		const fake: FakeDsh = {
+			listCalls: 0,
+			historyCalls: 0,
+			prompt: vi.fn(),
+			async listSessions() {
+				fake.listCalls++;
+				await parked;
+				return { items: [] };
+			},
+			async history() {
+				return historyPage('');
+			}
+		};
+		configureWatcher({ dsh: fake });
+		insertWaiting(waitingRow({ id: 'a2a-reent', toSession: 'session-x' }));
+		const first = tick();
+		await vi.waitFor(() => expect(fake.listCalls).toBe(1));
+		await tick(); // ticking === true → immediate return
+		expect(watcherStats().tickCount).toBe(1);
+		release();
+		await first;
+		expect(watcherStats().tickCount).toBe(1);
+		expect(getRow('a2a-reent')?.state).toBe('gone');
+	});
+
+	it('a tick that finds ZERO waiting rows stops an idle ticker', async () => {
+		const fake = fakeDsh({ items: [spineRow({ sessionId: 'session-a', turns: 1 })] });
+		configureWatcher({ dsh: fake, fastPollMs: 60_000 });
+		registerWatch(waitingRow({ id: 'a2a-idle', toSession: 'session-a', watermarkTurn: 0 }));
+		expect(isTicking()).toBe(true);
+		settleRow({ id: 'a2a-idle', state: 'cancelled' }); // settled out from under the ticker
+		await tick();
+		expect(isTicking()).toBe(false);
+		expect(fake.listCalls).toBe(0); // no LIST for an empty wait list
+	});
+
+	it('fast lane OFF (fastPollMs 0): the ticker never arms, and a live ticker is stopped by the reconfigure', () => {
+		configureWatcher({ fastPollMs: 0 });
+		registerWatch(waitingRow({ id: 'a2a-off1', toSession: 'session-a', watermarkTurn: 0 }));
+		expect(isTicking()).toBe(false);
+		configureWatcher({ fastPollMs: 100 }); // no timer alive yet → nothing re-arms
+		expect(isTicking()).toBe(false);
+		ensureStarted();
+		expect(isTicking()).toBe(true);
+		configureWatcher({ fastPollMs: 0 });
+		expect(isTicking()).toBe(false);
+	});
+
+	it('no injected surface → the production singleton (getDshConnection) answers the tick', async () => {
+		const listSessions = vi.fn(async () => ({ items: [] }));
+		dshConn.getDshConnection.mockReturnValue({ listSessions, history: vi.fn() });
+		insertWaiting(waitingRow({ id: 'a2a-prod', toSession: 'session-x' }));
+		await tick();
+		expect(dshConn.getDshConnection).toHaveBeenCalled();
+		expect(listSessions).toHaveBeenCalledOnce();
+		expect(getRow('a2a-prod')?.state).toBe('gone');
+	});
+
+	it('LEDGER lane: a history read that THROWS leaves the row waiting (never settle on a read error)', async () => {
+		const fake: FakeDsh = {
+			listCalls: 0,
+			historyCalls: 0,
+			prompt: vi.fn(),
+			async listSessions() {
+				return { items: [spineRow({ sessionId: 'session-a', turns: 1 })] };
+			},
+			async history() {
+				fake.historyCalls++;
+				throw new Error('history down');
+			}
+		};
+		configureWatcher({ dsh: fake });
+		insertWaiting(waitingRow({ id: 'a2a-herr', toSession: 'session-a', watermarkTurn: 0 }));
+		await tick();
+		expect(fake.historyCalls).toBe(1);
+		expect(getRow('a2a-herr')?.state).toBe('waiting');
+	});
+
+	it('LEDGER lane: turn completed but NO assistant text survived → replied_approx with an honest note', async () => {
+		const page = {
+			events: [
+				{ event: { type: 'user/message', seq: 1, time: 1, data: { content: [{ type: 'text', text: 'go' }] } } },
+				{ event: { type: 'assistant/message', seq: 2, time: 2, data: { step: 0, message: { content: [] } } } }
+			],
+			hasMore: false
+		};
+		const fake = fakeDsh({
+			items: [spineRow({ sessionId: 'session-a', turns: 1 })],
+			historyBySession: { 'session-a': page as never }
+		});
+		configureWatcher({ dsh: fake });
+		insertWaiting(waitingRow({ id: 'a2a-notext', toSession: 'session-a', watermarkTurn: 0 }));
+		await tick();
+		const row = getRow('a2a-notext');
+		expect(row?.state).toBe('replied_approx');
+		expect(row?.error).toBe('turn completed without assistant text');
+		expect(row?.replyText).toBeNull();
+	});
+
+	it('SEQ lane: a history read that THROWS keeps the row waiting', async () => {
+		const fake: FakeDsh = {
+			listCalls: 0,
+			historyCalls: 0,
+			prompt: vi.fn(),
+			async listSessions() {
+				return { items: [spineRow({ sessionId: 'session-a', turns: null, updatedAt: 1_000 })] };
+			},
+			async history() {
+				fake.historyCalls++;
+				throw new Error('history down');
+			}
+		};
+		configureWatcher({ dsh: fake, probeWindowMs: 0, quiescenceMs: 0 });
+		insertWaiting(
+			waitingRow({ id: 'a2a-sherr', toSession: 'session-a', watermarkTurn: -1, watermarkSeq: 39 })
+		);
+		await tick();
+		await tick();
+		expect(fake.historyCalls).toBe(2);
+		expect(getRow('a2a-sherr')?.state).toBe('waiting');
+	});
+
+	it('SEQ lane: an EMPTY tail page records tail -1 and settles nothing', async () => {
+		const fake = fakeDsh({
+			items: [spineRow({ sessionId: 'session-a', turns: null, updatedAt: 1_000 })],
+			historyBySession: { 'session-a': { events: [], hasMore: false } as never }
+		});
+		configureWatcher({ dsh: fake, probeWindowMs: 0, quiescenceMs: 0 });
+		insertWaiting(
+			waitingRow({ id: 'a2a-empty', toSession: 'session-a', watermarkTurn: -1, watermarkSeq: 39 })
+		);
+		await tick();
+		await tick();
+		expect(fake.historyCalls).toBe(2);
+		expect(getRow('a2a-empty')?.state).toBe('waiting');
+	});
+
+	it('SEQ lane with turns PRESENT (gate closed only because running): settles WITHOUT the degrade note', async () => {
+		const fake = fakeDsh({
+			// turns 3 > watermark -1 but running:true → LIST gate closed; seq watermark probes
+			items: [spineRow({ sessionId: 'session-a', turns: 3, running: true, updatedAt: 1_000 })],
+			historyBySession: { 'session-a': historyPage('seq with turns — _a2a_:a2a-turns;', 40) }
+		});
+		configureWatcher({ dsh: fake, probeWindowMs: 0, quiescenceMs: 0 });
+		insertWaiting(
+			waitingRow({ id: 'a2a-turns', toSession: 'session-a', watermarkTurn: -1, watermarkSeq: 39 })
+		);
+		await tick();
+		await tick();
+		const row = getRow('a2a-turns');
+		expect(row?.state).toBe('replied_exact');
+		expect(row?.error).toBeNull();
 	});
 });

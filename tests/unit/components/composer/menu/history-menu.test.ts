@@ -1,6 +1,7 @@
 import { mount, unmount, flushSync } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import HistoryMenu from '$lib/components/composer/menu/HistoryMenu.svelte';
+import { reactiveProps } from '../../../helpers/reactive-props.svelte.js';
 
 /** HistoryMenu unit home (Tasks.md 2.1-T): mounts the presentational
  *  listbox directly — no textarea, no controller — and asserts the DOM
@@ -102,5 +103,31 @@ describe('HistoryMenu', () => {
 		expect(h.container()?.getAttribute('tabindex')).toBe('-1');
 		expect(h.options().every((o) => !o.hasAttribute('tabindex'))).toBe(true);
 		unmount(h.comp);
+	});
+
+	it('keyboard-follow: an active row below the viewport scrolls the container (minimum movement)', () => {
+		const props = reactiveProps({ rows: ROWS, activeIndex: 0, onpick: vi.fn() });
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		const comp = mount(HistoryMenu, { target, props });
+		flushSync();
+		const container = target.querySelector<HTMLElement>('[data-testid="prompt-history"]')!;
+		const rows = Array.from(target.querySelectorAll<HTMLElement>('[role="option"]'));
+		// happy-dom has no layout: give the rows and the container a geometry
+		// where row 2 sits below the 100px viewport.
+		Object.defineProperty(container, 'clientHeight', { configurable: true, value: 100 });
+		Object.defineProperty(container, 'scrollTop', { configurable: true, writable: true, value: 0 });
+		rows.forEach((row, i) => {
+			Object.defineProperty(row, 'offsetTop', { configurable: true, value: i * 60 });
+			Object.defineProperty(row, 'offsetHeight', { configurable: true, value: 20 });
+		});
+		props.activeIndex = 2; // row 2: 120–140, below the 0–100 viewport
+		flushSync();
+		expect(container.scrollTop).toBe(40); // align the breached bottom edge
+		props.activeIndex = 0; // row 0 is fully visible at scrollTop 0 — the shared rule answers null
+		container.scrollTop = 0;
+		flushSync();
+		expect(container.scrollTop).toBe(0);
+		unmount(comp);
 	});
 });

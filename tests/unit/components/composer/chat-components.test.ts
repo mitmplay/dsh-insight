@@ -23,6 +23,7 @@ import RuntimeContextChip from '$lib/components/message/chips/RuntimeContextChip
 import ContextInjection from '$lib/components/message/chips/ContextInjectionChip.svelte';
 import ApprovalCard from '$lib/components/card/ApprovalCard.svelte';
 import QuestionCard from '$lib/components/card/QuestionCard.svelte';
+import QuestionHost from '../../fixtures/QuestionHost.svelte';
 import ModelSelector from '$lib/components/composer/sibling/ModelSelector.svelte';
 import ContextConsumption from '$lib/components/composer/sibling/ContextConsumption.svelte';
 import { contextWindowOf, CTX_WINDOW_OVERRIDES_KEY } from '$lib/utils/context-window';
@@ -1667,5 +1668,207 @@ describe('AssistantTurn — fork-here (The Fork-Here Button ADR, 2026-09-02)', (
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+/**
+ * QuestionCard — host-rule mirror + render arms the first pass left
+ * closed (lane4-components-b coverage mop, 2026-12-18). The validation
+ * arms a mouse can never reach from a fresh card (unknown option, two
+ * picks on a single-select) are reached the honest way: the `questions`
+ * prop is swapped under an init-time-captured draft (QuestionHost) — a
+ * re-delivered ask whose option list moved.
+ */
+describe('QuestionCard — host-rule mirror + render arms (coverage mop)', () => {
+	const q = (id: string, options: Array<{ label: string }>, extra: Record<string, unknown> = {}) => ({
+		id,
+		question: 'Q ' + id,
+		options,
+		...extra
+	});
+	const answersOf = () => {
+		const answers: Array<{ answers: Array<{ id: string; selected: string[]; custom?: string }> }> = [];
+		return {
+			answers,
+			onanswer: (a: { answers: Array<{ id: string; selected: string[]; custom?: string }> }) => answers.push(a)
+		};
+	};
+
+	function mountCard(props: Record<string, unknown> = {}) {
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		const { answers, onanswer } = answersOf();
+		const comp = mount(QuestionCard, {
+			target,
+			props: {
+				rpcId: 'rpc-mop',
+				questions: [q('q1', [{ label: 'a' }, { label: 'b' }])],
+				phase: 'waiting',
+				onanswer,
+				...props
+			} as never
+		});
+		return { target, answers, comp, cleanup: () => { unmount(comp); target.remove(); } };
+	}
+
+	function mountHosted(initial: ReturnType<typeof q>[]) {
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		const { answers, onanswer } = answersOf();
+		const host = mount(QuestionHost, { target, props: { questions: initial, phase: 'waiting', onanswer } as never });
+		flushSync();
+		return {
+			target,
+			answers,
+			host,
+			cleanup: () => { unmount(host); target.remove(); }
+		};
+	}
+
+	const option = (t: HTMLElement, label: string) =>
+		t.querySelector('[data-testid="question-option"][data-label="' + label + '"]') as HTMLButtonElement;
+	const checked = (el: HTMLElement) => el.getAttribute('data-checked') === 'true';
+
+	it('multi-select: clicking a selected option UNSELECTS it (the splice arm)', () => {
+		const h = mountCard({ questions: [q('q1', [{ label: 'a' }, { label: 'b' }], { multiSelect: true })] });
+		option(h.target, 'a').click();
+		flushSync();
+		expect(checked(option(h.target, 'a'))).toBe(true);
+		expect(option(h.target, 'a').querySelector('span')?.textContent).toBe('✓');
+		option(h.target, 'a').click();
+		flushSync();
+		expect(checked(option(h.target, 'a'))).toBe(false);
+		expect(option(h.target, 'a').querySelector('span')?.textContent).toBe('');
+		h.cleanup();
+	});
+
+	it('single-select: clicking the selected option again CLEARS it (the empty arm)', () => {
+		const h = mountCard();
+		option(h.target, 'a').click();
+		flushSync();
+		expect(checked(option(h.target, 'a'))).toBe(true);
+		option(h.target, 'a').click();
+		flushSync();
+		expect(checked(option(h.target, 'a'))).toBe(false);
+		h.cleanup();
+	});
+
+	it('a click delivered to a DISABLED option outside waiting changes nothing (the phase guard)', () => {
+		const h = mountCard({ phase: 'settled', outcome: 'answered', answers: [{ id: 'q1', selected: ['b'] }] });
+		const a = option(h.target, 'a');
+		expect(a.disabled).toBe(true);
+		// Dispatched directly — a disabled button never fires from a real click.
+		a.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		flushSync();
+		expect(checked(option(h.target, 'a'))).toBe(false);
+		expect(checked(option(h.target, 'b'))).toBe(true);
+		h.cleanup();
+	});
+
+	it('a question without options renders no option list (the ?? [] arm); an EMPTY options array too', () => {
+		const h = mountCard({ questions: [q('q1', undefined as never), q('q2', [])] });
+		expect(h.target.querySelector('[data-testid="question-options"]')).toBeNull();
+		expect(h.target.querySelectorAll('[data-testid="question-custom"]')).toHaveLength(2);
+		// A blank unanswered question is incomplete, never invalid.
+		expect(h.target.querySelector('[data-testid="question-invalid"]')).toBeNull();
+		h.cleanup();
+	});
+
+	it('unknown option selected: a swapped option list under a drafted pick is invalid + hinted', () => {
+		const h = mountHosted([q('q1', [{ label: 'a' }, { label: 'b' }])]);
+		option(h.target, 'a').click();
+		flushSync();
+		expect(checked(option(h.target, 'a'))).toBe(true);
+		h.host.setQuestions([q('q1', [{ label: 'c' }, { label: 'd' }])]);
+		flushSync();
+		expect(h.target.querySelector('[data-testid="question-invalid"]')?.textContent).toContain(
+			'unknown option selected'
+		);
+		expect(h.target.querySelector('[data-testid="question-submit-hint"]')?.textContent).toContain('fix the marked answers');
+		expect((h.target.querySelector('[data-testid="question-submit"]') as HTMLButtonElement).disabled).toBe(true);
+		h.cleanup();
+	});
+
+	it('pick at most one option: two picks on a now-single-select question are invalid', () => {
+		const h = mountHosted([q('q1', [{ label: 'a' }, { label: 'b' }], { multiSelect: true })]);
+		option(h.target, 'a').click();
+		option(h.target, 'b').click();
+		flushSync();
+		expect(h.target.querySelector('[data-testid="question-invalid"]')).toBeNull();
+		h.host.setQuestions([q('q1', [{ label: 'a' }, { label: 'b' }])]);
+		flushSync();
+		expect(h.target.querySelector('[data-testid="question-invalid"]')?.textContent).toContain(
+			'pick at most one option'
+		);
+		h.cleanup();
+	});
+
+	it('submit without an onanswer handler is a no-op; an empty batch renders the generic (empty) card', async () => {
+		const h = mountCard({ onanswer: undefined, questions: [] });
+		expect(h.target.querySelector('[data-testid="question-questions"]')).toBeNull();
+		expect(h.target.querySelector('[data-testid="question-card-title"]')?.textContent).toContain('0');
+		(h.target.querySelector('[data-testid="question-submit"]') as HTMLButtonElement).click();
+		await settle();
+		expect(h.answers).toEqual([]);
+		h.cleanup();
+
+		// in-flight: the button reads Sending…, the hint says answering…, the input locks
+		const g = mountCard({ phase: 'in-flight' });
+		expect((g.target.querySelector('[data-testid="question-submit"]') as HTMLButtonElement).textContent?.trim()).toBe('Sending…');
+		expect(g.target.querySelector('[data-testid="question-submit-hint"]')?.textContent).toContain('answering');
+		expect((g.target.querySelector('[data-testid="question-custom"]') as HTMLInputElement).disabled).toBe(true);
+		g.cleanup();
+	});
+
+	it('settled without an outcome reads "sent"; every blank question hints so', () => {
+		const s = mountCard({ phase: 'settled', answers: [{ id: 'q1', selected: ['a'], custom: '  mine  ' }] });
+		expect(s.target.querySelector('[data-testid="question-settled"]')?.textContent).toContain('sent');
+		s.cleanup();
+		const b = mountCard();
+		expect(b.target.querySelector('[data-testid="question-submit-hint"]')?.textContent).toContain('every question needs an answer');
+		b.cleanup();
+	});
+
+	it('a claimed review with NO header and NO decline option renders one button; a click outside waiting is refused', async () => {
+		const single = {
+			id: 'plan-single',
+			question: 'Ship it?',
+			detail: '# Plan\n\nDo the thing',
+			options: [{ label: 'Approve', description: 'go' }],
+			intent: { kind: 'plan-review', approve: 'Approve' }
+		};
+		const ok = mountCard({ questions: [single] });
+		expect(ok.target.querySelector('[data-testid="plan-review-eyebrow"]')).toBeNull();
+		expect(ok.target.querySelector('[data-testid="plan-review-decline"]')).toBeNull();
+		(ok.target.querySelector('[data-testid="plan-review-approve"]') as HTMLButtonElement).click();
+		await settle();
+		expect(ok.answers).toEqual([{ answers: [{ id: 'plan-single', selected: ['Approve'] }] }]);
+		ok.cleanup();
+
+		const held = mountCard({ questions: [single], phase: 'in-flight' });
+		const approve = held.target.querySelector('[data-testid="plan-review-approve"]') as HTMLButtonElement;
+		expect(approve.disabled).toBe(true);
+		expect(held.target.textContent).toContain('Sending…');
+		approve.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		await settle();
+		expect(held.answers).toEqual([]);
+		held.cleanup();
+	});
+
+	it('custom + selected on a single-select is the either/or refusal; custom alone ships TRIMMED', async () => {
+		const h = mountCard();
+		option(h.target, 'a').click();
+		const custom = h.target.querySelector('[data-testid="question-custom"]') as HTMLInputElement;
+		custom.value = '  because  ';
+		custom.dispatchEvent(new Event('input', { bubbles: true }));
+		flushSync();
+		expect(h.target.querySelector('[data-testid="question-invalid"]')?.textContent).toContain('either an option');
+		option(h.target, 'a').click(); // clear the pick → custom alone is valid
+		flushSync();
+		expect((h.target.querySelector('[data-testid="question-submit"]') as HTMLButtonElement).disabled).toBe(false);
+		(h.target.querySelector('[data-testid="question-submit"]') as HTMLButtonElement).click();
+		await settle();
+		expect(h.answers).toEqual([{ answers: [{ id: 'q1', selected: [], custom: 'because' }] }]);
+		h.cleanup();
 	});
 });

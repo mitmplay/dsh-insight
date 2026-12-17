@@ -1,5 +1,8 @@
 # RELEASE — @deepseek-insight/container-base
 
+## 0.3.6
+
+Bumped from 0.3.5 - test-only PATCH (ADR-0064 D3): coverage additions in `tests/components/playground-page-coverage.test.ts`, `tests/components/sidebar-container-floor.test.ts`, `tests/interaction/chord-machine.test.ts` and `tests/storage/auto-profile.test.ts`. No source or API change; the root's `^0.3.4` range already covers it. Constant `CONTAINER_BASE_VERSION` bumped in step with the manifest (the 0.3.3 lesson). Publish stays OPERATOR-gated.
 ## 0.3.5
 
 Bumped from 0.3.4 - test-only PATCH (ADR-0064 D3): `tests/components/panels-zoom-teardown-guards.test.ts` (`454349d9`) covers the `PanelsZoom` teardown guards — Svelte 5 nulls `bind:this` on unmount, so a deferred rAF delivered after teardown now has a test. No source or API change; the root's `^0.3.4` range already covers it. Constant `CONTAINER_BASE_VERSION` bumped in step with the manifest (the 0.3.3 lesson). Publish stays OPERATOR-gated.

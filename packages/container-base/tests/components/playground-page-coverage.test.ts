@@ -2,6 +2,14 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import PlaygroundPage from '../../playground/src/routes/+page.svelte';
 
+// The page's two CanvasCopyButtons resolve html-to-image lazily on click;
+// only the residual-arm suite below ever clicks one. A working peer mock
+// keeps that click on the happy path (no rasterizer under happy-dom).
+vi.mock('html-to-image', () => ({
+	toBlob: vi.fn(async () => new Blob(['png'], { type: 'image/png' })),
+	toCanvas: vi.fn()
+}));
+
 /**
  * Coverage matrix for the playground route (+page.svelte): every
  * script-side conditional (revive arms, boot-script handoff, drag and
@@ -45,6 +53,7 @@ afterEach(() => {
 	delete (window as { __BOOT_PREFS?: unknown }).__BOOT_PREFS;
 	document.cookie = 'pg-locale=; path=/; max-age=0';
 	delete document.documentElement.dataset.theme;
+	vi.unstubAllGlobals();
 });
 
 function trayEl(id: string): HTMLElement | null {
@@ -614,5 +623,79 @@ describe('playground page — sidebar settle without movement (no-live arm)', ()
 		expect(badge?.textContent).toContain('600');
 		const sidebar = JSON.parse(localStorage.getItem('pg-sidebar') ?? '{}') as { width?: number };
 		expect(sidebar.width).toBe(600);
+	});
+});
+
+/**
+ * Residual arms (coverage-raise lane): the zero-delta sidebar mousemove
+ * (width === snapshot → no live badge), the pane's onactivate → select
+ * closure, and the pane copy button's `container={paneBodies[pane.id]}`
+ * getter (a prop getter — evaluated only when the button is clicked).
+ */
+describe('playground page — residual arms (zero-delta drag, pane activate, pane copy)', () => {
+	function selected(): string | null | undefined {
+		return (JSON.parse(localStorage.getItem('pg-panels') ?? '{}') as { selectedPanelId?: string | null })
+			.selectedPanelId;
+	}
+
+	it('a zero-delta sidebar mousemove while dragging does NOT raise the live badge (L343 else arm)', () => {
+		const root = mountPage();
+		const gutter = q('[data-testid="sidebar-gutter"]');
+		gutter.dispatchEvent(winMouseEvent(200, 'mousedown'));
+		flushSync();
+		// same clientX → onResize runs with width === snapshot → the else arm
+		window.dispatchEvent(winMouseEvent(200, 'mousemove'));
+		flushSync();
+		expect(root.querySelector('[data-testid="pg-sidebar-width-badge"]')).toBeNull();
+		window.dispatchEvent(winMouseEvent(200, 'mouseup'));
+		flushSync();
+		expect(JSON.parse(localStorage.getItem('pg-sidebar') ?? '{}')).toEqual({
+			width: 260,
+			collapsed: false
+		});
+	});
+
+	it('pointerdown and focusin inside a pane column fire onactivate → select persists (L618)', () => {
+		mountPage();
+		clickItem('pg-tray-resting-scheduler'); // promote AND select scheduler
+		expect(selected()).toBe('scheduler');
+		q('[data-panel-id="notes"]').dispatchEvent(new Event('pointerdown', { bubbles: true }));
+		flushSync();
+		expect(selected()).toBe('notes');
+		clickItem('pg-tray-upstairs-scheduler');
+		expect(selected()).toBe('scheduler');
+		q('[data-panel-id="notes"]').dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+		flushSync();
+		expect(selected()).toBe('notes');
+		expect(trayEl('pg-tray-upstairs-notes')?.getAttribute('aria-current')).toBe('true');
+	});
+
+	it('the pane header copy button photographs the bound pane body (L626 container getter)', async () => {
+		const write = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, 'clipboard', { value: { write }, configurable: true });
+		vi.stubGlobal(
+			'ClipboardItem',
+			class {
+				items: Record<string, Blob>;
+				constructor(items: Record<string, Blob>) {
+					this.items = items;
+				}
+			}
+		);
+		mountPage();
+		const pane = q('[data-panel-id="notes"]');
+		const body = pane.querySelector<HTMLElement>('.pane-body')!;
+		expect(body.textContent).toContain('A demo pane riding the base floor.');
+		const copy = pane.querySelector<HTMLButtonElement>('[data-testid="canvas-copy-button"]')!;
+		copy.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		await vi.waitFor(() => {
+			expect(write).toHaveBeenCalledTimes(1);
+		});
+		// visible mode: the bound pane body is the capture target
+		const items = write.mock.calls[0][0] as { items: Record<string, Blob> }[];
+		expect(Object.keys(items[0].items)).toEqual(['image/png']);
+		await vi.waitFor(() => {
+			expect(copy.querySelector('svg[stroke="var(--color-status-pass)"]')).not.toBeNull();
+		});
 	});
 });

@@ -155,4 +155,17 @@ describe('SidebarContainer — optional snippets and consumer props', () => {
 		expect(() => gutter.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))).not.toThrow();
 		expect(q(root, 'sidebar')).toBeTruthy(); // nothing tore down
 	});
+
+	it('width={null} from a JS caller takes the compiler nullish fallback (L85 `width ?? ""`) — no px width, geometry intact', () => {
+		// The ONLY way into the `?? ''` arm Svelte emits for `width: {width}px`:
+		// a caller passing an explicit null (the destructuring default only
+		// catches undefined). The wrapper still renders; the browser drops
+		// the invalid "px" value.
+		const root = mountShell({ width: null, children: textSnippet('BODY') });
+		const wrap = q(root, 'sidebar-wrap');
+		expect(wrap).toBeTruthy();
+		expect(wrap.style.width).toBe('');
+		expect(q(root, 'sidebar').textContent).toContain('BODY');
+		expect(q(root, 'sidebar-gutter')).toBeTruthy();
+	});
 });

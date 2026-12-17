@@ -46,4 +46,40 @@ describe('buildVoiceMap', () => {
     const map = buildVoiceMap('/nonexistent-voice-dir');
     expect(map).toEqual({});
   });
+
+  it('a skill WITHOUT a .dsi-voice dir is skipped entirely', () => {
+    const d = seeded({ 'shelf-voice': { en: { name: 'v', description: 'voiced' } } });
+    mkdirSync(join(d, 'shelf-silent'), { recursive: true });
+    const map = buildVoiceMap(d);
+    expect(map['shelf-silent']).toBeUndefined();
+    expect(Object.keys(map)).toEqual(['shelf-voice']);
+  });
+
+  it('a missing whenToUse defaults to an empty string; an absent locale file is skipped', () => {
+    const d = seeded({ 'shelf-min': { en: { name: 'm', description: 'minimal' } } });
+    const map = buildVoiceMap(d);
+    expect(map['shelf-min'].en).toEqual({ name: 'm', description: 'minimal', whenToUse: '' });
+    expect(map['shelf-min'].zh).toBeUndefined();
+  });
+
+  it('a sidecar whose name/description are not strings is skipped (not fatal, not partial)', () => {
+    const d = seeded({
+      'shelf-bad': {
+        en: { name: 42, description: 'numbered' },
+        zh: { name: 'ok', description: 'fine' }
+      }
+    });
+    const map = buildVoiceMap(d);
+    expect(map['shelf-bad'].en).toBeUndefined();
+    expect(map['shelf-bad'].zh.name).toBe('ok');
+  });
+
+  it('a non-object JSON sidecar (null / array) is skipped', () => {
+    const d = seeded({});
+    mkdirSync(join(d, 'shelf-null', '.dsi-voice'), { recursive: true });
+    writeFileSync(join(d, 'shelf-null', '.dsi-voice', 'en.json'), 'null');
+    writeFileSync(join(d, 'shelf-null', '.dsi-voice', 'id.json'), '[]');
+    const map = buildVoiceMap(d);
+    expect(map['shelf-null']).toBeUndefined();
+  });
 });

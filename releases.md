@@ -1,3 +1,23 @@
+## 0.22.1
+
+Bumped from 0.22.0 — the panel-row move chevrons leave the flow; the Desk Door; test-coverage additions.
+
+### Features
+- Sidebar panel rows — move chevrons as a stacked overlay (`e7c25983`, `3edc994e`, `bbf02c30`, `be59f5de`) — the up/down chevrons no longer sit in the row's flex cluster: they are a vertical stack in the close button's own column (Up above the X, Down below it), revealed on row hover/focus, each cell keeping its seat when edge gating leaves one. The X never moves and the `bot` Birth Mark pill (`BirthDoorBadge`, ADR-0104 D2) now renders on the panel row before the actions — the spine row's twin. Cells are ghost chips with a bold `--color-danger-github` border at rest, filled red on chip hover; calibrated to WCAG 1.4.11 3:1 on every row field in both themes (`status-fail` measured 2.50 light / 2.95 dark on selected+hover and was rejected). The stack is `pointer-events: none` so the X under it stays clickable. Pinned by the existing `tests/unit/components/sessions/sidebar-panel-list.test.ts`, `row-buttons.test.ts`, `sidebar-open-panels.test.ts` (159 tests); the e2e move-button clicks hover the row first (`tests/e2e/sidebar.spec.ts`, `panel-floor.spec.ts`, `loadinjected.spec.ts`).
+- Desk Door (ADR-0129, `c387772f`, `fd02f753`) — `--tg` / `--wa` and `--blueprints` write the `mcp-server-dsi` row into the active DSH profile; a foreign or unmounted mount names its cost instead of failing silently. The bare `- id:` patch that composed to nothing became an insert entry (RCA 2026-12-17).
+- dsi-task skill — Step 1 never resolves the dispatcher from `schedule_view` (it names the delivered-to session; verify by ledger, `c734634f`); Step 8 returns the flow to the dispatcher via `session_send_message` (`b31af7a3`).
+- `dsh.webVersion` pinned to `0.3.0-rc.4` (was `0.3.0-alpha.1`).
+
+### Bug fixes
+- Panel rows overflowed on bot rows — every column (status, 6.5rem chip, SCH/Bot pills, ~54px of always-laid-out actions) was `flex-shrink: 0`, so the tail painted outside the row. Fixed by taking the chevrons out of the flow and clamping the row (`overflow: clip` with a clip margin for the stack's bleed).
+
+### Test coverage
+- `9bbd012e` — raise the 25 weakest files to ≥ 90% on all metrics (20/25 reached). New and extended unit tests: `tests/unit/a2a-watcher.test.ts`, `a2a-chip.test.ts`, `browser-tab-element-routes.test.ts`, `code-programs.test.ts`, `floor-toast-state.test.ts`, `git-watch-fs-errors.test.ts`, `components/composer/chat-components.test.ts`, `components/composer/composer-gaps.test.ts`, `components/composer/menu/history-menu.test.ts`, `components/composer/sibling/model-selector.test.ts`, `components/conversation/conversation-panel-wiring-gaps.test.ts`, `components/message/assistant/inline-tool-calls-branches.test.ts`, `components/message/prompt/message-images.test.ts`, `components/panels/workspace-explorer-panel-branches.test.ts`, `workspace-file-panel-*.test.ts`, `components/common/buttons/canvas-copy-button-src-branches.test.ts`, `server/skills/voice.test.ts`.
+- Docs: ADR-0129 / ADR-0130 Accepted with completion notes; specs for The Desk Door and The Start Handshake.
+
+### Sub-packages
+- telegram-bot 0.11.0 → 0.12.0 — **stale**: the ADR-0130 Start Handshake (`/start` + `/help` greeting) merged after `telegram-bot-v0.11.0` and never reached npm. MINOR (feature). Pinned in root `package.json` `bots.telegram`; `--tg` installs/aligns it.
+- container-base 0.3.5 → 0.3.6 — test-only PATCH: coverage additions in four test files. The root's `^0.3.4` range already covers it.
 ## 0.22.0
 
 Bumped from 0.21.0 — The One-Line Blacklist: the read-fence bundle refuses `/etc/passwd` and nothing else (ADR-0128, Accepted; ADR-0127's whitelist kaput), plus the onboarding guide for spinning a second slot.

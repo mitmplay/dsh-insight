@@ -374,4 +374,75 @@ describe('expandDisplayValues — new_string/content expansion (D6)', () => {
 		expect(out).toContain('new_string: `line1\nline2\nline3`');
 		expect(program.includes('\n')).toBe(false); // wire untouched
 	});
+
+	it('D6 gates: empty / malformed-escape commands and empty new_string values stay verbatim', () => {
+		const emptyBt = 'await tools.bash({ command: `` });';
+		expect(expandDisplayValues(emptyBt)).toBe(emptyBt);
+		const badEsc = 'await tools.bash({ command: "bad \\z escape; more" });';
+		expect(expandDisplayValues(badEsc)).toBe(badEsc); // JSON.parse rejects \\z → undefined → verbatim
+		const emptyNs = 'await tools.edit({ file_path: "/f", new_string: "" });';
+		expect(expandDisplayValues(emptyNs)).toBe(emptyNs);
+		const emptyContent = 'await tools.write({ file_path: "/f", content: `` });';
+		expect(expandDisplayValues(emptyContent)).toBe(emptyContent);
+	});
+
+	it('&& splitting honors quotes, escapes and nesting; a leading dangling && gives up', () => {
+		// && inside a double-quoted segment is NOT a split point.
+		const quoted = expandDisplayValues('await tools.bash({ command: `echo "a && b" && c` });');
+		expect(quoted).toContain('echo "a && b" && \\');
+		// A backslash-escape inside a quote: the scanner skips the escaped
+		// char (the decoded \\b pair) and the quote stays open across &&.
+		const escaped = expandDisplayValues('await tools.bash({ command: "echo \\"a\\\\b\\" && c; ls" });');
+		expect(escaped).toContain('echo "a\\b" && \\');
+		// A decoded bare `\"` (from an escaped quote) leaves the quote unbalanced
+		// → the scanner cannot vouch → verbatim.
+		const consumed = 'await tools.bash({ command: `echo "a\\"b && c" && d` });';
+		expect(expandDisplayValues(consumed)).toBe(consumed);
+		// parentheses nest: && inside them is not top-level.
+		const nested = expandDisplayValues('await tools.bash({ command: `echo (a && b) && c` });');
+		expect(nested).toContain('echo (a && b) && \\');
+		const bracket = expandDisplayValues('await tools.bash({ command: `echo [a && b] && c; ls` });');
+		expect(bracket).toContain('echo [a && b] && \\');
+		// leading && → empty segment → scanner refuses → verbatim.
+		const leading = 'await tools.bash({ command: `&& a; b` });';
+		expect(expandDisplayValues(leading)).toBe(leading);
+		// a single-quoted segment.
+		const single = expandDisplayValues('await tools.bash({ command: `echo \'a && b\' && c` });');
+		expect(single).toContain("echo 'a && b' && \\");
+	});
+});
+
+/* ─── branch mop-up: splitter tails, decoders, dedupe, splice quote forms, scanner ─── */
+
+describe('code-programs — splitter/decoder edge arms', () => {
+	it('splitStatements: a trailing statement that already ends in ; is kept as-is', () => {
+		const code = 'await tools.bash({ command: "a;; b;" });';
+		const out = displayCode(code);
+		expect(out).toContain('\ta;');
+		expect(out).toContain('\tb;\n'); // tail ends with ; → not doubled
+		expect(out).not.toContain('b;;');
+	});
+
+	it('backtick code literals decode \\t and unknown escapes; duplicate targets dedupe', () => {
+		expect(codeArgTargets('await tools.mcp__x({ code: `a\\tb` });')).toEqual(['a\tb']);
+		expect(codeArgTargets('await tools.mcp__x({ code: `a\\qb` });')).toEqual(['aqb']); // unknown escape → the char itself
+		const dup = 'await tools.mcp__x({ code: "a(); b()" }); await tools.mcp__y({ code: `a(); b()` });';
+		expect(codeArgTargets(dup)).toEqual(['a(); b()']); // same decoded value twice → once
+	});
+
+	it('splicePrettified handles the double-quoted code form too', () => {
+		const program = 'await tools.mcp__x({ code: "a(); b()" });';
+		const out = splicePrettified(program, new Map([['a(); b()', 'a();\n  b();']]));
+		expect(out).toBe('await tools.mcp__x({ code: {\n\ta();\n\t  b();\n} });');
+	});
+
+	it('args scanner: whitespace after the paren, nested objects, and an unclosed object', () => {
+		const spaced = parseCodeProgram(rcArgs('await tools.read( { file_path: "/a/b/c.ts" } );'));
+		expect(spaced?.plan).toEqual([{ tool: 'read', arg: 'c.ts' }]);
+		const nested = parseCodeProgram(rcArgs('await tools.bash({ opts: { cmd: "inner" }, command: "outer" });'));
+		// nested braces do not close the args object; salientArg keys on the
+		// FIRST `cmd` match anywhere in the literal — the nested one.
+		expect(nested?.plan).toEqual([{ tool: 'bash', arg: 'inner' }]);
+		expect(parseCodeProgram(rcArgs('await tools.read({ file_path: "/a"'))?.plan).toEqual([]); // never closes → skipped
+	});
 });

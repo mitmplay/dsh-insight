@@ -114,3 +114,27 @@ describe('MessageImages', () => {
 		h.cleanup();
 	});
 });
+
+describe('MessageImages — remaining arms (coverage mop, 2026-12-18)', () => {
+	it('omitting refs entirely (the default []) renders nothing', () => {
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		const comp = mount(MessageImages, { target, props: { sessionId: 's1' } });
+		flushSync();
+		expect(target.querySelector('[data-testid="message-images"]')).toBeNull();
+		expect(fetchSpy).not.toHaveBeenCalled();
+		unmount(comp);
+		target.remove();
+	});
+
+	it('a failed read WITHOUT a name renders the failure card with no parenthesised name', async () => {
+		script = () => ({ status: 404, body: { ok: false } });
+		const h = mountGallery([ref('sha256:nameless')]);
+		await settle();
+		const card = h.target.querySelector('[data-testid="message-image-failed"]') as HTMLElement;
+		expect(card.textContent).toContain('Image unavailable');
+		expect(card.textContent).not.toContain('(');
+		h.cleanup();
+	});
+});
+

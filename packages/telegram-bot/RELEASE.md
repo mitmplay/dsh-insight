@@ -1,5 +1,10 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.12.0
+
+2026-12-18 — **The Start Handshake (ADR-0130, `d739ebc7`).** Publish is **operator-gated**. Bumped from 0.11.0 as MINOR (ADR-0093 D5: feature). **Stale-package bump**: this feature merged after `telegram-bot-v0.11.0` landed on npm, so the published 0.11.0 never carried it; lockstep with `@deepseek-insight/dsi` 0.22.1 (root `bots.telegram` pin = 0.12.0).
+
+- **`/start` and `/help` answer a greeting derived from `COMMANDS`** (`src/index.ts`) — the Telegram door's first reply is built from the command table, so help never drifts from the commands the bot actually answers. Pinned by the package's `tests/commands.test.ts`.
 ## 0.11.0
 
 2026-12-16 — **The Heard Voice Note on the Telegram door (ADR-0126 D3/D4/D5/D6, `b5d17295`, `0e2d69eb`) and the diagram pipeline re-pointed at chat-bridge (ADR-0125 D1/D3, `b0c5c812`).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi` 0.21.0 and `@deepseek-insight/chat-bridge` 0.9.0. Bumped from 0.10.0 as MINOR (ADR-0093 D5: features).

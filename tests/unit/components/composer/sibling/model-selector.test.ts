@@ -572,3 +572,180 @@ describe('ModelSelector — dead-click fix (2026-11-28)', () => {
 	});
 });
 
+
+/**
+ * Remaining arms (lane4-components-b coverage mop, 2026-12-18): the
+ * upward menu placement, the quiet background-refresh failure arms
+ * (HTTP + non-Error transport), the effort-carrying current selection
+ * (never matched by the effort-less option), a non-Error select
+ * rejection, the dismissal guard against a same-tick double dismiss,
+ * and the double-submit guard behind the disabled options.
+ */
+describe('ModelSelector — remaining arms (coverage mop)', () => {
+	const btn = (t: HTMLElement) => t.querySelector('[data-testid="model-selector-button"]') as HTMLButtonElement;
+
+	it('menuUp opens the listbox ABOVE the trigger (bottom-full placement)', async () => {
+		stubFetch(() => json(directory()));
+		const h = mountSelector({ menuUp: true });
+		await settle();
+		btn(h.target).click();
+		await settle();
+		const menu = h.target.querySelector('[data-testid="model-selector-menu"]') as HTMLElement;
+		expect(menu.className).toContain('bottom-full');
+		expect(menu.className).not.toContain('top-full');
+		h.cleanup();
+	});
+
+	it('a FAILED background refresh (HTTP) keeps the mounted list and stays quiet', async () => {
+		let n = 0;
+		const { calls } = stubFetch(() => (n++ === 0 ? json(directory()) : json({ ok: false, error: { message: 'catalog down' } }, 500)));
+		const h = mountSelector();
+		await settle();
+		btn(h.target).click();
+		await settle();
+		expect(h.target.querySelectorAll('[data-testid="model-option"]')).toHaveLength(2);
+		window.dispatchEvent(new Event('focus')); // background refresh → 500
+		await settle();
+		expect(calls).toHaveLength(2);
+		expect(h.target.querySelectorAll('[data-testid="model-option"]')).toHaveLength(2); // list stays mounted
+		expect(h.target.querySelector('[data-testid="model-selector-error"]')).toBeNull(); // quiet
+		expect(btn(h.target).textContent).toContain('openai / gpt-5');
+		h.cleanup();
+	});
+
+	it('a background refresh transport failure (non-Error) stays quiet with a stale directory; a FIRST-load one surfaces String(err)', async () => {
+		let n = 0;
+		stubFetch(() => {
+			n += 1;
+			if (n === 1) return json(directory());
+			return Promise.reject('wire fell over');
+		});
+		const h = mountSelector();
+		await settle();
+		window.dispatchEvent(new Event('focus'));
+		await settle();
+		expect(h.target.querySelector('[data-testid="model-selector-error"]')).toBeNull();
+		expect(btn(h.target).textContent).toContain('openai / gpt-5');
+		h.cleanup();
+
+		stubFetch(() => Promise.reject('first-load failure'));
+		const first = mountSelector();
+		await settle();
+		btn(first.target).click();
+		await settle();
+		expect(first.target.querySelector('[data-testid="model-selector-error"]')?.textContent).toContain(
+			'first-load failure'
+		);
+		first.cleanup();
+	});
+
+	it('an effort-carrying current selection is NOT matched by the effort-less option — the pick POSTs the plain pair', async () => {
+		const posts: string[] = [];
+		stubFetch((url, init) => {
+			if (init?.method === 'POST') {
+				posts.push(String(init.body));
+				return json({ ok: true, selected: { provider: 'openai', model: 'gpt-5' } });
+			}
+			return json(directory({ current: { provider: 'openai', model: 'gpt-5', reasoningEffort: 'high' } }));
+		});
+		const h = mountSelector();
+		await settle();
+		expect(btn(h.target).textContent).toContain('openai / gpt-5');
+		btn(h.target).click();
+		await settle();
+		// No option is the current one (the effort key differs) — none marked.
+		expect(h.target.querySelector('[data-testid="model-option-current"]')).toBeNull();
+		(h.target.querySelector('[data-testid="model-option"][data-model="gpt-5"]') as HTMLButtonElement).click();
+		await settle();
+		expect(posts).toHaveLength(1);
+		expect(JSON.parse(posts[0])).toEqual({ provider: 'openai', model: 'gpt-5' }); // no reasoningEffort key
+		expect(h.target.querySelector('[data-testid="model-selector-menu"]')).toBeNull();
+		h.cleanup();
+	});
+
+	it('a non-Error transport rejection on select surfaces String(err)', async () => {
+		stubFetch((url, init) => (init?.method === 'POST' ? Promise.reject('select wire dead') : json(directory())));
+		const h = mountSelector();
+		await settle();
+		btn(h.target).click();
+		await settle();
+		(h.target.querySelector('[data-testid="model-option"][data-model="gpt-4o"]') as HTMLButtonElement).click();
+		await settle();
+		expect(h.target.querySelector('[data-testid="model-selector-error"]')?.textContent).toContain('select wire dead');
+		h.cleanup();
+	});
+
+	it('a second outside pointerdown in the same tick is a no-op (the dismiss guard never double-fires)', async () => {
+		stubFetch(() => json(directory()));
+		const { target, cleanup } = mountSelector();
+		await settle();
+		btn(target).click();
+		await settle();
+		const stranger = document.createElement('button');
+		document.body.appendChild(stranger);
+		// Two outside presses before the action's update() uninstalls the listener.
+		stranger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+		stranger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+		await settle();
+		expect(target.querySelector('[data-testid="model-selector-menu"]')).toBeNull();
+		stranger.remove();
+		cleanup();
+	});
+
+	it('a click delivered to a LOCKED option during an in-flight pick never double-POSTs', async () => {
+		const posts: string[] = [];
+		let release!: (value: Response) => void;
+		stubFetch((url, init) => {
+			if (init?.method === 'POST') {
+				posts.push(String(init.body));
+				return new Promise<Response>((resolve) => {
+					release = resolve;
+				});
+			}
+			return json(directory());
+		});
+		const h = mountSelector();
+		await settle();
+		btn(h.target).click();
+		await settle();
+		const opt = h.target.querySelector('[data-testid="model-option"][data-model="gpt-4o"]') as HTMLButtonElement;
+		opt.click();
+		await settle();
+		expect(posts).toHaveLength(1);
+		// Dispatched directly past the disabled attribute — the guard must hold.
+		opt.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		await settle();
+		expect(posts).toHaveLength(1);
+		release(json({ ok: true, selected: { provider: 'openai', model: 'gpt-4o' } }));
+		await settle();
+		expect(h.target.querySelector('[data-testid="model-selector-menu"]')).toBeNull();
+		h.cleanup();
+	});
+});
+
+
+describe('ModelSelector — no current selection (coverage mop)', () => {
+	it('with a catalog but no current selection nothing is marked; a pick POSTs (the empty currentKey arm)', async () => {
+		const posts: string[] = [];
+		stubFetch((url, init) => {
+			if (init?.method === 'POST') {
+				posts.push(String(init.body));
+				return json({ ok: true, selected: { provider: 'openai', model: 'gpt-4o' } });
+			}
+			return json(directory({ current: null }));
+		});
+		const h = mountSelector();
+		await settle();
+		(h.target.querySelector('[data-testid="model-selector-button"]') as HTMLButtonElement).click();
+		await settle();
+		expect(h.target.querySelectorAll('[data-testid="model-option"]')).toHaveLength(2);
+		expect(h.target.querySelector('[data-testid="model-option-current"]')).toBeNull();
+		(h.target.querySelector('[data-testid="model-option"][data-model="gpt-4o"]') as HTMLButtonElement).click();
+		await settle();
+		expect(posts).toHaveLength(1);
+		expect(JSON.parse(posts[0])).toEqual({ provider: 'openai', model: 'gpt-4o' });
+		expect(h.target.querySelector('[data-testid="model-selector-menu"]')).toBeNull();
+		h.cleanup();
+	});
+});
+

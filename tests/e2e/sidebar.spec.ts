@@ -899,6 +899,8 @@ test('15 · lineage: adopt pins the child below its spawner — and the family b
 	]);
 	// The stranger moves DOWN: a root move swaps with the adjacent BLOCK
 	// as a unit — it leaps the whole family, children never re-parent.
+	// Move chevrons rest hidden (2026-12-18) — hover the row to reveal.
+	await panelRow(page, 'e2e-chat-session-0003').hover();
 	await panelRow(page, 'e2e-chat-session-0003').getByTestId('sidebar-panel-move-down').click();
 	expect(await panelGroupSessionIds(page)).toEqual([
 		STUB_SESSION_ID,
@@ -1241,5 +1243,4 @@ test('21 · about dialog: the circled-A trigger portals the box — title, credi
 	await expect(dialog).toHaveCount(0);
 	await expect(page.getByTestId('about-title')).toHaveCount(0);
 });
-
 

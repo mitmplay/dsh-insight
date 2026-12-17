@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { currentProfile, createPrefsStore } from '../../src/index';
 
 /**
@@ -26,6 +26,10 @@ function useUrl(search: string): void {
 beforeEach(() => {
 	localStorage.clear();
 	useUrl('/');
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
 });
 
 describe('auto-profile resolution (ADR-0065 R4 amendment)', () => {
@@ -58,6 +62,19 @@ describe('auto-profile resolution (ADR-0065 R4 amendment)', () => {
 		expect(currentProfile()).toBeNull();
 		store.save({ n: 3 });
 		expect(localStorage.getItem('auto-profile-probe')).not.toBeNull();
+	});
+
+	it('SSR: no location at all → null → the bare default-desk key (the typeof guard)', () => {
+		// The ONE resolver is SSR-safe: module code that runs where no
+		// window exists must answer null, never throw.
+		vi.stubGlobal('location', undefined);
+		try {
+			expect(typeof location).toBe('undefined');
+			expect(currentProfile()).toBeNull();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+		expect(currentProfile()).toBeNull(); // the happy-dom location is back
 	});
 
 	it('key(profile) reflects the URL too', () => {

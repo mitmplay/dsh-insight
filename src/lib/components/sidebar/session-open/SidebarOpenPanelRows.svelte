@@ -9,6 +9,7 @@
 	import RowButtonMoveDown from './RowButtonMoveDown.svelte';
 	import RowButtonMoveUp from './RowButtonMoveUp.svelte';
 	import WorkspaceRowItem from '../../sessions/WorkspaceRowItem.svelte';
+	import BirthDoorBadge from '../session-list/BirthDoorBadge.svelte';
 	import { isScheduledSession, refreshScheduleLedger } from '$lib/services/schedule-ledger.svelte';
 	import { subagentCountFor } from '$lib/services/panels/panel-rows';
 	import type { DsiSessionSummary } from '$lib/types';
@@ -153,16 +154,23 @@
 								<CornerDownRight size={9} aria-hidden="true" />spawned by {row.spawnerTitle}
 							</span>
 						{/if}
+						{#if row.panel.kind === 'conversation'}
+							<!-- The Birth Mark (ADR-0104 D2, operator 2026-12-18): the spine
+							     row's `bot` pill on the panel row too, BEFORE the actions — the
+							     move stack takes no flow, so it fits. Renders nothing when the
+							     session was not born through a bot door. -->
+							<BirthDoorBadge door={row.birthDoor} />
+						{/if}
 						<span class="row-actions">
 							<!-- Root-only controls (operator spec, 2026-08-28): the
 							     family HEAD owns fold and order — a sub-agent row
 							     (depth > 0, pinned under its open spawner) carries
 							     ONLY its close button. Orphans render depth 0 (their
 							     spawner left the floor) — they are their own root and
-							     keep the full set. -->
+							     keep the full set. In-flow: fold + close ONLY (the X
+							     never moves, operator 2026-12-18); the move chevrons
+							     live in the .move-stack below, out of flow. -->
 							{#if (row.depth ?? 0) === 0}
-								<RowButtonMoveUp can={canUp} onmove={() => onmove(row.panel.id, 'up')} />
-								<RowButtonMoveDown can={canDown} onmove={() => onmove(row.panel.id, 'down')} />
 								{#if hasKids}
 									<RowButtonFold
 										clusterCount={kidN}
@@ -176,6 +184,17 @@
 								onclose={() => onclose(row.panel.id)}
 							/>
 						</span>
+						{#if (row.depth ?? 0) === 0}
+							<!-- Move chevrons (operator 2026-12-18): a VERTICAL stack
+							     in the X's own column — Up ABOVE the X, Down BELOW
+							     it, bleeding past the row's top/bottom edges. Zero
+							     row footprint at rest AND on hover, so the X
+							     stays put and a Bot/SCH pill never overflows. -->
+							<span class="move-stack" data-testid="sidebar-panel-move-stack">
+								<RowButtonMoveUp can={canUp} onmove={() => onmove(row.panel.id, 'up')} />
+								<RowButtonMoveDown can={canDown} onmove={() => onmove(row.panel.id, 'down')} />
+							</span>
+						{/if}
 					</div>
 				{:else}
 					<!-- Ghost row (ADR D5): a spawned-session VIEW — no close, no
@@ -223,6 +242,11 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.125rem;
+		/* End-room for the .move-stack (2026-12-18): the list is the scroll
+		   container, so the FIRST row's Up and the LAST row's Down (which
+		   bleed 10px past their row) must land inside it — same 10px the
+		   stack's cells bleed, top and bottom. */
+		padding-block: 0.625rem;
 	}
 
 	/* Row base — the GROUP's tightened padding (0.25rem/0.375rem): the
@@ -236,6 +260,13 @@
 		gap: 0.3rem;
 		min-width: 0;
 		padding: 0.25rem 0.375rem;
+		/* Column clamp (2026-12-18): every fixed column (status, 6.5rem chip,
+		   SCH/Bot pills, actions) is flex-shrink 0 — on a narrow sidebar their
+		   sum can exceed the row, and without this the tail painted OUTSIDE
+		   the row box. clip (not hidden) + a 0.375rem margin lets the
+		   .move-stack bleed above/below the row while the sides stay clamped. */
+		overflow: clip;
+		overflow-clip-margin: 0.75rem;
 		border-radius: 0.3rem;
 		/* 11px (2026-11-06 coherence fix): the ghost rows below and every
 		   sessions-list row render 0.6875rem — the panel rows' 0.75rem
@@ -265,6 +296,8 @@
 
 	.row.panel-row {
 		cursor: pointer;
+		/* The .move-stack's containing block (it overlays the label tail). */
+		position: relative;
 	}
 
 	/* Paneled-session NAME + WORKSPACE CHIP (2026-08-27 operator
@@ -440,6 +473,97 @@
 		color: inherit;
 		cursor: pointer;
 		opacity: 0.6;
+	}
+
+	/* Move chevron STACK (operator 2026-12-18): absolute, out of flow,
+	   in the X's own column — the X's right edge sits 2px inside the
+	   row's padding (the action cluster's -0.25rem optical bleed), so
+	   right = 0.375rem - 0.25rem lines the 18px column up with it.
+	   Up ABOVE the X, Down BELOW it: the column is always the X's 18px
+	   plus a 14px cell at each end (46px), its cells at the ends, so
+	   the pair brackets the X and a lone edge-gated cell keeps its
+	   seat. The cells bleed 10px past the 26px row (overflow-clip-
+	   margin). Hidden at rest; the row's hover / focus-within reveals
+	   it. DOM stays (edge gating = count 0). */
+	.move-stack {
+		position: absolute;
+		right: 0.125rem;
+		width: 1.125rem;
+		min-height: calc(1.125rem + 1.75rem);
+		top: 50%;
+		transform: translateY(-50%);
+		display: none;
+		flex-direction: column;
+		align-items: center;
+		/* The column spans the X's own rows — its empty middle must not
+		   intercept the X's click (2026-12-18 bug): only the cells hit. */
+		pointer-events: none;
+	}
+
+	.move-stack :global(.row-btn) {
+		pointer-events: auto;
+	}
+
+	/* Each cell claims its OWN end with an auto margin (space-between
+	   would seat a lone edge-gated cell at the top — the first row's
+	   lone Down must sit BELOW the X, the last row's lone Up ABOVE it). */
+	.move-stack :global(.row-btn.up) {
+		margin-bottom: auto;
+	}
+
+	.move-stack :global(.row-btn.down) {
+		margin-top: auto;
+	}
+
+	.row.panel-row:hover .move-stack,
+	.row.panel-row:focus-within .move-stack {
+		display: flex;
+	}
+
+	/* Stacked in the X column: the hovered row paints over its neighbours
+	   so the bleeding cells are never covered. */
+	.row.panel-row:hover,
+	.row.panel-row:focus-within {
+		z-index: 1;
+	}
+
+	/* The cells are BORDERED chips, not bare glyphs (operator
+	   2026-12-18): at rest they are GHOSTS with a BOLD BRIGHT border —
+	   1.5px danger-github red, glyph in the same red, no fill — so the
+	   stack is spotted at a glance over any row field; hovering or
+	   focusing a chip FILLS it red (status-fail-ink glyph) so the one
+	   under the pointer pops. 18×14px: a real click target that still
+	   fits the X column.
+
+	   WCAG 1.4.11 (3:1, non-text) on every field the chips appear over
+	   (they show on row hover/focus, so hover + selected matter):
+	   light #cf222e — wash 5.36 / hover 4.25 / selected 3.77 /
+	   selected+hover 3.56; dark #ff8181 — 6.38 / 4.45 / 3.69 / 3.38.
+	   status-fail (#ef4444 / #f87171) FAILED here (2.50 light, 2.95
+	   dark on selected+hover) — calibrated 2026-12-18. Fills: white on
+	   #cf222e 5.36; #450a0a on #ff8181 6.69. */
+	.move-stack :global(.row-btn) {
+		width: 1.125rem;
+		height: 0.875rem;
+		border: 1.5px solid var(--color-danger-github, #cf222e);
+		border-radius: 0.25rem;
+		background: transparent;
+		color: var(--color-danger-github, #cf222e);
+		opacity: 1;
+	}
+
+	.move-stack :global(.row-btn:hover),
+	.move-stack :global(.row-btn:focus-visible) {
+		border-color: var(--color-danger-github, #cf222e);
+		background: var(--color-danger-github, #cf222e);
+		color: var(--color-status-fail-ink, #ffffff);
+		box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+	}
+
+	/* 10px glyph inside the 14px cell. */
+	.move-stack :global(svg) {
+		width: 10px;
+		height: 10px;
 	}
 
 	.row.panel-row:hover :global(.row-btn),
