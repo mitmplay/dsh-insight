@@ -1009,6 +1009,20 @@ describe('normalizePreset — the exported preset normalizer arms', () => {
 		});
 	});
 
+	it('ADR-0132 D1: a non-empty host `broken` is carried; absent, empty, null and junk leave the key OUT — the four existing keys unchanged', () => {
+		const base = { id: 'bot-ops', name: 'Ops', description: 'd', isDefault: false };
+		const four = { id: 'bot-ops', name: 'Ops', description: 'd', isDefault: false };
+		expect(normalizePreset({ ...base, broken: 'tool-dispatch (@local/dsh-tool-dispatch): could not load' })).toEqual({
+			...four,
+			broken: 'tool-dispatch (@local/dsh-tool-dispatch): could not load'
+		});
+		for (const broken of [undefined, '', null, 42, {}]) {
+			const row = normalizePreset({ ...base, broken });
+			expect(row).toEqual(four);
+			expect(Object.hasOwn(row, 'broken')).toBe(false);
+		}
+	});
+
 	it('a system-trust shipped id resolves the English overlay — the wire name is the unlocalized zh fallback', () => {
 		expect(
 			normalizePreset({

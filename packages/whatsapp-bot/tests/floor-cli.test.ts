@@ -124,7 +124,8 @@ describe('floor-cli — the WhatsApp face (ADR-0098 D8; ADR-0105 The Second Numb
 	});
 
 	it('USAGE is exactly the two-line string; the face belongs to whatsapp-bot (3.3-T)', () => {
-		expect(USAGE).toBe('usage: pnpm --dir packages/whatsapp-bot floor <status|on|off|pair|unpair> [--bot <name>] [--slot k]\nfloor pair --bot <name> [--allow <number>]… [--preset <name>]');
+		// ADR-0133 Amendment 2 (D14): cadence gains a line — the model's hand (a WhatsApp chat id is a jid)
+		expect(USAGE).toBe('usage: pnpm --dir packages/whatsapp-bot floor <status|probe|on|off|pair|unpair|cadence> [--bot <name>] [--slot k]\nfloor pair --bot <name> [--allow <number>]… [--preset <name>]\nfloor cadence --bot <name> --chat <id> --every <Nm|Nh|off> [--task <text>]\nfloor ctx --bot <name> --chat <id> [--slot k]');
 		expect(WHATSAPP_FACE.pkgName).toBe('whatsapp-bot');
 		expect(STATUS_PORT_ENV).toBe('DSI_WHATSAPP_PORT');
 		expect(PAIR_WINDOW_ENV).toBe('DSI_WHATSAPP_PAIR_WINDOW_MS');
@@ -148,8 +149,10 @@ describe('floor-cli — the WhatsApp face (ADR-0098 D8; ADR-0105 The Second Numb
 
 	it('the face declares what the settings file declares, in order: a flat block is the one bot whatsapp; three entries are three (ADR-0105 D1)', () => {
 		expect(WHATSAPP_BOT_NAME).toBe('whatsapp');
-		expect(declaredBotsFromText(FLAT)).toEqual([{ name: 'whatsapp', index: 0 }]);
-		expect(declaredBotsFromText(THREE)).toEqual([{ name: 'whatsapp', index: 0 }, { name: 'sales', index: 1 }, { name: 'ops', index: 2 }]);
+		// ADR-0132 D1 (1.5): every declared bot carries its blueprint preset — the settings agentPreset, else the sealed default (ADR-0108 D2).
+		expect(declaredBotsFromText(FLAT)).toEqual([{ name: 'whatsapp', index: 0, preset: 'bot-ops' }]); // the flat block's own agentPreset
+		expect(declaredBotsFromText(THREE)).toEqual([{ name: 'whatsapp', index: 0, preset: 'bot-ops' }, { name: 'sales', index: 1, preset: 'bot-coder' }, { name: 'ops', index: 2, preset: 'bot-std' }]); // ops has no agentPreset → the sealed default
+		expect(declaredBotsFromText('whatsapp:\n  bots:\n    - name: ops\n      agentPreset: bot-ops\n')[0]).toEqual({ name: 'ops', index: 0, preset: 'bot-ops' });
 		expect(WHATSAPP_FACE.bareOn).toBe(true);
 		expect(WHATSAPP_FACE.showsPairing).toBe(true);
 	});

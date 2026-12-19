@@ -1097,13 +1097,14 @@ describe('main(env) — boot guards, lifecycle, messages, pair window, and --log
 
 		// routeUpdate rejects with DsiClientError -> logs and sends status/code (L968-970)
 		sock.sendMessage.mockClear();
-		client['prompt']!.mockRejectedValueOnce(new DsiClientError(502, 'bad_gateway', 'oops'));
+		client['prompt']!.mockRejectedValueOnce(new DsiClientError(502, 'bad_gateway', 'DSH RPC bad_gateway: boom'));
 		sock.ev.emit('messages.upsert', {
 			type: 'notify',
 			messages: [{ key: { remoteJid: OP, fromMe: false, id: 'ERR1' }, message: { conversation: 'trigger dsi err' } }]
 		});
 		await vi.waitFor(() => {
-			expect(sock.sendMessage).toHaveBeenCalledWith(OP, expect.objectContaining({ text: 'Something went wrong: 502 bad_gateway' }));
+			// ADR-0132 D2 (1.3-T): cause + hint line.
+			expect(sock.sendMessage).toHaveBeenCalledWith(OP, expect.objectContaining({ text: 'Something went wrong: boom\n→ dsi-whatsapp --probe' }));
 		});
 
 		// routeUpdate rejects with non-Error AND sendMessage rejects -> hits unknown error + .catch(() => {}) (L969-970)
@@ -1116,6 +1117,17 @@ describe('main(env) — boot guards, lifecycle, messages, pair window, and --log
 		await vi.waitFor(() => {
 			expect(errSpy.mock.calls.some((c) => String(c[0]).includes('update failed: raw-failure'))).toBe(true);
 			expect(sock.sendMessage).toHaveBeenCalledWith(OP, expect.objectContaining({ text: 'Something went wrong: unknown error' }));
+		});
+
+		// ADR-0132 D2 (1.3-T): an absolute path in the host's message reaches the chat as its last segment only.
+		sock.sendMessage.mockClear();
+		client['prompt']!.mockRejectedValueOnce(new DsiClientError(502, 'gateway/internal', 'resume failed for /Users/x/y/z.js'));
+		sock.ev.emit('messages.upsert', {
+			type: 'notify',
+			messages: [{ key: { remoteJid: OP, fromMe: false, id: 'ERR3' }, message: { conversation: 'trigger path' } }]
+		});
+		await vi.waitFor(() => {
+			expect(sock.sendMessage).toHaveBeenCalledWith(OP, expect.objectContaining({ text: 'Something went wrong: resume failed for z.js\n→ dsi-whatsapp --probe' }));
 		});
 	});
 });

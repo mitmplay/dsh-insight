@@ -9,6 +9,13 @@
 
 export const API_ROOT = '/api/dsh';
 
+/**
+ * The presets route `floor probe` dials over node:http (ADR-0132 D1/D4) — the shelf's own
+ * unauthenticated loopback read of `agentPresets/list`. Lives HERE because nothing else in
+ * the package knows DSI's URLs (ADR-0090 D1, pinned by the source gates in dsi-client.test.ts).
+ */
+export const PRESETS_PATH = `${API_ROOT}/presets`;
+
 export type FetchLike = typeof fetch;
 
 /** The side doors a session can be born through (ADR-0104 D1) — the wire twin of DSI's

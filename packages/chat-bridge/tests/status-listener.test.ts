@@ -2,7 +2,9 @@ import { createServer } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { describe, expect, it } from 'vitest';
 
-import { startStatusListener, type BotStatus } from '../src/status-listener.ts';
+import { startStatusListener, type BotStatus, type CadenceRequest, type OnCadence } from '../src/status-listener.ts';
+import { MIN_EVERY_MS } from '../src/cadence.ts';
+import { NOTEBOOK_USAGE } from '../src/notebook.ts';
 
 const status: BotStatus = { slot: 1, pid: 4242, upstream: 'http://127.0.0.1:5175', startedAt: '2026-12-02T00:00:00.000Z', allowCount: 2 };
 
@@ -155,5 +157,164 @@ describe('setStatus — the number arrives after boot (ADR-0105 D7)', () => {
 		const off = startStatusListener({ port: 0, status });
 		expect(off.port).toBeNull();
 		expect(() => off.setStatus({ number: '1' })).not.toThrow();
+	});
+});
+
+// ─── ADR-0133 Amendment 2 (D14) — the ONE write route ───────────────────────
+describe('POST /cadence — the one write route, parsed here and written by the seam (ADR-0133 Amendment 2, D14)', () => {
+	const NEXT_AT = new Date(2026, 11, 19, 16, 51).getTime();
+	const armed = { ok: true as const, every: '1h', nextAt: NEXT_AT, task: 'reply with the word PING only' };
+	const post = (port: number, path: string, body?: string, method = 'POST') =>
+		fetch(`http://127.0.0.1:${port}${path}`, { method, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body }) });
+
+	/** A listener with a recording seam; `answer` is what the door would answer. */
+	async function withSeam(answer: OnCadence = () => armed): Promise<{ port: number; close: () => Promise<void>; calls: CadenceRequest[] }> {
+		const port = await freePort();
+		const calls: CadenceRequest[] = [];
+		const l = startStatusListener({ port, status, onCadence: (req) => {
+			calls.push(req);
+			return answer(req);
+		} });
+		await waitFor(port);
+		return { port, close: () => l.close(), calls };
+	}
+
+	it('arms: the body is parsed with the router\'s grammar and handed to onCadence; 200 carries the door\'s answer', async () => {
+		const { port, close, calls } = await withSeam(async () => armed);
+		try {
+			const r = await post(port, '/cadence', JSON.stringify({ chatId: '7349902759', every: '1h', task: 'reply with the word PING only' }));
+			expect(r.status).toBe(200);
+			expect(r.headers.get('content-type')).toBe('application/json');
+			expect(await r.json()).toEqual({ ok: true, every: '1h', nextAt: NEXT_AT, task: 'reply with the word PING only' });
+			expect(calls).toEqual([{ kind: 'arm', chatId: '7349902759', everyMs: 3_600_000, task: 'reply with the word PING only' }]);
+			// a 5m body parses to MIN_EVERY_MS — the same floor as /notebook every
+			expect((await post(port, '/cadence', JSON.stringify({ chatId: '7349902759', every: '5m', task: 'PING' }))).status).toBe(200);
+			expect(calls[1]).toEqual({ kind: 'arm', chatId: '7349902759', everyMs: MIN_EVERY_MS, task: 'PING' });
+		} finally {
+			await close();
+		}
+	});
+
+	it('every off → the seam gets a clear request (no task needed); 200 {ok:true, cleared:true}', async () => {
+		const { port, close, calls } = await withSeam(() => ({ ok: true, cleared: true }));
+		try {
+			const r = await post(port, '/cadence', JSON.stringify({ chatId: '7349902759', every: 'off' }));
+			expect(r.status).toBe(200);
+			expect(await r.json()).toEqual({ ok: true, cleared: true });
+			expect(calls).toEqual([{ kind: 'clear', chatId: '7349902759' }]);
+		} finally {
+			await close();
+		}
+	});
+
+	it('a bad interval, a missing task or an unreadable body → 400 with NOTEBOOK_USAGE; the seam is never called', async () => {
+		const { port, close, calls } = await withSeam();
+		try {
+			for (const body of [
+				JSON.stringify({ chatId: '7349902759', every: 'soon', task: 'PING' }),
+				JSON.stringify({ chatId: '7349902759', every: '2m', task: 'PING' }),
+				JSON.stringify({ chatId: '7349902759', every: '1h' }),
+				JSON.stringify({ chatId: '7349902759', every: 3600000, task: 'PING' }),
+				JSON.stringify({ every: '1h', task: 'PING' }),
+				'not json',
+				''
+			]) {
+				const r = await post(port, '/cadence', body);
+				expect(r.status, body).toBe(400);
+				expect(await r.json(), body).toEqual({ ok: false, error: 'usage', usage: NOTEBOOK_USAGE });
+			}
+			expect(calls).toEqual([]);
+		} finally {
+			await close();
+		}
+	});
+
+	it('an unknown chat → the seam\'s {ok:false, error:"unknown-chat"} is answered as 404', async () => {
+		const { port, close } = await withSeam(() => ({ ok: false, error: 'unknown-chat' }));
+		try {
+			const r = await post(port, '/cadence', JSON.stringify({ chatId: '123456', every: '1h', task: 'PING' }));
+			expect(r.status).toBe(404);
+			expect(await r.json()).toEqual({ ok: false, error: 'unknown-chat' });
+		} finally {
+			await close();
+		}
+	});
+
+	it('everything else stays 404 "not found": POST /, GET /cadence, DELETE /cadence, POST /off, and /cadence without a seam', async () => {
+		const { port, close, calls } = await withSeam();
+		const bare = startStatusListener({ port: await freePort(), status });
+		try {
+			await waitFor(bare.port ?? 0);
+			expect((await post(port, '/', JSON.stringify({ chatId: '7349902759', every: '1h', task: 'PING' }))).status).toBe(404);
+			expect((await post(port, '/cadence', undefined, 'GET')).status).toBe(404);
+			expect((await post(port, '/cadence', JSON.stringify({ chatId: '7349902759', every: '1h', task: 'PING' }), 'DELETE')).status).toBe(404);
+			expect((await post(port, '/off', JSON.stringify({ chatId: '7349902759', every: 'off' }))).status).toBe(404);
+			expect(await (await post(port, '/cadence?x=1', JSON.stringify({ chatId: '7349902759', every: '1h', task: 'PING' }))).text()).toBe('not found');
+			// status-only listener (no onCadence): the route does not exist — ADR-0091 D2 as before
+			const barePort = bare.port ?? 0;
+			expect((await post(barePort, '/cadence', JSON.stringify({ chatId: '7349902759', every: '1h', task: 'PING' }))).status).toBe(404);
+			expect((await fetch(`http://127.0.0.1:${barePort}/`)).status).toBe(200);
+			expect(calls).toEqual([]);
+		} finally {
+			await close();
+			await bare.close();
+		}
+	});
+});
+
+// ─── ADR-0133 Amendment 2 (D17) — the ONE read route ─────────────────────────
+describe('POST /ctx — the read route: the listener names the chat, the seam answers the line (ADR-0133 Amendment 2, D17)', () => {
+	const LINE = 'context: 251k of 1000k (25.1%) — notebook on — every 1h · next 15:51 · beats 3';
+	const ctxPost = (port: number, body: string, method = 'POST') =>
+		fetch(`http://127.0.0.1:${port}/ctx`, { method, headers: { 'content-type': 'application/json' }, body });
+
+	it('answers the seam line for {chatId} — the seam gets the id verbatim (a jid included)', async () => {
+		const port = await freePort();
+		const calls: string[] = [];
+		const l = startStatusListener({ port, status, onCtx: async (chatId) => {
+			calls.push(chatId);
+			return { ok: true, ctx: LINE };
+		} });
+		await waitFor(port);
+		try {
+			const r = await ctxPost(port, JSON.stringify({ chatId: '7349902759' }));
+			expect(r.status).toBe(200);
+			expect(r.headers.get('content-type')).toBe('application/json');
+			expect(await r.json()).toEqual({ ok: true, ctx: LINE });
+			expect((await ctxPost(port, JSON.stringify({ chatId: '6281123456@s.whatsapp.net' }))).status).toBe(200);
+			expect(calls).toEqual(['7349902759', '6281123456@s.whatsapp.net']);
+		} finally {
+			await l.close();
+		}
+	});
+
+	it('unknown chat → 404; no chatId → 400; GET /ctx → 404; without the seam → 404; the two routes are wired independently', async () => {
+		const port = await freePort();
+		const l = startStatusListener({ port, status, onCtx: (chatId) => (chatId === '7' ? { ok: true, ctx: 'no session yet — send a message or /new' } : { ok: false, error: 'unknown-chat' }) });
+		await waitFor(port);
+		try {
+			const unknown = await ctxPost(port, JSON.stringify({ chatId: '123456789' }));
+			expect(unknown.status).toBe(404);
+			expect(await unknown.json()).toEqual({ ok: false, error: 'unknown-chat' });
+			for (const body of [JSON.stringify({}), JSON.stringify({ chatId: 7 }), JSON.stringify({ chatId: '' }), 'not json', '']) {
+				const r = await ctxPost(port, body);
+				expect(r.status, body).toBe(400);
+				expect(await r.json(), body).toEqual({ ok: false, error: 'bad-request' });
+			}
+			expect((await fetch(`http://127.0.0.1:${port}/ctx`, { method: 'GET' })).status).toBe(404); // fetch sends no body with GET
+			expect((await ctxPost(port, JSON.stringify({ chatId: '7' }), 'DELETE')).status).toBe(404);
+expect((await fetch(`http://127.0.0.1:${port}/cadence`, { method: 'POST', body: JSON.stringify({ chatId: '7', every: '1h', task: 'x' }) })).status).toBe(404);
+			expect((await fetch(`http://127.0.0.1:${port}/`, { method: 'POST' })).status).toBe(404);
+		} finally {
+			await l.close();
+		}
+		const other = await freePort();
+		const w = startStatusListener({ port: other, status, onCadence: () => ({ ok: true, cleared: true }) });
+		await waitFor(other);
+		try {
+			expect((await ctxPost(other, JSON.stringify({ chatId: '7' }))).status).toBe(404);
+		} finally {
+			await w.close();
+		}
 	});
 });

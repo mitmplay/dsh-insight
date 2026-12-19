@@ -6,13 +6,21 @@
  * bundle's REAL path (the workspace) — where those packages do not exist — and
  * the plugin fails at activation. The harness's packages resolve from the
  * running installation, so we anchor a `createRequire` at the harness entry
- * (`process.argv[1]`, e.g. …/node_modules/@deepseek-ai/dsh/lib/bin.js, reached
- * through the `.bin/dsh` symlink or its realpath — both walk up to the same
- * `node_modules/@deepseek-ai`). `hostAnchor` (preset row) overrides the anchor.
+ * (`process.argv[1]`, e.g. …/node_modules/@deepseek-ai/dsh/lib/bin.js).
+ *
+ * The launch path is not always the entry's real home. Under an fnm or npm
+ * global prefix `bin/dsh` is a SYMLINK to `lib/node_modules/@deepseek-ai/dsh/lib/bin.js`
+ * — and Node never follows it, so a lookup from `bin/` has nothing to walk up to
+ * (RCA 2026-12-18 — The Anchor That Stopped at the Symlink). `anchorCandidates`
+ * therefore tries, in order: the `hostAnchor` row override, the guarded realpath of
+ * `argv[1]` (skipped, never thrown, when it cannot be taken), then the raw `argv[1]`
+ * — which is already the right anchor in the npx cache and a project `.bin`
+ * (ADR-0131 D1/D2).
  *
  * Never installs anything, never reads a token; dies loud naming the fix.
  */
 import { createRequire } from 'node:module';
+import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 /** The packages this plugin needs from the host — the ones the shipped session_send_message itself imports. */
@@ -23,7 +31,13 @@ export function anchorCandidates(hostAnchor) {
   const out = [];
   if (typeof hostAnchor === 'string' && hostAnchor.length > 0) out.push(hostAnchor);
   const argv1 = process.argv?.[1];
-  if (typeof argv1 === 'string' && argv1.length > 0) out.push(argv1);
+  if (typeof argv1 === 'string' && argv1.length > 0) {
+    try {
+      const real = realpathSync(argv1);
+      if (real !== argv1) out.push(real); // the entry's real home — the symlink's target (ADR-0131 D1)
+    } catch { /* not a real file — fall through to the raw path (ADR-0131 D2) */ }
+    out.push(argv1);
+  }
   return out;
 }
 

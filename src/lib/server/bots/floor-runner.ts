@@ -13,10 +13,12 @@ import { execFile, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
+// ADR-0133 Amendment 2 (D14): the cadence args' rules are the CLI's own — one regex for both doors into the bot.
+import { CHAT_ID_RE, EVERY_RE, TASK_MAX } from '@deepseek-insight/chat-bridge/floor-plan.js';
 import { dsiSettingsPath } from '../settings-document';
 
 export type BotFace = 'whatsapp' | 'telegram';
-export type BotVerb = 'status' | 'on' | 'off' | 'pair' | 'unpair';
+export type BotVerb = 'status' | 'probe' | 'on' | 'off' | 'pair' | 'unpair' | 'cadence' | 'ctx';
 export type BotRunnerErrorCode = 'invalid-args' | 'cli-missing' | 'timeout' | 'exec-error';
 
 export const BOT_NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
@@ -24,8 +26,11 @@ export const ALLOW_NUM_RE = /^[1-9][0-9]{3,19}$/;
 export const BOT_CLI_TIMEOUT_MS = 45_000;
 export const BOT_CLI_MAX_BUFFER = 256 * 1024;
 
-const WHATSAPP_VERBS: readonly BotVerb[] = ['status', 'on', 'off', 'pair', 'unpair'];
-const TELEGRAM_VERBS: readonly BotVerb[] = ['status', 'on', 'off'];
+// ADR-0132 D1: `probe` is allowed on both faces — a report (preset list + profile mounts), it opens no session and spawns nothing.
+// ADR-0133 Amendment 2 (D14): `cadence` — the model's hand; the bot's own writer does the write.
+// Amendment 2 (D17): `ctx` — the read beside the write: a chat's /ctx line.
+const WHATSAPP_VERBS: readonly BotVerb[] = ['status', 'probe', 'on', 'off', 'pair', 'unpair', 'cadence', 'ctx'];
+const TELEGRAM_VERBS: readonly BotVerb[] = ['status', 'probe', 'on', 'off', 'cadence', 'ctx'];
 
 export interface ValidatedBotRequest {
 	face: BotFace;
@@ -34,6 +39,12 @@ export interface ValidatedBotRequest {
 	slot?: number;
 	allow?: string[];
 	preset?: string;
+	/** cadence only (ADR-0133 Amendment 2, D14): the chat id as the bot keys it. */
+	chat?: string;
+	/** cadence only: `<Nm|Nh>` or `off` (lower-cased); the bot's parser judges the interval. */
+	every?: string;
+	/** cadence only: the task in the user's words. */
+	task?: string;
 }
 
 export type ValidateBotResult =
@@ -123,6 +134,47 @@ export function validateBotRequest(face: unknown, input: unknown): ValidateBotRe
 		value.slot = raw.slot;
 	}
 
+	// ADR-0133 Amendment 2 (D14/D17): --chat belongs to `cadence` and `ctx`, --every / --task to `cadence` only.
+	for (const key of ['every', 'task'] as const) {
+		if (raw[key] !== undefined && verb !== 'cadence') {
+			return { ok: false, error: `\`${key}\` is only supported for ${face} cadence` };
+		}
+	}
+	if (verb === 'cadence') {
+		if (value.bot === undefined) return { ok: false, error: 'cadence needs bot — the declared bot name' };
+		if (raw.chat === undefined) return { ok: false, error: 'cadence needs chat — the chat id /id answers in that chat' };
+		if (raw.every === undefined) return { ok: false, error: 'cadence needs every — <Nm|Nh>, or off' };
+	}
+	if (raw.chat !== undefined && verb !== 'cadence' && verb !== 'ctx') {
+		return { ok: false, error: `\`chat\` is only supported for ${face} cadence and ctx` };
+	}
+	if (verb === 'ctx') {
+		// Amendment 2 (D17): the read needs the bot and the chat, nothing else.
+		if (value.bot === undefined) return { ok: false, error: 'ctx needs bot — the declared bot name' };
+		if (raw.chat === undefined) return { ok: false, error: 'ctx needs chat — the chat id /id answers in that chat' };
+	}
+	if (raw.chat !== undefined) {
+		if (typeof raw.chat !== 'string' || !CHAT_ID_RE.test(raw.chat)) {
+			return {
+				ok: false,
+				error: `invalid chat "${String(raw.chat)}" (digits on Telegram, a jid like 1@s.whatsapp.net on WhatsApp; matching ${CHAT_ID_RE.source})`
+			};
+		}
+		value.chat = raw.chat;
+	}
+	if (raw.every !== undefined) {
+		if (typeof raw.every !== 'string' || !EVERY_RE.test(raw.every)) {
+			return { ok: false, error: `invalid every "${String(raw.every)}" (must be <Nm|Nh> or off, e.g. 5m, 1h)` };
+		}
+		value.every = raw.every.toLowerCase();
+	}
+	if (raw.task !== undefined) {
+		if (typeof raw.task !== 'string' || raw.task.trim().length === 0 || raw.task.length > TASK_MAX) {
+			return { ok: false, error: `invalid task (1–${TASK_MAX} characters)` };
+		}
+		value.task = raw.task.trim();
+	}
+
 	if (raw.allow !== undefined) {
 		if (face !== 'whatsapp' || verb !== 'pair') {
 			return { ok: false, error: '`allow` is only supported for whatsapp pair' };
@@ -163,6 +215,9 @@ export function validateBotRequest(face: unknown, input: unknown): ValidateBotRe
 export function buildBotCliArgs(req: ValidatedBotRequest): string[] {
 	const args: string[] = [req.verb];
 	if (req.bot !== undefined) args.push('--bot', req.bot);
+	if (req.chat !== undefined) args.push('--chat', req.chat);
+	if (req.every !== undefined) args.push('--every', req.every);
+	if (req.task !== undefined) args.push('--task', req.task);
 	if (req.allow !== undefined) {
 		for (const num of req.allow) {
 			args.push('--allow', num);

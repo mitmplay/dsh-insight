@@ -1,5 +1,15 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
+## 0.10.0
+
+2026-12-20 — **The Notebook Hand (ADR-0133 Amendment 2, D14–D17).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi` 0.23.0, `@deepseek-insight/telegram-bot` 0.13.0 and `@deepseek-insight/whatsapp-bot` 0.12.0. Bumped from 0.9.0 as MINOR (pre-1.0: features).
+
+- **`POST /cadence` seam on the status listener (`src/status-listener.ts`, `c5cc88a0`)** — a door that wires `onCadence` accepts `POST /cadence` with `{every, task}` and binds it into the router's own `every` grammar (`parseEveryArg` stays the only parser); a door without the seam keeps the old status-only behaviour (404). Pinned by `tests/status-listener.test.ts` (12 tests, +5).
+- **Header clock line (`src/notebook.ts`, D15)** — `NOTEBOOK_HEADER(cwd, rec?, now?)` gains exactly one second line when a record exists: armed (`cadence: every … · next … · beats N`) or the no-clock warning, never both. Pinned by the header tests (+3) and the ADR-0133 export contract.
+- **`ctx` seam (`4520dba6`, D17)** — `POST /ctx` on the status listener answers the chat's `/ctx` line so the model can read its own context and cadence.
+- **The Notebook Cadence (ADR-0133 Amendment 1, `0ceeb7c4`)** — the bot owns the beat: `setCadence` / `clearCadence` / cadence tick on the router; the hook sees foreign turns.
+- **The Notebook file-state (`7564ad9e`)** — `GOAL.md` / `STATE.md` per chat, session rotation.
+
 ## 0.9.0
 
 2026-12-16 — **Pictures Through Both Doors (ADR-0125 D1/D3) and The Heard Voice Note (ADR-0126 D1/D2/D5/D6).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi` 0.21.0, `@deepseek-insight/telegram-bot` 0.11.0 and `@deepseek-insight/whatsapp-bot` 0.11.0. Bumped from 0.8.0 as MINOR (pre-1.0: features).

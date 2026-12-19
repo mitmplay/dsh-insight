@@ -67,6 +67,11 @@
         "packageDir": ".agents/skills"
       },
       {
+        "name": "notebook",
+        "source": "package",
+        "packageDir": ".agents/skills"
+      },
+      {
         "name": "ops-marker",
         "source": "marker"
       }

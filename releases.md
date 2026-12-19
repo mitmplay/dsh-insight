@@ -1,3 +1,21 @@
+## 0.23.0
+
+Bumped from 0.22.1 — the Notebook owns its clock: file-state and session rotation for bot chats, the bot owns the beat (`/notebook every`), and the model gets a hand (cadence armed by tool call, `ctx` verb, Face MCP headline that names the cadence). Plus the Blueprint Health Door.
+
+### Features
+- **The Notebook (ADR-0133, `7564ad9e`)** — bot chats keep file-state (`GOAL.md` / `STATE.md`) and rotate sessions; the header carries the notebook's first sentence and, when armed, a clock line.
+- **The Notebook Cadence (ADR-0133 Amendment 1, `0ceeb7c4`)** — the bot owns the beat: `/notebook every <Nm|Nh> <task>` arms a cadence the bot itself fires (the hook sees foreign turns). Pinned by the cadence tests in chat-bridge and both bot doors.
+- **The Notebook Hand (ADR-0133 Amendment 2, `c5cc88a0`, `00b3020f`, `eadb713d`, `4520dba6`)** — the model can arm, read and stop its own cadence by tool call: `POST /cadence` write route on the bot's status listener, both doors write through the router's writer, `cadence` and `ctx` verbs on the floor CLI and the DSI Face MCP (`mcp__dsi__telegram` / `mcp__dsi__whatsapp`, after `load_tools`). Live-Verified on `whezagl-bot`: *Stop the hourly run* → `verb cadence every off` → `ctx` shows no cadence line.
+- **The bot tools advertise the notebook clock (`078f7a3b`)** — the `telegram` / `whatsapp` Face MCP tool headlines name `cadence` / `ctx` and the user's words for them (*stop the hourly run*), so the model finds the hand from the tool list before the tool is loaded. Pinned by `tests/unit/dsi-face-server-*.test.ts` (26 tests).
+- **Blueprint Health Door (ADR-0132, `35fd462b`)** — `probe` verb on both doors' floor CLI; the blueprint bubble carries the cause; broken blueprints are reachable through the presets route.
+- **tool-dispatch realpath anchor (ADR-0131, `a48c5504`)** — the dispatcher tries the entry's realpath as a host anchor before refusing.
+- Docs: ADR-0131/0132/0133 accepted with completion notes; onboarding *run a bot 24h with the Notebook* (`6343831e`); RCA *The Hand the Model Never Saw*; LinkedIn article draft 03.
+
+### Sub-packages
+- chat-bridge 0.9.0 → 0.10.0 — cadence record + `POST /cadence` seam + header clock line + `ctx` seam (MINOR, feature).
+- telegram-bot 0.12.0 → 0.13.0 — `/notebook every`, cadence write-through, `cadence`/`ctx`/`probe` verbs (MINOR, feature; root `bots.telegram` pin = 0.13.0).
+- whatsapp-bot 0.11.0 → 0.12.0 — parity with the Telegram door (MINOR, feature; root `bots.whatsapp` pin = 0.12.0).
+
 ## 0.22.1
 
 Bumped from 0.22.0 — the panel-row move chevrons leave the flow; the Desk Door; test-coverage additions.

@@ -6,7 +6,7 @@ import { CODER_PRESET, COMMANDS, classify, NEW_USAGE, parseNewArg, PATTERN_COMMA
 
 describe('commands — the vocabulary and classify (W2 2.5-T)', () => {
 	it('the vocabulary is the Telegram one minus the menu, in README order', () => {
-		expect(COMMANDS.map((c) => c.command)).toEqual(['/id', '/new', '/ws', '/status', '/cancel', '/1', '/skills']);
+		expect(COMMANDS.map((c) => c.command)).toEqual(['/id', '/new', '/ws', '/status', '/cancel', '/skills', '/ctx', '/notebook', '/1']);
 	});
 
 	it('every COMMANDS row classifies as a command with its argument', () => {
@@ -34,11 +34,16 @@ describe('commands — the vocabulary and classify (W2 2.5-T)', () => {
 	});
 
 	it('the hint is derived from the list and keeps the /N spelling', () => {
-		expect(unknownCommandHint()).toBe(`unknown command — /id /new /ws /status /cancel ${PATTERN_COMMAND} /skills`);
+		expect(unknownCommandHint()).toBe(`unknown command — /id /new /ws /status /cancel /skills /ctx /notebook ${PATTERN_COMMAND}`);
 	});
 });
 
 describe('README Commands table — pinned to COMMANDS (W4 4.3-T)', () => {
+	it('/notebook row (ADR-0133 Amendment 1): the every form is in the description, verbatim', () => {
+		const row = COMMANDS.find((c) => c.command === '/notebook')!;
+		expect(row.description).toBe('on/off/every <Nm|Nh> <task>: GOAL.md + STATE.md, rotate at threshold, bot-owned beat (ADR-0133)');
+	});
+
 	it('every COMMANDS row appears in the README table, and no other command does (the `anything else` prompt row excepted)', () => {
 		const readme = readFileSync(join(import.meta.dirname, '..', 'README.md'), 'utf8');
 		const table = readme.split('## Commands')[1]?.split('\n## ')[0] ?? '';
@@ -49,7 +54,8 @@ describe('README Commands table — pinned to COMMANDS (W4 4.3-T)', () => {
 		// every description matches the one list, word for word
 		for (const row of COMMANDS) {
 			const line = rows.find((l) => l.startsWith('| `' + row.command.replace('/1', '/N')));
-			expect(line, row.command).toContain(row.description);
+			// GFM: a `\|` in the cell is a literal pipe (<Nm|Nh>), unescaped before the word-for-word compare (ADR-0133 Amendment 1).
+			expect(String(line).replace(/\\\|/g, '|'), row.command).toContain(row.description);
 		}
 		expect(table).toMatch(/\| anything else \| a prompt/);
 	});

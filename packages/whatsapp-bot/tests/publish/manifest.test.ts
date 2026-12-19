@@ -11,9 +11,9 @@ const PKG_DIR = join(import.meta.dirname, '../..');
 describe('publish manifest (W2 2.1-T)', () => {
 	const pkg = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8'));
 
-	it('is public, versioned 0.11.0, with exactly baileys + qrcode-terminal (the 2.3 renderer) + marked + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (ADR-0098 D1/D2/E1)', () => {
+  it('is public, versioned 0.12.0, with exactly baileys + qrcode-terminal (the 2.3 renderer) + marked + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (ADR-0098 D1/D2/E1)', () => {
 		expect(pkg).not.toHaveProperty('private');
-		expect(pkg.version).toBe('0.11.0');
+  expect(pkg.version).toBe('0.12.0');
 		expect(pkg.name).toBe('@deepseek-insight/whatsapp-bot');
 		expect(pkg.type).toBe('module');
 		// ADR-0125 D3 as amended (2026-12-16): the door compiles the bridge's diagram pipeline into its own dist (E1), so it
@@ -67,7 +67,10 @@ describe('publish manifest (W2 2.1-T)', () => {
 			// 11 since ADR-0117 D4 (2026-12-13): browser-launch — shared desktop vs VM browser launch policy & /pair URL
 			// 14 since ADR-0125 D1 (2026-12-16): the diagram pipeline — mermaid-sources, mermaid-image, diagram-pictures
 			// 15 since ADR-0126 D1 (2026-12-16): voice-note — the heard voice note, shared by both doors (lockstep, shared bridge)
-			['bots-config', 'diagram-pictures', 'mermaid-image', 'mermaid-sources', 'browser-launch', 'chat-map', 'dsi-client', 'dsi-token', 'floor-plan', 'prompt-fallback', 'slot', 'status-listener', 'turn-loop', 'turn-watcher', 'voice-note'].sort().map((m) => `dist/chat-bridge/src/${m}.js`)
+			// 17 since ADR-0133 (2026-12-19): notebook — the context notebook, shared by both doors (lockstep, shared bridge)
+			// 16 since ADR-0132 D2 (2026-12-18): refusal-line — the bubble's cause sentence, shared by both doors (lockstep, shared bridge)
+			// 18 since ADR-0133 Amendment 1 (2026-12-19): cadence — the bot-owned beat's pure model, shared bridge (lockstep)
+			['bots-config', 'cadence', 'diagram-pictures', 'mermaid-image', 'mermaid-sources', 'notebook', 'browser-launch', 'chat-map', 'dsi-client', 'dsi-token', 'floor-plan', 'prompt-fallback', 'refusal-line', 'slot', 'status-listener', 'turn-loop', 'turn-watcher', 'voice-note'].sort().map((m) => `dist/chat-bridge/src/${m}.js`)
 		);
 		const compiled = readdirSync(join(PKG_DIR, 'dist')).filter((f) => f.endsWith('.js'));
 		for (const f of compiled) expect(paths, `pack list must contain dist/${f}`).toContain(`dist/${f}`);

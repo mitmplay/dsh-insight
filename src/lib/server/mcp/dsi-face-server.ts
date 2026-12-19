@@ -19,6 +19,8 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 
 import { callBrowse } from './browse-client';
 import { runBotFloorCli, type BotCliResult, type BotFace } from '../bots/floor-runner';
+// ADR-0133 Amendment 2 (D14): the cadence args' rules are the CLI's own — one regex for both doors into the bot.
+import { CHAT_ID_RE, EVERY_RE } from '@deepseek-insight/chat-bridge/floor-plan.js';
 
 export const DSI_FACE_SERVER_INFO = {
 	name: 'dsi-face',
@@ -29,19 +31,20 @@ export const DSI_MCP_TOOLS: readonly Tool[] = [
 	{
 		name: 'whatsapp',
 		description:
-			'Inspect or manage WhatsApp bots on this DSI Face machine (reads/edits Face ~/.dsi/settings.yaml, probes Face status ports, and opens Face Chrome /pair).',
+			'Inspect or manage WhatsApp bots on this DSI Face machine (reads/edits Face ~/.dsi/settings.yaml, probes Face status ports, and opens Face Chrome /pair) AND the notebook clock of their chats (ADR-0133 Amendment 2). Use it when the user asks for a repeating task in plain words ("every hour, do X"): ARM it with verb cadence; READ the clock and the context load with verb ctx (it prints the /ctx line); STOP the repeating run when the user says "stop the hourly run" or "every off", with verb cadence and every "off". cadence needs bot (the declared bot name) and chat (the chat id /id answers, or the chat STATE.md Facts).',
 		inputSchema: {
 			type: 'object',
 			properties: {
 				verb: {
 					type: 'string',
-					enum: ['status', 'on', 'off', 'pair', 'unpair'],
-					description: 'Floor CLI verb to execute (defaults to status).'
+					enum: ['status', 'probe', 'on', 'off', 'pair', 'unpair', 'cadence', 'ctx'],
+					description:
+						'Floor CLI verb to execute (defaults to status). cadence: arm the notebook cadence when the user asks for a repeating task ("every hour, do X"), or clear it with every "off". ctx: read the notebook status of a chat — the same line /ctx prints (context load, cadence, next beat) — when the user or you need to check the clock.'
 				},
 				bot: {
 					type: 'string',
 					pattern: '^[a-z][a-z0-9-]{0,31}$',
-					description: 'Declared WhatsApp bot name (required for pair/unpair; optional for status/on/off).'
+					description: 'Declared WhatsApp bot name (required for pair/unpair; optional for status/probe/on/off).'
 				},
 				slot: {
 					type: 'integer',
@@ -58,7 +61,21 @@ export const DSI_MCP_TOOLS: readonly Tool[] = [
 					type: 'string',
 					pattern: '^[a-z][a-z0-9-]{0,31}$',
 					description: 'Agent preset name (e.g. bot-ops, bot-std) — supported on WhatsApp pair only.'
-				}
+				},
+			chat: {
+				type: 'string',
+				pattern: CHAT_ID_RE.source,
+				description: 'Chat id as the bot keys it — digits on Telegram (/id answers it), a jid on WhatsApp. Required for cadence and ctx.'
+			},
+			every: {
+				type: 'string',
+				pattern: EVERY_RE.source,
+				description: 'Cadence interval <Nm|Nh> (5m minimum) or "off" to clear it. Required for cadence and ctx.'
+			},
+			task: {
+				type: 'string',
+				description: 'The repeating task in the user\'s words ("every hour, reply with the word PING only" → task "reply with the word PING only"). Required to arm the notebook cadence; omit for off.'
+			}
 			},
 			additionalProperties: false
 		}
@@ -66,26 +83,41 @@ export const DSI_MCP_TOOLS: readonly Tool[] = [
 	{
 		name: 'telegram',
 		description:
-			'Inspect or manage Telegram bots on this DSI Face machine (reads Face ~/.dsi/settings.yaml and probes/starts/stops Face Telegram bots).',
+			'Inspect or manage Telegram bots on this DSI Face machine (reads Face ~/.dsi/settings.yaml and probes/starts/stops Face Telegram bots) AND the notebook clock of their chats (ADR-0133 Amendment 2). Use it when the user asks for a repeating task in plain words ("every hour, do X"): ARM it with verb cadence; READ the clock and the context load with verb ctx (it prints the /ctx line); STOP the repeating run when the user says "stop the hourly run" or "every off", with verb cadence and every "off". cadence needs bot (the declared bot name) and chat (the chat id /id answers, or the chat STATE.md Facts).',
 		inputSchema: {
 			type: 'object',
 			properties: {
 				verb: {
 					type: 'string',
-					enum: ['status', 'on', 'off'],
-					description: 'Floor CLI verb to execute (defaults to status).'
+					enum: ['status', 'probe', 'on', 'off', 'cadence', 'ctx'],
+					description:
+						'Floor CLI verb to execute (defaults to status). probe: whether each bot\'s blueprint is listed, flagged broken by the host, and which copy is mounted. cadence: arm the notebook cadence when the user asks for a repeating task ("every hour, do X"), or clear it with every "off". ctx: read the notebook status of a chat — the same line /ctx prints (context load, cadence, next beat) — when the user or you need to check the clock.'
 				},
 				bot: {
 					type: 'string',
 					pattern: '^[a-z][a-z0-9-]{0,31}$',
-					description: 'Declared Telegram bot name (required for on/off; optional for status).'
+					description: 'Declared Telegram bot name (required for on/off; optional for status/probe).'
 				},
 				slot: {
 					type: 'integer',
 					minimum: 1,
 					maximum: 9,
 					description: 'Optional DSI floor slot (1..9) when targeting another floor on the same Face.'
-				}
+				},
+			chat: {
+				type: 'string',
+				pattern: CHAT_ID_RE.source,
+				description: 'Chat id as the bot keys it — digits on Telegram (/id answers it), a jid on WhatsApp. Required for cadence and ctx.'
+			},
+			every: {
+				type: 'string',
+				pattern: EVERY_RE.source,
+				description: 'Cadence interval <Nm|Nh> (5m minimum) or "off" to clear it. Required for cadence and ctx.'
+			},
+			task: {
+				type: 'string',
+				description: 'The repeating task in the user\'s words ("every hour, reply with the word PING only" → task "reply with the word PING only"). Required to arm the notebook cadence; omit for off.'
+			}
 			},
 			additionalProperties: false
 			}

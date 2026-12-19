@@ -118,10 +118,12 @@ describe('seam wiring (ADR-0097 D3/D5)', () => {
 		expect(memoryAt).toBeLessThan(idx.indexOf('foreignTurnStrategy({')); // before the watcher builds its senders
 		expect(memoryAt).toBeLessThan(handlerAt);
 		const builds = idx.match(/createTelegramOut\([^\n]*/g) ?? [];
-		expect(builds).toHaveLength(2); // the handler and the watcher — nobody else builds a sender
+		expect(builds).toHaveLength(2); // the handler, and the ONE shared factory (the watcher's makeOut and the notebook beat since ADR-0133 Amendment 1) — nobody else builds a sender
 		for (const b of builds) expect(b).toContain('topicMemory.reader(chatId)');
 		expect(builds.some((b) => b.includes('ctx.api, chatId,'))).toBe(true); // the handler's
-		expect(builds.some((b) => b.includes('bot.api, chatId,'))).toBe(true); // the watcher's makeOut
+		expect(builds.some((b) => b.includes('bot.api, chatId,'))).toBe(true); // the shared factory
+		expect(idx).toMatch(/foreignTurnStrategy\(\{\s*client,\s*map,\s*makeOut\s*\}\),/); // the watcher takes the factory (shorthand), never its own call
+		expect(idx).toContain('out: makeOut(chatId),'); // the beat's deps too
 		expect(builds.every((b) => b.includes('topicMemory.forget(chatId)'))).toBe(true); // D5-R5: both can drop a dead topic
 		// the memory is written in exactly one place: the router seam, bound to THIS update's chat
 		expect(idx.match(/topicMemory\.set\(/g)).toHaveLength(1);
@@ -390,7 +392,8 @@ describe('the topic-name seam (ADR-0100 D5-T3, amendment 2026-12-11)', () => {
 
 	it('the handler passes topicName into deps, and boot logs one line saying so', () => {
 		const depsLine = idx.slice(idx.indexOf('const deps: BotDeps = {', handlerAt), idx.indexOf('\n', idx.indexOf('const deps: BotDeps = {', handlerAt)));
-		expect(depsLine).toBe('const deps: BotDeps = { settings, client, map, save, chatId, out, load, ownership, ...(group === undefined ? {} : { group }), topicName };');
+		// ADR-0133 D6: the notebook-log seam rides in deps too (one line per rotation decision, beside the chat map).
+		expect(depsLine).toContain('const deps: BotDeps = { settings, client, map, save, chatId, out, load, ownership, ...(group === undefined ? {} : { group }), topicName, notebookLog:');
 		expect(idx).toContain("console.log('[telegram-bot] topic names on (getForumTopicInfo, best-effort)');");
 	});
 });

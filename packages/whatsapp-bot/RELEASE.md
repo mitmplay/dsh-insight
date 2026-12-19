@@ -1,5 +1,13 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
+## 0.12.0
+
+2026-12-20 — **Parity with the Telegram door: the Notebook, the Notebook Cadence and the Notebook Hand on WhatsApp (ADR-0133, Amendment 1–2).** Publish is **operator-gated**. Bumped from 0.11.0 as MINOR (pre-1.0: features). Lockstep with `@deepseek-insight/dsi` 0.23.0 (root `bots.whatsapp` pin = 0.12.0) and `@deepseek-insight/chat-bridge` 0.10.0.
+
+- **`/notebook every` and cadence write-through (`src/index.ts`, `0ceeb7c4`, `00b3020f`)** — the same `cadenceSeam` as the Telegram door, keyed by the JID chat map; the header reads the record once. Pinned by the door's cadence tests (+3).
+- **`cadence` and `ctx` verbs on `floor-cli.ts` (`eadb713d`, `4520dba6`)** — `--chat` accepts digits, negative supergroup ids, `…@s.whatsapp.net`, `…@g.us` (`CHAT_ID_RE`, shared with the Face runner).
+- **`probe` verb (ADR-0132, `35fd462b`)** — parity with the Telegram door.
+
 ## 0.11.0
 
 2026-12-16 — **Pictures Through the WhatsApp door (ADR-0125 D2/D4, `b25f9748`) and The Heard Voice Note on the WhatsApp door (ADR-0126 D3/D5/D6, `296fdc1f`, `32121fd0`, `f27f8b44`).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi` 0.21.0 and `@deepseek-insight/chat-bridge` 0.9.0. Bumped from 0.10.0 as MINOR (pre-1.0: features).

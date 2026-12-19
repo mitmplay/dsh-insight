@@ -302,6 +302,12 @@ export interface DshPreset {
 	name: string | null;
 	description: string | null;
 	isDefault: boolean;
+	/**
+	 * ADR-0132 D1: the host's own verdict on the blueprint — set when the registry could
+	 * not load it (`record.broken`). Optional and present iff non-empty, so every
+	 * pre-existing consumer (the picker, the shelf's verifyPresets) sees the same four keys.
+	 */
+	broken?: string;
 }
 
 /** agentPreset.list raw row (live-probed 2026-08-21, PRD §1.2). */
@@ -311,6 +317,7 @@ export interface RawPresetRow {
 	description?: unknown;
 	trust?: unknown;
 	isDefault?: unknown;
+	broken?: unknown;
 }
 
 /**
@@ -365,6 +372,8 @@ export function normalizePreset(row: RawPresetRow, overlayEnglish = true): DshPr
 		id,
 		name: shipped?.name ?? (typeof row.name === 'string' ? row.name : null),
 		description: shipped?.description ?? (typeof row.description === 'string' ? row.description : null),
-		isDefault: row.isDefault === true
+		isDefault: row.isDefault === true,
+		// ADR-0132 D1: carried only when the host set it — never an empty string, never null on the wire.
+		...(typeof row.broken === 'string' && row.broken !== '' ? { broken: row.broken } : {})
 	};
 }

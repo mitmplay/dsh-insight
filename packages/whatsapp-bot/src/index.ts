@@ -11,7 +11,8 @@ import { DisconnectReason, downloadMediaMessage, fetchLatestBaileysVersion, make
 import type { ConnectionState, WAMessageKey } from 'baileys';
 import YAML from 'yaml';
 
-import { cleanCrid, clearSession, get, loadChatMap, saveChatMap, setCwd, setSession, touchChat, type ChatMap, type ChatTouchMeta } from '@deepseek-insight/chat-bridge/chat-map.ts';
+import { cleanCrid, clearCadence, clearSession, get, keyOf, loadChatMap, saveChatMap, setCadence, setCwd, setNotebook, setSession, touchChat, type ChatMap, type ChatTouchMeta } from '@deepseek-insight/chat-bridge/chat-map.ts';
+import { advanceCadence, beatText, dueCadences, everyLabel, parseEveryArg } from '@deepseek-insight/chat-bridge/cadence.ts';
 import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow, type PromptImagePart, type WhatsAppPairReport } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { diagramPictures } from '@deepseek-insight/chat-bridge/diagram-pictures.ts';
 import type { renderMermaidImage } from '@deepseek-insight/chat-bridge/mermaid-image.ts';
@@ -19,12 +20,29 @@ import { classifyPromptError, confirmSessionMissing, imagesToLandings, isSession
 import { ARM_TIMEOUT_MS, LEDGER_HEAD, NO_REPLY, runTurn } from '@deepseek-insight/chat-bridge/turn-loop.ts';
 import { httpGet, parseStatusBody } from '@deepseek-insight/chat-bridge/floor-plan.ts';
 import { resolveVoiceSettings, transcribeVoice, voiceStatus, type VoiceSettings } from '@deepseek-insight/chat-bridge/voice-note.ts';
+import {
+	FAILED_LINE,
+	NOTEBOOK_HEADER,
+	NOTEBOOK_USAGE,
+	ROTATED_LINE,
+	appendNotebookLog,
+	contextLoad,
+	loadLine,
+	notebookLogPath,
+	parseCtxArg,
+	parseNotebookArg,
+	parseNotebookSettings,
+	rotateNotebook,
+	type NotebookLogEntry,
+	type NotebookSettings
+} from '@deepseek-insight/chat-bridge/notebook.ts';
 import { readWhatsAppBots, type WhatsAppBotSpec } from '@deepseek-insight/chat-bridge/bots-config.ts';
 import { readDsiToken } from '@deepseek-insight/chat-bridge/dsi-token.ts';
+import { refusalLine } from '@deepseek-insight/chat-bridge/refusal-line.ts';
 import { peekSlotFromStamp, WHATSAPP_BOTS_PER_FLOOR, whatsappPortForSlot, whatsappStatusUrl } from '@deepseek-insight/chat-bridge/slot.ts';
 
 import { WHATSAPP_BOT_NAME } from './floor-cli.ts';
-import { startStatusListener, type BotStatus } from '@deepseek-insight/chat-bridge/status-listener.ts';
+import { startStatusListener, type BotStatus, type OnCadence, type OnCtx } from '@deepseek-insight/chat-bridge/status-listener.ts';
 
 import { authDirFor, authDirForSlot, moveAside, openAuth } from './auth.ts';
 import { guardDecision, siblingIndices, type SiblingNumber } from './number-guard.ts';
@@ -64,6 +82,8 @@ export interface WhatsAppSettings {
 	wakeupBotRaw?: unknown;
 	/** The voice-note block (ADR-0126 D6): present when the file has a top-level `voice: { model?, language? }`; absent = defaults = on. */
 	voice?: VoiceSettings;
+	/** The notebook block (ADR-0133 D2): present when the file has a top-level `notebook: { contextWindow?, rotateAtPercent?, hardStopPercent? }`; absent = off. */
+	notebook?: NotebookSettings;
 }
 
 /** What the router needs of the bot it serves: the chosen bot's allow-list, groups flag, blueprint and cwd. */
@@ -77,6 +97,8 @@ export interface BotSettings {
 	/** Optional cwd every create of this bot uses instead of the chat map's (ADR-0105 A6); absent = the chat map's, as before. */
 	cwd?: string;
 	/** The private-chat mode (ADR-0113 D1): `allow`, `mention` or `disabled`; set by botSettingsOf, defaulted again by the gate. */
+	/** The notebook block (ADR-0133 D2), file-level like voice; set by botSettingsOf. */
+	notebook?: NotebookSettings;
 	privateMessage?: PrivateMessageMode;
 	/** The wake character of `mention` mode (ADR-0113 D2); set by botSettingsOf, defaulted again by the gate. */
 	wakeupBot?: string;
@@ -200,10 +222,13 @@ export function readWhatsAppSettings(path = DEFAULT_SETTINGS_PATH): WhatsAppSett
 	const section = (doc['whatsapp'] ?? {}) as Record<string, unknown>;
 	const wakeupBotRaw = section['wakeupBot'];
 	const wakeupBot = typeof wakeupBotRaw === 'string' && wakeupBotRaw.trim().length > 0 ? wakeupBotRaw.trim() : DEFAULT_WAKEUP;
+	const notebook = parseNotebookSettings(doc);
 	return {
 		token: readDsiToken(doc),
 		// ADR-0126 D6: the key rides only when the file has the block; the wiring defaults an absent block to on.
 		...(isRecord(doc['voice']) ? { voice: resolveVoiceSettings(doc) } : {}),
+		// ADR-0133 D2: the block rides only when the file has it; the router treats absent as off.
+		...(notebook === undefined ? {} : { notebook }),
 		// ADR-0105 D1: bots[] is authoritative; the flat block is the one bot `whatsapp`
 		bots: readWhatsAppBots(doc),
 		wakeupBot,
@@ -216,9 +241,9 @@ export function readWhatsAppSettings(path = DEFAULT_SETTINGS_PATH): WhatsAppSett
  * 2026-12-05), its private-chat mode (ADR-0113 D1: absent or not understood → `allow`) and the section's wake
  * character (ADR-0113 D2). `wakeupBot` is a second optional argument, so every existing call keeps working.
  */
-export function botSettingsOf(spec: WhatsAppBotSpec, wakeupBot: string = DEFAULT_WAKEUP): BotSettings {
+export function botSettingsOf(spec: WhatsAppBotSpec, wakeupBot: string = DEFAULT_WAKEUP, notebook?: NotebookSettings): BotSettings {
 	const { name: _name, privateMessageRaw: _notUnderstood, ...rest } = spec;
-	return { ...rest, allowJids: normaliseAllowJids(spec.allowJids), privateMessage: spec.privateMessage ?? DEFAULT_PRIVATE_MODE, wakeupBot };
+	return { ...rest, allowJids: normaliseAllowJids(spec.allowJids), privateMessage: spec.privateMessage ?? DEFAULT_PRIVATE_MODE, wakeupBot, ...(notebook === undefined ? {} : { notebook }) };
 }
 
 /** The Baileys-agnostic update shape 'routeUpdate' consumes (a subset of Baileys' WAMessage). */
@@ -270,6 +295,10 @@ export interface BotDeps {
 	voiceStatus?: typeof voiceStatus;
 	/** The bot log — one line per finished turn, so the floor's log is the Live-Verify evidence. */
 	log?: (line: string) => void;
+	/** ADR-0133 D6: appends one decision line to the notebook log; absent → nothing is logged (a router test without a home). */
+	notebookLog?: (entry: NotebookLogEntry) => void;
+	/** Seam for tests; defaults to chat-bridge's rotateNotebook (the real STATE turn + create). */
+	rotateNotebook?: typeof rotateNotebook;
 }
 
 export type RouteResult =
@@ -344,13 +373,20 @@ const quote = (msg: WaMessage) => ({ key: msg.key, ...(msg.message ? { message: 
  * prompt → busy line → (ADR-0110 D5: on the model-no-images refusal, land the photos, say so, ask once more) →
  * composing presence → ONE final message (chunks, the first quoted) → presence off.
  */
+/** Test seam (ADR-0133 Amendment 1 2.3-T): the beat's prompt path, by name. */
+export const promptAndTurnForTest = promptAndTurn;
+
 async function promptAndTurn(deps: BotDeps, msg: WaMessage, sessionId: string, input: Parameters<DsiClient['prompt']>[1]): Promise<RouteResult> {
 	// ADR-0106 D1: a receipt is not a start. The baseline is the ledger's position BEFORE the
 	// prompt, so the turn loop reads only what this prompt causes — never an earlier answer.
 	// ADR-0115 D3: the ONE place the line is added. Every path that reaches this funnel — a text, media, a skill launch, and the
 	// retry below — carries it, once. A router with no name (D4) or a key with no usable id gets the text exactly as before.
 	const crid = cridLine({ id: msg.key.id, botName: deps.botName, group: isGroupJid(msg.key.remoteJid ?? '') });
-	const tagged = withCridLine(input.text, crid);
+	// ADR-0133 D4: in an armed chat the notebook header is the FIRST line — above the crid line — on every prompt and retry.
+	// Amendment 2 (D15): the header's second line is the clock, read from THIS chat's record (its cadence, or the no-clock warning).
+	const headerRec = get(deps.map, deps.chatId);
+	const header = headerRec.notebook === true ? NOTEBOOK_HEADER(headerRec.cwd, headerRec) : '';
+	const tagged = withCridLine(withCridLine(input.text, crid), header);
 	let since = (await deps.client.events(sessionId, LEDGER_HEAD)).lastSeq;
 	try {
 		await deps.client.prompt(sessionId, { ...input, text: tagged });
@@ -371,7 +407,7 @@ async function promptAndTurn(deps: BotDeps, msg: WaMessage, sessionId: string, i
 		if (landed.length === 0 && input.text.trim().length === 0) return { action: 'reply', text: line }; // an empty retry is not sent
 		// withLandedPaths puts its Attached files block ABOVE the text it is given, so the line is added after it: on the retry too
 		// the crid line is the FIRST line (ADR-0115 D1), exactly once (BC-9). Built from the original text — `tagged` already has the line.
-		const retry = { text: withCridLine(withLandedPaths(input.text, landed) + '\n\n' + line, crid) };
+		const retry = { text: withCridLine(withCridLine(withLandedPaths(input.text, landed) + '\n\n' + line, crid), header) };
 		// ADR-0106 D1: the retry is a new start — the baseline is re-read BEFORE it is watched.
 		since = (await deps.client.events(sessionId, LEDGER_HEAD)).lastSeq;
 		try {
@@ -415,10 +451,169 @@ async function promptAndTurn(deps: BotDeps, msg: WaMessage, sessionId: string, i
 		} else if (chunks.length === 0) {
 			deps.log?.(`${LOG_PREFIX} turn done: no reply text from ${sessionId}`);
 		}
+		// ADR-0133 D3: rotation is the moment nobody is waiting — after the turn ended and the reply landed.
+		await afterReplyNotebook(deps, msg, sessionId);
 		return { action: 'turn', sessionId, chunks };
 	} finally {
 		presence.stop();
 	}
+}
+
+/** `no session yet` — `/ctx` before the chat has one. */
+export const NO_SESSION_YET = 'no session yet — send a message or /new';
+
+/** One log line's load fields, with absent window/percent left out (not written as undefined). */
+const loadFields = (load: ReturnType<typeof contextLoad>): Pick<NotebookLogEntry, 'tokens'> & Partial<Pick<NotebookLogEntry, 'window' | 'percent'>> => ({
+	tokens: load.tokens,
+	...(load.window === undefined ? {} : { window: load.window }),
+	...(load.percent === undefined ? {} : { percent: load.percent })
+});
+
+/**
+ * ADR-0133 D3 — the handshake, then the map swap, the log line and the ONE chat line. Shared by
+ * the post-turn hook (`rotate`) and `/ctx rotate` (`forced`). null when the STATE turn did not
+ * answer — the old session stays.
+ */
+async function rotateNow(deps: BotDeps, msg: WaMessage, sessionId: string, load: ReturnType<typeof contextLoad>, action: 'rotate' | 'forced', reason: string): Promise<string | null> {
+	const rec = get(deps.map, deps.chatId);
+	const time = new Date().toISOString();
+	const r = await (deps.rotateNotebook ?? rotateNotebook)({
+		client: deps.client,
+		sessionId,
+		cwd: rec.cwd,
+		...(deps.settings.agentPreset === undefined ? {} : { preset: deps.settings.agentPreset }),
+		door: 'whatsapp'
+	});
+	if (r.outcome !== 'rotated' || r.sessionId === undefined) {
+		deps.notebookLog?.({ time, sessionId, ...loadFields(load), action: 'failed', reason: 'STATE turn answered nothing' });
+		await replyText(deps, msg, FAILED_LINE);
+		return null;
+	}
+	setSession(deps.map, deps.chatId, r.sessionId);
+	deps.save(deps.map);
+	deps.notebookLog?.({ time, sessionId, ...loadFields(load), action, reason });
+	await replyText(deps, msg, ROTATED_LINE(load.percent ?? 0));
+	return r.sessionId;
+}
+
+/**
+ * ADR-0133 D3 — the post-turn hook: measure the session that just answered; at or above
+ * `rotateAtPercent` rotate, otherwise log a skip. Never throws into a delivered reply; an
+ * unarmed chat (D5) or a missing window (D2) measures nothing at all.
+ */
+async function afterReplyNotebook(deps: BotDeps, msg: WaMessage, sessionId: string): Promise<void> {
+	const rec = get(deps.map, deps.chatId);
+	const settings = deps.settings.notebook;
+	if (rec.notebook !== true || rec.sessionId !== sessionId || settings?.contextWindow === undefined) return;
+	try {
+		const load = contextLoad((await deps.client.events(sessionId, -1)).entries, settings.contextWindow);
+		if (load.percent === undefined || load.percent < settings.rotateAtPercent) {
+			deps.notebookLog?.({ time: new Date().toISOString(), sessionId, ...loadFields(load), action: 'skip', reason: `below ${settings.rotateAtPercent}%` });
+			return;
+		}
+		await rotateNow(deps, msg, sessionId, load, 'rotate', `at or above ${settings.rotateAtPercent}%`);
+	} catch (err) {
+		deps.log?.(`${LOG_PREFIX} notebook: ${err instanceof Error ? err.message : String(err)}`);
+	}
+}
+
+/**
+ * ADR-0133 Amendment 2 (D14) — the status route's seam (`POST /cadence`). The ONE
+ * writer path: the router's own `setCadence` / `clearCadence` / `touchChat` / `save`,
+ * exactly the calls the `/notebook every` case runs — the route never writes the map
+ * by hand, so it can never produce a shape the router would not. A jid the map does
+ * not know is refused (`unknown-chat`): a model may not invent a chat. `now` is a seam.
+ */
+export function cadenceSeam(map: ChatMap, save: (m: ChatMap) => void, now: () => number = Date.now): OnCadence {
+	return (req) => {
+		if (!Object.prototype.hasOwnProperty.call(map, keyOf(req.chatId))) return { ok: false, error: 'unknown-chat' };
+		if (req.kind === 'clear') {
+			clearCadence(map, req.chatId);
+			touchChat(map, req.chatId);
+			save(map);
+			return { ok: true, cleared: true };
+		}
+		const nextAt = now() + req.everyMs;
+		setCadence(map, req.chatId, req.everyMs, req.task, nextAt);
+		touchChat(map, req.chatId);
+		save(map);
+		return { ok: true, every: everyLabel(req.everyMs), nextAt, task: req.task };
+	};
+}
+
+/**
+ * ADR-0133 Amendment 2 (D17 — operator decision 2026-12-19) — the status route's
+ * READ seam (`POST /ctx`): the SAME `contextLoad` + `loadLine` the router's `/ctx`
+ * replies with, for a chat the map knows. Nothing is written. An id the map does
+ * not know is refused exactly like the write seam. This is how the model checks
+ * the clock and the context load itself (Face verb `ctx`).
+ */
+export function ctxSeam(deps: { client: Pick<DsiClient, 'events'>; settings: { notebook?: BotDeps['settings']['notebook'] } }, map: ChatMap): OnCtx {
+	return async (chatId) => {
+		if (!Object.prototype.hasOwnProperty.call(map, keyOf(chatId))) return { ok: false, error: 'unknown-chat' };
+		const rec = get(map, chatId);
+		if (rec.sessionId === null) return { ok: true, ctx: NO_SESSION_YET };
+		const load = contextLoad((await deps.client.events(rec.sessionId, -1)).entries, deps.settings.notebook?.contextWindow);
+		return { ok: true, ctx: loadLine(load, rec.notebook === true, undefined, rec) };
+	};
+}
+
+/**
+ * ADR-0133 Amendment 1 (D9/D11) — the bot-owned beat on this door. One tick a minute: every due
+ * chat (armed, bound, nextAt ≤ now) gets its beat through `promptAndTurn` — the same door a human
+ * uses, so the header rides along and the post-turn hook measures the turn — or a `beat-skip` line
+ * when the host said busy. The record advances from the fire time (overdue collapses to one beat).
+ * This door has no turn watcher (foreign turns are not streamed here), so the timer IS the only
+ * non-human prompt path; it is created per `connect()` where the socket lives and stopped with it.
+ */
+export function startCadenceTimer(deps: {
+	map: ChatMap;
+	save(map: ChatMap): void;
+	/** Fires the beat for one chat through the door's prompt path; true when the turn ran. */
+	fire(chatId: string, sessionId: string, text: string): Promise<boolean>;
+	log?: (line: string) => void;
+	/** The per-chat log path and writer (the door's notebookLog seam, per chat). */
+	logPath(chatId: string): string;
+	appendLog?: (path: string, entry: NotebookLogEntry) => void;
+	/** Seam for tests; defaults to one minute. */
+	intervalMs?: number;
+	/** Seam for tests; defaults to the wall clock. */
+	now?: () => Date;
+}): { stop(): void; tick(): Promise<void> } {
+	const log = deps.log ?? console.error;
+	const now = deps.now ?? (() => new Date());
+	const append = deps.appendLog ?? appendNotebookLog;
+	let running = false;
+	const tick = async (): Promise<void> => {
+		if (running) return; // one tick at a time — a long beat never stacks
+		running = true;
+		try {
+			for (const { chatId } of dueCadences(deps.map, now())) {
+				// Re-read the record at fire time: a rotation between the tick and here may have moved the session.
+				const live = get(deps.map, chatId);
+				const sessionId = live.cadence ? live.sessionId : null;
+				if (sessionId === null || !live.cadence) continue;
+				const t = now();
+				const path = deps.logPath(chatId);
+				// Contract order (PRD §5): log `beat` → the turn runs → its own hook logs the measurement.
+				append(path, { time: t.toISOString(), sessionId, tokens: 0, action: 'beat', reason: 'sent' });
+				const sent = await deps.fire(chatId, sessionId, beatText(live.cadence.task, t));
+				// The host refused the prompt (busy): the turn never ran — correct the record to a skip so the report counts it right.
+				if (!sent) append(path, { time: t.toISOString(), sessionId, tokens: 0, action: 'beat-skip', reason: 'busy' });
+				const after = get(deps.map, chatId);
+				if (sent && after.cadence) after.cadence.beats = (after.cadence.beats ?? 0) + 1;
+				advanceCadence(after, t);
+				deps.save(deps.map);
+			}
+		} catch (err) {
+			log(`${LOG_PREFIX} cadence tick failed: ${err instanceof Error ? err.message : String(err)}`);
+		} finally {
+			running = false;
+		}
+	};
+	const timer = setInterval(() => void tick(), deps.intervalMs ?? 60_000);
+	timer.unref?.();
+	return { stop: () => clearInterval(timer), tick };
 }
 
 /** `/skills` — the single door (ADR-0092 D4-D8): lazy session, catalog per invocation, list or run. */
@@ -606,9 +801,54 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 				return reply(`workspace set to ${arg} — applies to /new`);
 			}
 			case '/status': {
-				if (rec.sessionId === null) return reply('no session yet — send a message or /new');
+				if (rec.sessionId === null) return reply(NO_SESSION_YET);
 				const poll = await client.events(rec.sessionId, -1);
 				return reply(`running: ${poll.running}`);
+			}
+			// ADR-0133 D7: the load, from the ledger; `rotate` runs the handshake now, threshold or not.
+			case '/ctx': {
+				const parsed = parseCtxArg(arg);
+				if ('usage' in parsed) return reply(parsed.usage);
+				if (rec.sessionId === null) return reply(NO_SESSION_YET);
+				const load = contextLoad((await client.events(rec.sessionId, -1)).entries, deps.settings.notebook?.contextWindow);
+				if (parsed.rotate) {
+					await rotateNow(deps, msg, rec.sessionId, load, 'forced', '/ctx rotate');
+					return { action: 'ignored' };
+				}
+				return reply(loadLine(load, rec.notebook === true, undefined, rec));
+			}
+			// ADR-0133 D5: opt-in per chat — the flag lives on the chat record, the session is untouched.
+			case '/notebook': {
+				const parsed = parseNotebookArg(arg);
+				if (!('on' in parsed) && !('every' in parsed) && !('everyOff' in parsed)) return reply(parsed.usage);
+				const at = deps.settings.notebook?.rotateAtPercent;
+				const onLine = (): string => `notebook on — GOAL.md and STATE.md live in ${rec.cwd}; ${at === undefined ? 'rotation off until notebook.contextWindow is set in settings' : `rotation at ${at}%`}`;
+				if ('everyOff' in parsed) {
+					// ADR-0133 Amendment 1 (D12): the beat goes, the notebook stays armed.
+					clearCadence(map, deps.chatId);
+					touchChat(map, deps.chatId, meta);
+					deps.save(map);
+					return reply('notebook every off');
+				}
+				if ('every' in parsed) {
+					// ADR-0133 Amendment 1 (D9/D12): `every` implies on — the beat needs the header and the hook.
+					const every = parseEveryArg(parsed.every);
+					if (!('everyMs' in every)) return reply(NOTEBOOK_USAGE);
+					const { everyMs, task } = every;
+					const wasArmed = rec.notebook === true;
+					const next = Date.now() + everyMs;
+					setCadence(map, deps.chatId, everyMs, task, next);
+					touchChat(map, deps.chatId, meta);
+					deps.save(map);
+					const nextAt = new Date(next);
+					const hhmm = `${String(nextAt.getHours()).padStart(2, '0')}:${String(nextAt.getMinutes()).padStart(2, '0')}`;
+					return reply(`${wasArmed ? '' : onLine() + '\n'}every ${everyLabel(everyMs)} — next ${hhmm} · task: ${task}`);
+				}
+				// ADR-0133 Amendment 1 (D12): `/notebook off` disarms AND drops the beat — a cadence cannot live on an unarmed chat.
+				setNotebook(map, deps.chatId, parsed.on, meta);
+				if (!parsed.on) clearCadence(map, deps.chatId);
+				deps.save(map);
+				return reply(parsed.on ? onLine() : 'notebook off');
 			}
 			case '/cancel': {
 				if (rec.sessionId === null) return reply('no session yet');
@@ -965,7 +1205,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 		log(LOG_PREFIX + ' not starting: --bot ' + botName + ': ' + (err instanceof Error ? err.message : String(err)) + ' — start it with a declared name, or add it with /dsi-whatsapp --pair --bot ' + botName);
 		process.exit(1);
 	}
-	const botSettings = botSettingsOf(spec, settings.wakeupBot); // ADR-0113 D2: the section's wake character reaches the router through here
+	const botSettings = botSettingsOf(spec, settings.wakeupBot, settings.notebook); // ADR-0113 D2: the section's wake character reaches the router through here; ADR-0133 D2: the notebook block too
 	// Pairing mode (ADR-0098 D3, Live-Verify finding 2026-12-05): the operator cannot know their JID
 	// before the first QR scan, so an empty allow-list must not block boot. In pairing mode /id
 	// answers anyone (the control matrix row); every other command and prompt is refused until the
@@ -1010,7 +1250,11 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 	const status = startStatusListener({
 		port: logoutRun ? 0 : env['DSI_WHATSAPP_PORT'], // a --logout run answers no port
 		logPrefix: 'whatsapp-bot',
-		status: statusBody
+		status: statusBody,
+		// ADR-0133 Amendment 2 (D14): the ONE write route — the model's hand writes through the router's writer.
+		// Amendment 2 (D17): the READ route — the model's `/ctx`, answered by the same computation as the router's.
+		onCadence: cadenceSeam(map, save),
+		onCtx: ctxSeam({ client, settings }, map)
 	});
 	const statusLine = status.port === null ? 'status: off' : 'status: http://127.0.0.1:' + status.port + '/';
 
@@ -1176,15 +1420,55 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 					voice: settings.voice ?? resolveVoiceSettings({}),
 					startPresence: () => startComposing((type, jid) => sock.sendPresenceUpdate(type, jid), chatId, { log }),
 					log,
-					downloadMediaMessage: (_media, full) => downloadMediaMessage(full as never, 'buffer', {})
+					downloadMediaMessage: (_media, full) => downloadMediaMessage(full as never, 'buffer', {}),
+					notebookLog: (entry) => appendNotebookLog(notebookLogPath(homedir(), botName, chatId), entry)
 				};
 				void routeUpdate(msg, deps).catch((err: unknown) => {
 					log(LOG_PREFIX + ' update failed: ' + (err instanceof Error ? err.message : String(err)));
-					void out.sendPlain(`Something went wrong: ${err instanceof DsiClientError ? `${err.status} ${err.code}` : 'unknown error'}`, { quote: { key: m.key } }).catch(() => {});
+					// ADR-0132 D2: the bubble carries the host's own cause (paths and tokens stripped) and the probe hint; the log line above stays verbatim.
+					const { cause, hint } = refusalLine(err, 'dsi-whatsapp --probe');
+					void out.sendPlain(`Something went wrong: ${cause}${hint ? `\n→ ${hint}` : ''}`, { quote: { key: m.key } }).catch(() => {});
 				});
 			}
 		});
 	};
+
+	// ADR-0133 Amendment 1 (D9): the bot-owned beat — every due chat, once a minute, through the same prompt path a human uses.
+	// A beat has no inbound message to quote: a synthetic key addressed to the chat is the reply's return address.
+	const beatMsg = (chatId: string): WaMessage => {
+		const key = { remoteJid: chatId, fromMe: false, id: `beat-${Date.now()}` };
+		return { key, text: '', full: { key } }; // no media: nothing ever opens `full`
+	};
+	const cadence = startCadenceTimer({
+		map,
+		save,
+		log,
+		logPath: (chatId) => notebookLogPath(homedir(), botName, chatId),
+		fire: async (chatId, sessionId, text) => {
+			const sock = currentSock;
+			if (!sock) return false;
+			const out = createWhatsAppOut(sock, chatId, log);
+			const beatDeps: BotDeps = {
+				settings: botSettings,
+				client,
+				map,
+				save,
+				chatId,
+				me,
+				meLid,
+				botName,
+				out,
+				voice: settings.voice ?? resolveVoiceSettings({}),
+				startPresence: () => startComposing((type, jid) => sock.sendPresenceUpdate(type, jid), chatId, { log }),
+				log,
+				notebookLog: (entry) => appendNotebookLog(notebookLogPath(homedir(), botName, chatId), entry)
+			};
+			// D9: the beat's ONLY path — the same promptAndTurn a human message takes (header + hook ride along).
+			// A refused busy prompt answers BUSY to the chat and reports it as a plain reply — the turn did not run.
+			const result = await promptAndTurn(beatDeps, beatMsg(chatId), sessionId, { text });
+			return result.action === 'turn';
+		}
+});
 
 	console.log(LOG_PREFIX + (logoutRun ? ' logging out' : ' bridging WhatsApp → ' + baseUrl) + ' (slot ' + slot + '; bot: ' + botName + '; auth: ' + authDir + '; chats: ' + chatMapPath + '; ' + statusLine + ')');
 	if (pairWindowMs !== undefined) {

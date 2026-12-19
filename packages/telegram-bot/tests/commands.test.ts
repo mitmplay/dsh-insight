@@ -328,6 +328,13 @@ describe('the model cannot read images on Telegram: keep the photo, ask once mor
 });
 
 describe('COMMANDS — the one list (ADR-0092 D2/D3)', () => {
+	it('/notebook row (ADR-0133 Amendment 1): the every form is in the description, verbatim; the list count and order are unchanged', () => {
+		const row = COMMANDS.find((c) => c.command === '/notebook')!;
+		expect(row.description).toBe('on/off/every <Nm|Nh> <task>: GOAL.md + STATE.md, rotate at threshold, bot-owned beat');
+		expect(COMMANDS.length).toBe(9);
+		expect(COMMANDS.map((c) => c.command)).toEqual(['/id', '/new', '/ws', '/status', '/cancel', '/skills', '/ctx', '/notebook', '/1']);
+	});
+
 	const readme = readFileSync(join(import.meta.dirname, '..', 'README.md'), 'utf8');
 
 	/** Rows of the README Commands table (| Command | What it does |) up to the next blank line. */
@@ -338,7 +345,8 @@ describe('COMMANDS — the one list (ADR-0092 D2/D3)', () => {
 		const rows: Array<{ name: string; what: string }> = [];
 		for (const line of lines.slice(header + 2)) {
 			if (line.trim() === '') break;
-			const cells = line.split('|').slice(1, -1).map((c) => c.trim());
+			// GFM: `\|` inside a cell is a literal pipe (the /notebook row's <Nm|Nh>), not a cell boundary (ADR-0133 Amendment 1).
+			const cells = line.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim().replace(/\\\|/g, '|'));
 			if (cells[0] === 'anything else') continue; // the prose row, not a command
 			rows.push({ name: cells[0]!.replace(/`/g, '').split(/\s+/)[0]!, what: cells[1]! });
 		}
@@ -361,7 +369,7 @@ describe('COMMANDS — the one list (ADR-0092 D2/D3)', () => {
 			expect(row.description.length).toBeLessThanOrEqual(256);
 		}
 		// D3: /N is one menu row, /1; no skill is ever a menu row (D8)
-		expect(menu.map((r) => r.command)).toEqual(['id', 'new', 'ws', 'status', 'cancel', '1', 'skills']);
+		expect(menu.map((r) => r.command)).toEqual(['id', 'new', 'ws', 'status', 'cancel', 'skills', 'ctx', 'notebook', '1']);
 	});
 
 	it('(c) unknownCommandHint() is derived: every COMMANDS name, the literal /N, and /skills', () => {
@@ -369,7 +377,7 @@ describe('COMMANDS — the one list (ADR-0092 D2/D3)', () => {
 		for (const c of COMMANDS) if (c.command !== '/1') expect(hint).toContain(c.command);
 		expect(hint).toContain('/N');
 		expect(hint).toContain('/skills');
-		expect(hint).toBe('unknown command — /id /new /ws /status /cancel /N /skills');
+		expect(hint).toBe('unknown command — /id /new /ws /status /cancel /skills /ctx /notebook /N');
 	});
 
 	it('every COMMANDS row is routed — its name never yields the hint (W2: /skills now has its case)', async () => {
@@ -408,7 +416,7 @@ describe('startGreeting() — ADR-0130 D2', () => {
 	});
 
 	it('AC-5 — the hint string is untouched', () => {
-		expect(unknownCommandHint()).toBe('unknown command — /id /new /ws /status /cancel /N /skills');
+		expect(unknownCommandHint()).toBe('unknown command — /id /new /ws /status /cancel /skills /ctx /notebook /N');
 	});
 });
 

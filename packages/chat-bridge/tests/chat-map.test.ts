@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { cleanCrid, clearSession, DEFAULT_CWD, get, loadChatMap, saveChatMap, setCwd, setSession, touchChat, type ChatMap } from '../src/chat-map.ts';
+import { clearCadence, cleanCrid, clearSession, DEFAULT_CWD, get, loadChatMap, saveChatMap, setCadence, setCwd, setNotebook, setSession, touchChat, type ChatMap } from '../src/chat-map.ts';
 
 let path: string;
 const T1 = new Date('2026-12-14T12:00:00.000Z');
@@ -166,5 +166,58 @@ describe('chat-map audit keys (ADR-0123 D1)', () => {
 			legacy: { sessionId: 's-1', cwd: '/w', dtime: null, crid: null }
 		});
 		expect(get(map, 'legacy')).toEqual({ sessionId: 's-1', cwd: '/w', dtime: null, crid: null });
+	});
+
+	it('notebook flag (ADR-0133 D5): on sets it, off deletes it, the session and cwd stay, and the file round-trips without the key when off', () => {
+		const map: ChatMap = {};
+		setSession(map, 7, 's-1');
+		setCwd(map, 7, '/work');
+		expect(get(map, 7).notebook).toBeUndefined();
+		setNotebook(map, 7, true, { crid: 'AB1', now: () => T1 });
+		expect(get(map, 7)).toMatchObject({ sessionId: 's-1', cwd: '/work', notebook: true, crid: 'AB1', dtime: T1.toISOString() });
+		saveChatMap(map, path);
+		expect(loadChatMap(path)[7]).toMatchObject({ sessionId: 's-1', notebook: true });
+		setNotebook(map, 7, false);
+		expect('notebook' in get(map, 7)).toBe(false);
+		expect(get(map, 7)).toMatchObject({ sessionId: 's-1', cwd: '/work' });
+		saveChatMap(map, path);
+		expect(JSON.parse(readFileSync(path, 'utf-8'))[7]).toEqual({ sessionId: 's-1', cwd: '/work', dtime: T1.toISOString(), crid: 'AB1' });
+	});
+
+	it('cadence (ADR-0133 Amendment 1): setCadence sets the field and arms the chat; the 2026-12-19 probe — save drops an unlisted key — is now a regression test', () => {
+		const map: ChatMap = {};
+		setSession(map, 7, 's-1');
+		setCadence(map, 7, 3_600_000, 'news watch', T2.getTime());
+		expect(get(map, 7)).toMatchObject({ sessionId: 's-1', notebook: true, cadence: { everyMs: 3_600_000, task: 'news watch', nextAt: T2.getTime() } });
+		// The probe: saveChatMap used to drop the unlisted key — now both whitelists carry it.
+		saveChatMap(map, path);
+		const back = loadChatMap(path)[7];
+		expect(back?.cadence).toEqual({ everyMs: 3_600_000, task: 'news watch', nextAt: T2.getTime() });
+		expect(back?.notebook).toBe(true);
+	});
+
+	it('cadence round-trips lastAt and beats; a malformed cadence on disk is dropped without a warning', () => {
+		const map: ChatMap = {};
+		setCadence(map, 1, 300_000, 't', 5);
+		get(map, 1).cadence = { everyMs: 300_000, task: 't', nextAt: 5, lastAt: 1, beats: 4 };
+		saveChatMap(map, path);
+		expect(loadChatMap(path)[1]?.cadence).toEqual({ everyMs: 300_000, task: 't', nextAt: 5, lastAt: 1, beats: 4 });
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		writeFileSync(path, JSON.stringify({ a: { sessionId: 's', cwd: '/w', notebook: true, cadence: { everyMs: 0, task: 'x', nextAt: 1 } }, b: { sessionId: 's', cwd: '/w', cadence: 'nope' } }));
+		const loaded = loadChatMap(path);
+		expect(loaded.a?.cadence).toBeUndefined();
+		expect(loaded.b?.cadence).toBeUndefined();
+		expect(warn).not.toHaveBeenCalled();
+	});
+
+	it('clearCadence removes the key; setNotebook(off) leaves the cadence untouched (the clear is explicit — D12 in the door)', () => {
+		const map: ChatMap = {};
+		setCadence(map, 7, 300_000, 't', T1.getTime());
+		setNotebook(map, 7, false);
+		expect(get(map, 7).cadence).toEqual({ everyMs: 300_000, task: 't', nextAt: T1.getTime() });
+		clearCadence(map, 7);
+		expect('cadence' in get(map, 7)).toBe(false);
+		saveChatMap(map, path);
+		expect(JSON.parse(readFileSync(path, 'utf-8'))[7]).toEqual({ sessionId: null, cwd: DEFAULT_CWD, dtime: null, crid: null });
 	});
 });

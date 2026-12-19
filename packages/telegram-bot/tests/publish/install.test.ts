@@ -43,7 +43,8 @@ describe('installed tarball runs outside the checkout (E1 — self-contained dis
 		const bridge = readdirSync(join(INSTALLED, 'dist', 'chat-bridge', 'src')).sort();
 		expect(bridge).toEqual(// 14 since ADR-0125 D1 (2026-12-16): the diagram pipeline rides in every door's dist
 		// 15 since ADR-0126 D1 (2026-12-16): voice-note rides in every door's dist
-		['bots-config.js', 'browser-launch.js', 'chat-map.js', 'diagram-pictures.js', 'dsi-client.js', 'dsi-token.js', 'floor-plan.js', 'mermaid-image.js', 'mermaid-sources.js', 'prompt-fallback.js', 'slot.js', 'status-listener.js', 'turn-loop.js', 'turn-watcher.js', 'voice-note.js']);
+		// 16 since ADR-0132 D2 (2026-12-18): refusal-line — the bubble's cause sentence, shared by both doors
+		['bots-config.js', 'browser-launch.js', 'cadence.js', 'chat-map.js', 'diagram-pictures.js', 'dsi-client.js', 'dsi-token.js', 'floor-plan.js', 'mermaid-image.js', 'mermaid-sources.js', 'notebook.js', 'prompt-fallback.js', 'refusal-line.js', 'slot.js', 'status-listener.js', 'turn-loop.js', 'turn-watcher.js', 'voice-note.js']);
 		const pkg = JSON.parse(readFileSync(join(INSTALLED, 'package.json'), 'utf8'));
 		expect(pkg.dependencies).not.toHaveProperty('@deepseek-insight/chat-bridge');
 		expect(existsSync(join(APP, 'node_modules', '@deepseek-insight', 'chat-bridge'))).toBe(false);

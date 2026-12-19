@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DSI_MCP_TOOLS, handleDsiMcpRequest } from '$lib/server/mcp/dsi-face-server';
 import type { BrowseToolResult } from '$lib/server/mcp/browse-client';
 import type { BotCliResult, BotFace } from '$lib/server/bots/floor-runner';
+import { CHAT_ID_RE, EVERY_RE } from '@deepseek-insight/chat-bridge/floor-plan.js';
 
 function mcpPost(body: unknown): Request {
 	return new Request('http://127.0.0.1:5201/api/mcp', {
@@ -47,12 +48,13 @@ describe('dsi-face-server — Stateless Streamable-HTTP MCP server (ADR-0122 D1)
 		const json = (await res.json()) as { result: { tools: typeof DSI_MCP_TOOLS } };
 		expect(json.result.tools.map((t) => t.name)).toEqual(['whatsapp', 'telegram', 'browse']);
 		const [wa, tg, browse] = json.result.tools;
-		const waProps = wa.inputSchema.properties as Record<string, { enum?: string[] }>;
-		const tgProps = tg.inputSchema.properties as Record<string, { enum?: string[] }>;
-		expect(waProps.verb.enum).toEqual(['status', 'on', 'off', 'pair', 'unpair']);
-		expect(Object.keys(waProps)).toEqual(expect.arrayContaining(['verb', 'bot', 'slot', 'allow', 'preset']));
-		expect(tgProps.verb.enum).toEqual(['status', 'on', 'off']);
-		expect(Object.keys(tgProps)).toEqual(expect.arrayContaining(['verb', 'bot', 'slot']));
+		const waProps = wa.inputSchema.properties as Record<string, { enum?: string[]; description?: string }>;
+		const tgProps = tg.inputSchema.properties as Record<string, { enum?: string[]; description?: string }>;
+		expect(waProps.verb.enum).toEqual(['status', 'probe', 'on', 'off', 'pair', 'unpair', 'cadence', 'ctx']); // ADR-0132 D1: probe; Amendment 2 (D14/D17): cadence + ctx appended
+		expect(Object.keys(waProps)).toEqual(expect.arrayContaining(['verb', 'bot', 'slot', 'allow', 'preset', 'chat', 'every', 'task']));
+		expect(tgProps.verb.enum).toEqual(['status', 'probe', 'on', 'off', 'cadence', 'ctx']); // Amendment 2 (D14/D17): cadence + ctx appended
+		expect(tgProps.verb.description).toContain('probe: whether each bot\'s blueprint is listed, flagged broken by the host, and which copy is mounted');
+		expect(Object.keys(tgProps)).toEqual(expect.arrayContaining(['verb', 'bot', 'slot', 'chat', 'every', 'task']));
 
 		// ADR-0124 Task 1.2: the browse tool's exact contract.
 		expect(browse.description).toBe(
@@ -61,6 +63,46 @@ describe('dsi-face-server — Stateless Streamable-HTTP MCP server (ADR-0122 D1)
 		expect(browse.inputSchema.required).toEqual(['tool']);
 		expect(browse.inputSchema.additionalProperties).toBe(false);
 		expect(Object.keys(browse.inputSchema.properties as Record<string, unknown>)).toEqual(['tool', 'args']);
+	});
+
+	it('ADR-0133 Amendment 2 (D14): both bot tools carry verb cadence with chat / every / task — described for the model, ruled by the CLI\'s own regexes', async () => {
+		const res = await handleDsiMcpRequest(mcpPost({ jsonrpc: '2.0', id: 21, method: 'tools/list', params: {} }));
+		const tools = ((await res.json()) as { result: { tools: typeof DSI_MCP_TOOLS } }).result.tools;
+		for (const name of ['whatsapp', 'telegram'] as const) {
+			const tool = tools.find((t) => t.name === name)!;
+			const props = tool.inputSchema.properties as Record<string, { enum?: string[]; pattern?: string; description?: string }>;
+			const before = name === 'whatsapp' ? ['status', 'probe', 'on', 'off', 'pair', 'unpair'] : ['status', 'probe', 'on', 'off'];
+			expect(props.verb!.enum, name).toEqual([...before, 'cadence', 'ctx']); // the existing verbs keep their spelling and order
+			expect(props.verb!.description, name).toMatch(/cadence: arm the notebook cadence when the user asks for a repeating task/);
+			expect(props.chat!.pattern, name).toBe(CHAT_ID_RE.source); // the same rule the CLI parses --chat with
+			expect(props.every!.pattern, name).toBe(EVERY_RE.source);
+			for (const key of ['chat', 'every', 'task']) expect(props[key]!.description, `${name}.${key}`).toMatch(/cadence/i);
+			expect(props.verb!.description, name).toMatch(/ctx: read the notebook status of a chat — the same line \/ctx prints/); // D17: the read is advertised too
+		}
+		// a cadence call reaches the runner with its three args untouched; the runner's refusal comes back as isError
+		const runBot = vi.fn(async (): Promise<BotCliResult> => ({ ok: true, exitCode: 0, output: 'every 1h — next 15:51 · task: reply with the word PING only', stderr: '' }));
+		const call = await handleDsiMcpRequest(
+			mcpPost({ jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'telegram', arguments: { verb: 'cadence', bot: 'ops', chat: '7349902759', every: '1h', task: 'reply with the word PING only' } } }),
+			{ runBot }
+		);
+		expect(runBot).toHaveBeenCalledWith('telegram', { verb: 'cadence', bot: 'ops', chat: '7349902759', every: '1h', task: 'reply with the word PING only' });
+		expect(((await call.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]?.text).toBe('every 1h — next 15:51 · task: reply with the word PING only');
+		const refused = await handleDsiMcpRequest(mcpPost({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'telegram', arguments: { verb: 'cadence', bot: 'ops', chat: '7' } } }));
+		const refusedJson = (await refused.json()) as { result: { content: Array<{ text: string }>; isError?: boolean } };
+		expect(refusedJson.result.isError).toBe(true);
+		expect(refusedJson.result.content[0]?.text).toBe('cadence needs every — <Nm|Nh>, or off'); // the spec's pin: a missing every is rejected
+	});
+
+	it('RCA 2026-12-19 (The Hand the Model Never Saw): a tool is chosen by its headline — both bot tools ADVERTISE the stop intent, the cadence verb and the read, in the user words', async () => {
+		const res = await handleDsiMcpRequest(mcpPost({ jsonrpc: '2.0', id: 31, method: 'tools/list', params: {} }));
+		const tools = ((await res.json()) as { result: { tools: typeof DSI_MCP_TOOLS } }).result.tools;
+		for (const name of ['whatsapp', 'telegram'] as const) {
+			const headline = tools.find((t) => t.name === name)!.description; // the one sentence shown BEFORE the tool is loaded
+			expect(headline, name).toMatch(/stop the hourly run/); // the operator's sentence, verbatim
+			expect(headline, name).toMatch(/repeating task/);
+			expect(headline, name).toMatch(/verb cadence/);
+			expect(headline, name).toMatch(/verb ctx/);
+		}
 	});
 
 	it('dispatches tools/call whatsapp to runBot and returns verbatim text with falsy isError', async () => {

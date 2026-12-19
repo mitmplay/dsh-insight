@@ -6,8 +6,12 @@
  *   status [--slot k] [--bot name]   one row per declared bot: running · pid · uptime · upstream — exit 0 always (D6)
  *   on    --bot name [--slot k]      slot from the DSI_UI stamp (or --slot), spawn THAT bot detached, poll ITS port (D3/D4, ADR-0100 D2)
  *   off   --bot name [--slot k]      ask the bot's port for the pid, verify the command line AND the --bot name, SIGTERM (D5, ADR-0100 D2)
+ *   probe [--bot name] [--slot k] [--profile name]   one row per declared bot: preset · listed · broken · mounted from · host message — a report, never a gate, NO session (ADR-0132 D1).
+ *                                        Unlike status (the bot's OWN loopback port) it dials DSI — through PRESETS_PATH, never a URL typed here (ADR-0090 D1)
  *   pair / unpair [--bot name] …     ADR-0105 D4/D5: dispatched to the FACE's `pair` seam — the planner never parses settings
- *
+ *   cadence --bot name --chat <id> --every <Nm|Nh|off> [--task <text>] [--slot k]
+ *                                        ADR-0133 Amendment 2 (D14): POST the bot's ONE write route — the bot's own writer arms or clears the beat
+ * 
  * ADR-0105 D6: a face with `bareOn` takes on/off with no --bot as EVERY declared
  * bot, one line per bot prefixed "slot k, bot name: "; a declared-but-unpaired
  * bot is skipped by on (the `pairingFor` seam), never an error.
@@ -22,12 +26,18 @@
  * one-bot face declares one) — this module never reads settings and never
  * imports bots-config.
  */
-import { get as httpGetRaw } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { get as httpGetRaw, request as httpRequest } from 'node:http';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
-import { assertSlot, slotFromStamp } from './slot.ts';
+import { PRESETS_PATH } from './dsi-client.ts';
+import { stripForChat } from './refusal-line.ts';
+
+import { assertSlot, peekSlotFromStamp, slotFromStamp } from './slot.ts';
 import type { BotStatus } from './status-listener.ts';
 
-export type Verb = 'status' | 'on' | 'off' | 'pair' | 'unpair';
+export type Verb = 'status' | 'probe' | 'on' | 'off' | 'pair' | 'unpair' | 'cadence' | 'ctx';
 
 export interface FloorArgs {
 	verb: Verb;
@@ -38,17 +48,181 @@ export interface FloorArgs {
 	/** pair only (ADR-0105 D4): the numbers to allow (--allow, repeatable) and the preset (--preset). */
 	allow?: string[];
 	preset?: string | null;
+	/** probe only (ADR-0132 D1): which DSH profile's package.json names the mounts. Absent = the default profile. */
+	profile?: string;
+	/** cadence only (ADR-0133 Amendment 2, D14): the chat id as the face's map keys it — digits on Telegram, a jid on WhatsApp. */
+	chat?: string | null;
+	/** cadence only: `<Nm|Nh>` or `off`, verbatim — the BOT's parseEveryArg is the one parser; the planner only checks the shape. */
+	every?: string | null;
+	/** cadence only: the task in the operator's words (the bot refuses an arm without it). */
+	task?: string | null;
 }
 
 export class UsageError extends Error {}
 
 /** The face-neutral fallback; a face passes its own USAGE so the die-loud line names its real spelling. */
-export const DEFAULT_USAGE = 'usage: floor <status|on|off> --bot name [--slot k]';
+export const DEFAULT_USAGE = 'usage: floor <status|probe|on|off|cadence|ctx> --bot name [--slot k]';
 
-/** A declared bot and its place in the band (= its index in the settings list). */
+/** A declared bot: its place in the band (= its index in the settings list) and the blueprint preset it builds sessions from. */
 export interface DeclaredBot {
 	name: string;
 	index: number;
+	/** The settings `agentPreset` (default per ADR-0108 D2) — what `probe` asks the host about. */
+	preset: string;
+}
+
+// ── ADR-0132 D1 — the probe ──────────────────────────────────────────────
+
+/** The blueprint bundle whose `cordis.patch.yml` declares each preset id — a small constant, never a scan. */
+export const PRESET_BUNDLE: Readonly<Record<string, string>> = {
+	'bot-ops': '@local/dsh-telegram-presets',
+	'bot-coder': '@local/dsh-telegram-presets',
+	'bot-std': '@local/dsh-telegram-presets',
+	'local-chat': '@local/dsh-local-chat-preset'
+};
+
+/** The tool-dispatch bundle, reported on its own line when a probed preset mounts that row. */
+export const DISPATCH_BUNDLE = '@local/dsh-tool-dispatch';
+
+/** The presets that mount the dispatch row — hard-coded, tested. */
+export const DISPATCH_PRESETS: readonly string[] = ['bot-ops'];
+
+/** The DSH profile `probe` reads the mounts of when `--profile` is absent. */
+export const DEFAULT_PROFILE = 'web';
+
+/** Where a DSH profile lives: `~/.dsh/profiles/<name>` — the home is the runtime's, never typed. */
+export function profileDirFor(profileName: string): string {
+	return join(homedir(), '.dsh', 'profiles', profileName);
+}
+
+/**
+ * The production `readProfileDeps`: `<profileDir>/package.json` → its
+ * `dependencies` as written (`link:<path>`, `file:<path>`, a range). Null when
+ * there is nothing to read — a report, never a throw.
+ */
+export function readProfileDepsFromDisk(profileDir: string): Record<string, string> | null {
+	try {
+		const pkg = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8')) as { dependencies?: unknown };
+		const deps = pkg.dependencies;
+		if (deps === null || typeof deps !== 'object' || Array.isArray(deps)) return null;
+		const out: Record<string, string> = {};
+		for (const [k, v] of Object.entries(deps as Record<string, unknown>)) if (typeof v === 'string') out[k] = v;
+		return out;
+	} catch {
+		return null;
+	}
+}
+
+/** One probe row per declared bot (ADR-0132 D1, PRD §3). */
+export interface ProbeRow {
+	bot: string;
+	preset: string;
+	/** no when the host's preset list (PRESETS_PATH) lacks the preset id. */
+	listed: boolean;
+	/** yes when the host row carries a non-empty `broken`. */
+	broken: boolean;
+	/** `~/.dsi/bundles/<bundle>` (the shelf), the dep spec verbatim, or `—`. */
+	mountedFrom: string;
+	/** true when the mount is a `link:` somewhere other than `~/.dsi/bundles`. */
+	staleLink: boolean;
+	/** The host's `broken` text, path-stripped; `—` when none. */
+	message: string;
+}
+
+export interface MountSource {
+	mountedFrom: string;
+	staleLink: boolean;
+}
+
+/** How one dependency spec prints. `home` is a parameter so tests never type a home. */
+export function mountSource(spec: string | undefined, home: string): MountSource {
+	if (spec === undefined) return { mountedFrom: '—', staleLink: false };
+	const m = /^(link|file):(.+)$/.exec(spec);
+	if (!m) return { mountedFrom: spec, staleLink: false };
+	const path = m[2]!;
+	const bundles = join(home, '.dsi', 'bundles') + '/';
+	if (path.startsWith(bundles)) return { mountedFrom: `~/.dsi/bundles/${path.slice(bundles.length).split('/')[0]!}`, staleLink: false };
+	return { mountedFrom: spec, staleLink: m[1] === 'link' };
+}
+
+const cell = (r: ProbeRow): string => [r.bot, r.preset, r.listed ? 'yes' : 'no', r.broken ? 'yes' : 'no', r.mountedFrom + (r.staleLink ? ' — stale link' : ''), r.message].join(' · ');
+
+/** The probe table: `bot · preset · listed · broken · mounted from · host message`, a header, then one row per bot. */
+export function renderProbe(rows: ProbeRow[]): string {
+	return [['bot', 'preset', 'listed', 'broken', 'mounted from', 'host message'].join(' · '), ...rows.map(cell)].join('\n');
+}
+
+const NO_ANSWER = `did not answer — ${PRESETS_PATH}`;
+
+/**
+ * probe (ADR-0132 D1): ask DSI — never the host — for `agentPresets/list`
+ * through the presets route (PRESETS_PATH, dsi-client.ts), read the profile's mounts through the effect
+ * seam, and print one row per declared bot. Opens no session, changes
+ * nothing, exits 0 always: a report, never a gate. `--bot` keeps one bot;
+ * an undeclared name gets the refusal `on`/`off` give.
+ */
+export async function runProbe(e: FloorEffects, slotArg: number | null, face: FaceConfig, botArg: string | null = null, profileName: string = DEFAULT_PROFILE): Promise<number> {
+	const here = e.env['DSI_UI'];
+	if (here === undefined || here.trim() === '') {
+		e.say('probe: DSI_UI is unset');
+		return 0;
+	}
+	const upstream = here.trim().replace(/\/$/, '');
+	const slot = slotArg ?? peekSlotFromStamp(upstream)?.slot ?? null;
+	if (slot === null) {
+		e.say(`probe: DSI_UI ${here} is not a floor stamp — pass --slot k`);
+		return 0;
+	}
+	let bots: DeclaredBot[];
+	try {
+		const declared = declaredBots(face, e.env, slot);
+		// An undeclared name gets the refusal `on`/`off` give (botIndexFor), never an empty table.
+		const found = botArg === null ? undefined : declared.find((b) => b.name === botArg);
+		const only = found ?? (botArg === null ? null : declared[botIndexFor(face, e.env, slot, botArg)] ?? null);
+		bots = only === null ? declared : [only];
+	} catch (err) {
+		e.say(err instanceof Error ? err.message : String(err));
+		return 0;
+	}
+	let res: { status: number; text: string };
+	try {
+		res = await httpGet(`${upstream}${PRESETS_PATH}`);
+	} catch {
+		e.say(`probe: DSI_UI ${here} ${NO_ANSWER}`);
+		return 0;
+	}
+	let listed: Array<{ id?: unknown; broken?: unknown }>;
+	try {
+		if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+		const body = JSON.parse(res.text) as { presets?: unknown };
+		if (!Array.isArray(body.presets)) throw new Error('no presets array');
+		listed = body.presets as Array<{ id?: unknown; broken?: unknown }>;
+	} catch (err) {
+		e.say(`probe: DSI_UI ${here} ${NO_ANSWER} (${err instanceof Error ? err.message : String(err)})`);
+		return 0;
+	}
+	const deps = e.readProfileDeps?.(profileDirFor(profileName)) ?? null;
+	const home = homedir();
+	const rows = bots.map((b): ProbeRow => {
+		const host = listed.find((p) => p.id === b.preset);
+		const message = typeof host?.broken === 'string' && host.broken !== '' ? stripForChat(host.broken) : '';
+		return {
+			bot: b.name,
+			preset: b.preset,
+			listed: host !== undefined,
+			broken: message !== '',
+			...mountSource(deps?.[PRESET_BUNDLE[b.preset] ?? ''], home),
+			message: message === '' ? '—' : message
+		};
+	});
+	e.say(renderProbe(rows));
+	const onDispatch = [...new Set(rows.filter((r) => DISPATCH_PRESETS.includes(r.preset)).map((r) => r.preset))];
+	if (onDispatch.length > 0) {
+		const d = mountSource(deps?.[DISPATCH_BUNDLE], home);
+		e.say(`${DISPATCH_BUNDLE} (dispatch row of ${onDispatch.join(', ')}) · ${d.mountedFrom}${d.staleLink ? ' — stale link' : ''}`);
+	}
+	if (deps === null) e.say(`profile ${profileName}: package.json not read — mount source unknown`);
+	return 0;
 }
 
 /**
@@ -73,6 +247,18 @@ export interface FaceConfig {
 /** A bot name is a settings key, an argv token and a file name — same rule as bots-config's BOT_NAME_RE. */
 const BOT_NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
 
+/**
+ * ADR-0133 Amendment 2 (D14) — a chat id as an argv token and a JSON field: digits on Telegram
+ * (`7349902759`), a jid on WhatsApp (`6281…@s.whatsapp.net`, `120363…@g.us`). NOT the pair
+ * rule (ALLOW_NUM_RE in the Face runner is digits-only): a WhatsApp id is not plain digits.
+ * One rule for the CLI and the Face verb — the runner imports this constant.
+ */
+export const CHAT_ID_RE = /^[0-9A-Za-z_.:@-]{1,128}$/;
+/** The SHAPE of `--every` only (`off`, or 1–4 digits then m/h); the bot's parseEveryArg decides the rest. */
+export const EVERY_RE = /^(?:off|\d{1,4}[mh])$/i;
+/** The longest task text the CLI forwards. */
+export const TASK_MAX = 1000;
+
 /** Bare = status. Slot 0 / 10 / junk, a missing or malformed --bot → a die-loud UsageError (ADR-0091 D7, ADR-0100 D2). */
 export function parseArgs(argv: string[], usage: string = DEFAULT_USAGE): FloorArgs {
 	const [head, ...rest] = argv;
@@ -85,6 +271,10 @@ export function parseArgs(argv: string[], usage: string = DEFAULT_USAGE): FloorA
 	let botGiven = false;
 	const allow: string[] = [];
 	let preset: string | null = null;
+	let profile: string | undefined;
+	let chat: string | null = null;
+	let every: string | null = null;
+	let task: string | null = null;
 	for (let i = 0; i < rest.length; i++) {
 		const arg = rest[i]!;
 		let raw: string | undefined;
@@ -104,6 +294,40 @@ export function parseArgs(argv: string[], usage: string = DEFAULT_USAGE): FloorA
 				throw new UsageError(`--preset needs a name matching ${BOT_NAME_RE.source} (got "${name ?? ''}") — ${usage}`);
 			}
 			preset = name;
+			continue;
+		}
+		// ADR-0132 D1: --profile belongs to `probe` only.
+		if (verb === 'probe' && (arg === '--profile' || arg.startsWith('--profile='))) {
+			const name = arg === '--profile' ? rest[++i] : arg.slice('--profile='.length);
+			if (name === undefined || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) || name === '.' || name === '..') {
+				throw new UsageError(`--profile needs a profile name (got "${name ?? ''}") — ${usage}`);
+			}
+			profile = name;
+			continue;
+		}
+		// ADR-0133 Amendment 2 (D14/D17): --chat belongs to `cadence` and `ctx`, --every / --task to `cadence` only; anywhere else they are unexpected.
+		if ((verb === 'cadence' || verb === 'ctx') && (arg === '--chat' || arg.startsWith('--chat='))) {
+			const id = arg === '--chat' ? rest[++i] : arg.slice('--chat='.length);
+			if (id === undefined || !CHAT_ID_RE.test(id)) {
+				throw new UsageError(`--chat needs a chat id (digits on Telegram, a jid like 1@s.whatsapp.net on WhatsApp; got "${id ?? ''}") — ${usage}`);
+			}
+			chat = id;
+			continue;
+		}
+		if (verb === 'cadence' && (arg === '--every' || arg.startsWith('--every='))) {
+			const value = arg === '--every' ? rest[++i] : arg.slice('--every='.length);
+			if (value === undefined || !EVERY_RE.test(value)) {
+				throw new UsageError(`--every needs <Nm|Nh> or off (got "${value ?? ''}") — ${usage}`);
+			}
+			every = value.toLowerCase();
+			continue;
+		}
+		if (verb === 'cadence' && (arg === '--task' || arg.startsWith('--task='))) {
+			const text = arg === '--task' ? rest[++i] : arg.slice('--task='.length);
+			if (text === undefined || text.trim().length === 0 || text.length > TASK_MAX) {
+				throw new UsageError(`--task needs the task text (1–${TASK_MAX} characters; got "${text ?? ''}") — ${usage}`);
+			}
+			task = text.trim();
 			continue;
 		}
 		if (arg === '--slot') raw = rest[++i];
@@ -133,10 +357,16 @@ export function parseArgs(argv: string[], usage: string = DEFAULT_USAGE): FloorA
 			throw new UsageError(err instanceof Error ? err.message : String(err));
 		}
 	}
-	return verb === 'pair' ? { verb, slot, bot, allow, preset } : { verb, slot, bot };
+	if (verb === 'cadence' || verb === 'ctx') {
+		if (chat === null) throw new UsageError(`--chat <id> is required — which chat? — ${usage}`);
+		if (verb === 'cadence' && every === null) throw new UsageError(`--every <Nm|Nh|off> is required — ${usage}`);
+		return { verb, slot, bot, chat, every, task };
+	}
+	if (verb === 'pair') return { verb, slot, bot, allow, preset };
+	return profile === undefined ? { verb, slot, bot } : { verb, slot, bot, profile };
 }
 
-const VERBS: readonly Verb[] = ['status', 'on', 'off', 'pair', 'unpair'];
+const VERBS: readonly Verb[] = ['status', 'probe', 'on', 'off', 'pair', 'unpair', 'cadence', 'ctx'];
 
 export interface OnPlan {
 	slot: number;
@@ -208,6 +438,39 @@ export function httpGet(url: string, timeoutMs = 1000): Promise<{ status: number
 		req.setTimeout(timeoutMs, () => req.destroy(new Error(`timeout after ${timeoutMs} ms`)));
 		req.on('error', reject);
 		req.end();
+	});
+}
+
+/** The status port's ONE write route (status-listener.ts, ADR-0133 Amendment 2 D14). */
+export const CADENCE_ROUTE = '/cadence';
+
+/**
+ * POST a JSON body over node:http — for the same reason as `httpGet` (the face's
+ * band holds fetch-blocked ports). Resolves with the status and the body; rejects
+ * on connection refused / timeout / any error. The production `httpPost` effect.
+ */
+export function httpPost(url: string, body: unknown, timeoutMs = 2000): Promise<{ status: number; text: string }> {
+	return new Promise((resolve, reject) => {
+		const target = new URL(url);
+		const payload = JSON.stringify(body);
+		const req = httpRequest(
+			{
+				hostname: target.hostname,
+				port: target.port,
+				path: `${target.pathname}${target.search}`,
+				method: 'POST',
+				headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) }
+			},
+			(res) => {
+				const chunks: Buffer[] = [];
+				res.on('data', (c: Buffer) => chunks.push(c));
+				res.on('end', () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
+				res.on('error', reject);
+			}
+		);
+		req.setTimeout(timeoutMs, () => req.destroy(new Error(`timeout after ${timeoutMs} ms`)));
+		req.on('error', reject);
+		req.end(payload);
 	});
 }
 
@@ -307,6 +570,18 @@ export interface FloorEffects {
 	 * message to emit via `say` and exit `1` without spawning.
 	 */
 	beforeSpawn?(plan: OnPlan): Promise<string | null> | string | null;
+	/**
+	 * ADR-0132 D1: the mounts of a DSH profile — `<profileDir>/package.json` →
+	 * `dependencies`. Null = nothing read. Absent on a face that cannot read
+	 * the profile: `probe` then prints `mounted from: —` and says so.
+	 */
+	readProfileDeps?(profileDir: string): Record<string, string> | null;
+	/**
+	 * ADR-0133 Amendment 2 (D14): POST a JSON body to a status port of the band — the
+	 * `cadence` verb's one call (production: `httpPost` above). Absent on a face that
+	 * cannot POST: `cadence` then dies loud instead of pretending.
+	 */
+	httpPost?(url: string, body: unknown): Promise<{ status: number; text: string }>;
 	say(line: string): void;
 }
 
@@ -707,22 +982,182 @@ async function stopBot(e: FloorEffects, slotArg: number | null, face: FaceConfig
 	return 0;
 }
 
+/** What the planner needs of the route's JSON answer (the shapes are status-listener.ts's). */
+function isRecord(v: unknown): v is Record<string, unknown> {
+	return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+const hhmm = (t: number): string => `${String(new Date(t).getHours()).padStart(2, '0')}:${String(new Date(t).getMinutes()).padStart(2, '0')}`;
+
+/** The status port's read route (D17) — the model's `/ctx`. */
+export const CTX_ROUTE = '/ctx';
+
+/**
+ * The guard `off` reads before it trusts a port (ADR-0091 D5), shared by both
+ * routes: the port must answer, carry the bot's status body, name THIS bot when
+ * it names one, and its pid's command line must be the bot's. Says the refusal
+ * itself and answers null when any of that fails.
+ */
+async function verifiedBase(
+	e: FloorEffects,
+	slotArg: number | null,
+	face: FaceConfig,
+	bot: string
+): Promise<{ base: string; at: string; where: string } | null> {
+	let slot: number;
+	let index: number;
+	try {
+		slot = slotForThisFloor(e.env, slotArg);
+		index = botIndexFor(face, e.env, slot, bot);
+	} catch (err) {
+		e.say(`${slotArg === null ? 'which floor? ' : ''}${err instanceof Error ? err.message : String(err)}`);
+		return null;
+	}
+	const where = `slot ${slot}, bot ${bot}`;
+	const base = face.statusUrlFor(slot, index).replace(/\/+$/, '');
+	const at = `${base}/`;
+	const own = await e.probe(slot, index);
+	if (own.kind === 'down') {
+		e.say(`error down — no bot for this floor (${where} -- ${at} closed): start it first`);
+		return null;
+	}
+	if (own.kind === 'foreign') {
+		e.say(`refusing: ${at} is held by something that is not the bot (${own.detail}) -- left alone`);
+		return null;
+	}
+	if (own.status.bot !== undefined && own.status.bot !== bot) {
+		e.say(`refusing: ${at} answers for bot "${own.status.bot}", not ${bot} -- left alone`);
+		return null;
+	}
+	const cmd = e.psCommand(own.status.pid);
+	if (!isBotCommand(cmd, face.pkgName, bot)) {
+		e.say(`refusing: ${at} names pid ${own.status.pid} but that process is not the bot ${bot} -- ${cmd ?? 'no such process'} (ADR-0091 D5)`);
+		return null;
+	}
+	return { base, at, where };
+}
+
+/**
+ * ADR-0133 Amendment 2 (D14) — `cadence`: the model's hand. The planner only
+ * CARRIES `{chatId, every, task}` to the bot's `POST /cadence`; the bot's own
+ * writer (the router's `setCadence`) does the write and its parser judges the
+ * interval — there is no second parser here. The port is verified to be THE bot
+ * first (the `off` guard), because a write is trusted only as far as its reader.
+ * Prints the router's own line (`every 1h — next HH:MM · task: <task>` /
+ * `notebook every off`); the route's refusal becomes a die-loud `error …` line.
+ */
+export async function runCadence(
+	e: FloorEffects,
+	slotArg: number | null,
+	face: FaceConfig,
+	args: { bot: string | null; chat: string | null; every: string | null; task: string | null }
+): Promise<number> {
+	if (args.bot === null) {
+		botRequired(e, slotArg, face);
+		return 1;
+	}
+	if (e.httpPost === undefined) {
+		e.say(`cadence: this face has no httpPost effect — cannot reach bot ${args.bot}`);
+		return 1;
+	}
+	const v = await verifiedBase(e, slotArg, face, args.bot);
+	if (v === null) return 1;
+	let res: { status: number; text: string };
+	try {
+		res = await e.httpPost(`${v.base}${CADENCE_ROUTE}`, { chatId: args.chat, every: args.every, ...(args.task === null ? {} : { task: args.task }) });
+	} catch (err) {
+		e.say(`error down — ${v.base}${CADENCE_ROUTE} did not answer (${err instanceof Error ? err.message : String(err)})`);
+		return 1;
+	}
+	let body: unknown = null;
+	try {
+		body = JSON.parse(res.text) as unknown;
+	} catch {
+		// not JSON: the HTTP status speaks below
+	}
+	if (res.status === 200 && isRecord(body) && body['ok'] === true) {
+		if (body['cleared'] === true) {
+			e.say('notebook every off');
+			return 0;
+		}
+		if (typeof body['every'] === 'string' && typeof body['nextAt'] === 'number' && typeof body['task'] === 'string') {
+			e.say(`every ${body['every']} — next ${hhmm(body['nextAt'])} · task: ${body['task']}`);
+			return 0;
+		}
+	}
+	const error = isRecord(body) && typeof body['error'] === 'string' ? body['error'] : `HTTP ${res.status}`;
+	const detail =
+		error === 'usage' && isRecord(body) && typeof body['usage'] === 'string'
+			? `: ${body['usage']}`
+			: error === 'unknown-chat'
+				? ` — no chat ${args.chat} in ${v.where}'s map (the id is the one /id answers in that chat)`
+				: '';
+	e.say(`error ${error}${detail}`);
+	return 1;
+}
+
+/**
+ * ADR-0133 Amendment 2 (D17 — operator decision 2026-12-19) — `ctx`: the READ.
+ * The planner carries `{chatId}` to the bot's `POST /ctx` and prints the line the
+ * router's `/ctx` replies with (`context: … — notebook on — every 1h · next … · beats N`,
+ * or `no session yet`). The same port guard as the write; nothing is written.
+ */
+export async function runCtx(e: FloorEffects, slotArg: number | null, face: FaceConfig, args: { bot: string | null; chat: string | null }): Promise<number> {
+	if (args.bot === null) {
+		botRequired(e, slotArg, face);
+		return 1;
+	}
+	if (e.httpPost === undefined) {
+		e.say(`ctx: this face has no httpPost effect — cannot reach bot ${args.bot}`);
+		return 1;
+	}
+	const v = await verifiedBase(e, slotArg, face, args.bot);
+	if (v === null) return 1;
+	let res: { status: number; text: string };
+	try {
+		res = await e.httpPost(`${v.base}${CTX_ROUTE}`, { chatId: args.chat });
+	} catch (err) {
+		e.say(`error down — ${v.base}${CTX_ROUTE} did not answer (${err instanceof Error ? err.message : String(err)})`);
+		return 1;
+	}
+	let body: unknown = null;
+	try {
+		body = JSON.parse(res.text) as unknown;
+	} catch {
+		// not JSON: the HTTP status speaks below
+	}
+	if (res.status === 200 && isRecord(body) && body['ok'] === true && typeof body['ctx'] === 'string') {
+		e.say(body['ctx']); // the router's own /ctx line, verbatim
+		return 0;
+	}
+	const error = isRecord(body) && typeof body['error'] === 'string' ? body['error'] : `HTTP ${res.status}`;
+	e.say(`error ${error}${error === 'unknown-chat' ? ` — no chat ${args.chat} in ${v.where}'s map (the id is the one /id answers in that chat)` : ''}`);
+	return 1;
+}
+
 /** The verb dispatch; a face's floor-cli passes its USAGE and FaceConfig in. */
 export async function main(argv: string[], e: FloorEffects, face: FaceConfig, usage: string = DEFAULT_USAGE): Promise<number> {
 	let args: FloorArgs;
+	const probe = argv[0] === 'probe'; // ADR-0132 D1: a malformed probe is still a report — exit 0.
 	try {
 		args = parseArgs(argv, usage);
 	} catch (err) {
 		e.say(err instanceof Error ? err.message : String(err));
-		return 1;
+		return probe ? 0 : 1;
 	}
 	switch (args.verb) {
 		case 'status':
 			return runStatus(e, args.slot, face, args.bot);
+		case 'probe':
+			return runProbe(e, args.slot, face, args.bot, args.profile ?? DEFAULT_PROFILE);
 		case 'on':
 			return runOn(e, args.slot, face, args.bot);
 		case 'off':
 			return runOff(e, args.slot, face, args.bot);
+		case 'cadence':
+			return runCadence(e, args.slot, face, { bot: args.bot, chat: args.chat ?? null, every: args.every ?? null, task: args.task ?? null });
+		case 'ctx':
+		return runCtx(e, args.slot, face, { bot: args.bot, chat: args.chat ?? null });
 		case 'pair':
 		case 'unpair':
 			// ADR-0105 D4/D5: the face owns the settings write; a face without the seam names its usage.

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { readWhatsAppSettings } from '../src/index.ts';
+import { botSettingsOf, readWhatsAppSettings } from '../src/index.ts';
 
 function settingsYaml(whatsapp: string): string {
 	const dir = mkdtempSync(join(tmpdir(), 'wa-settings-'));
@@ -88,5 +88,24 @@ describe('readWhatsAppSettings / botSettingsOf — wakeupBot and the private-cha
 		const path = join(dir, 'settings.yaml');
 		writeFileSync(path, 'telegram:\n  token: old-secret\nwhatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n', 'utf-8');
 		expect(readWhatsAppSettings(path).token).toBe('');
+	});
+});
+// ADR-0133 D2: the top-level `notebook` block rides only when the file has it; absent = off (D5).
+describe('readWhatsAppSettings / botSettingsOf — notebook block (ADR-0133 D2)', () => {
+	it('absent → no notebook key on the settings or the bot view', () => {
+		const s = readWhatsAppSettings(settingsYaml('  allowJids: ["1@s.whatsapp.net"]\n'));
+		expect('notebook' in s).toBe(false);
+		const b = botSettingsOf(s.bots[0]!, s.wakeupBot, s.notebook);
+		expect('notebook' in b).toBe(false);
+	});
+
+	it('present → the block reaches the router through botSettingsOf, verbatim', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'wa-settings-'));
+		const path = join(dir, 'settings.yaml');
+		writeFileSync(path, 'dsitoken: t\nnotebook:\n  contextWindow: 200000\n  rotateAtPercent: 30\nwhatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n', 'utf-8');
+		const s = readWhatsAppSettings(path);
+		expect(s.notebook).toEqual({ contextWindow: 200_000, rotateAtPercent: 30, hardStopPercent: 50 });
+		const b = botSettingsOf(s.bots[0]!, s.wakeupBot, s.notebook);
+		expect(b.notebook).toEqual({ contextWindow: 200_000, rotateAtPercent: 30, hardStopPercent: 50 });
 	});
 });

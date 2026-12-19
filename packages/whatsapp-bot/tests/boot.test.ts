@@ -415,7 +415,7 @@ describe('boot — the shared inbox (ADR-0113): the boot line, and the one place
 		expect(main.match(/ private messages: /g)).toHaveLength(1);		// ONE line, never two
 		// it sits after the slot check, so every exit-1 line above it is still the single line its test pins
 		expect(main.indexOf(' private messages: ')).toBeGreaterThan(main.indexOf('log(MISSING_SLOT_LINE)'));
-		expect(main).toContain('botSettingsOf(spec, settings.wakeupBot)'); // the section's wake character reaches the router
+		expect(main).toContain('botSettingsOf(spec, settings.wakeupBot, settings.notebook)'); // the section's wake character reaches the router
 	});
 
 	it('AC21 — routeUpdate calls privateGate, exactly once, and imports it from its own module (D9)', () => {

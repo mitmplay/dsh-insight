@@ -20,8 +20,10 @@ export const COMMANDS: readonly CommandRow[] = [
 	{ command: '/ws', description: 'set the cwd for the next /new (never moves a live session)' },
 	{ command: '/status', description: 'is the agent running?' },
 	{ command: '/cancel', description: 'stop the running turn' },
-	{ command: '/1', description: 'answer the pending question with option 1 (/2, /3 …)' },
-	{ command: '/skills', description: "list the host's skills for this chat's session, or run one: /skills <name> [args] (ADR-0092)" }
+	{ command: '/skills', description: "list the host's skills for this chat's session, or run one: /skills <name> [args] (ADR-0092)" },
+	{ command: '/ctx', description: "context load of this session; /ctx rotate starts a fresh one" },
+	{ command: '/notebook', description: 'on/off/every <Nm|Nh> <task>: GOAL.md + STATE.md, rotate at threshold, bot-owned beat' },
+	{ command: '/1', description: 'answer the pending question with option 1 (/2, /3 …)' }
 ];
 
 export const PATTERN_COMMAND = '/N';
@@ -34,7 +36,7 @@ export function menuCommands(): BotCommand[] {
 /** `unknown command — /id /new … /N /skills` — derived, never typed (D2). */
 export function unknownCommandHint(): string {
 	const names = COMMANDS.map((c) => c.command).filter((c) => c !== '/1');
-	return `unknown command — ${[...names.slice(0, -1), PATTERN_COMMAND, names[names.length - 1]].join(' ')}`;
+	return `unknown command — ${[...names, PATTERN_COMMAND].join(' ')}`; // ADR-0133: /N closes the line
 }
 
 /** The first line of the greeting — the only typed text on that path (ADR-0130 D2). */

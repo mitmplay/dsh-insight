@@ -44,3 +44,24 @@ describe('readTelegramSettings — parity with DSI telegram-config.ts (ADR-0100 
 		expect(readTelegramSettings(path).token).toBe('');
 	});
 });
+
+// ADR-0133 D2: the top-level `notebook` block rides only when the file has it; absent = off (D5).
+describe('readTelegramSettings — notebook block (ADR-0133 D2)', () => {
+	const read = (extra: string) => {
+		const path = join(mkdtempSync(join(tmpdir(), 'tg-settings-')), 'settings.yaml');
+		writeFileSync(path, `${BOTS_YAML}\n${extra}`);
+		return readTelegramSettings(path);
+	};
+
+	it('absent → no notebook key at all', () => {
+		const s = read('');
+		expect('notebook' in s).toBe(false);
+	});
+
+	it('present → contextWindow + defaults; junk values ignored, percents clamped', () => {
+		expect(read('notebook:\n  contextWindow: 1000000\n').notebook).toEqual({ contextWindow: 1_000_000, rotateAtPercent: 40, hardStopPercent: 50 });
+		expect(read('notebook:\n  rotateAtPercent: 35\n  hardStopPercent: 45\n').notebook).toEqual({ rotateAtPercent: 35, hardStopPercent: 50 - 5 });
+		expect(read('notebook: yes\n').notebook).toBeUndefined();
+		expect(read('notebook:\n  contextWindow: "1M"\n').notebook).toEqual({ rotateAtPercent: 40, hardStopPercent: 50 });
+	});
+});

@@ -137,6 +137,7 @@ describe('planSeal / applySeal — link the shelf, copy the marker, keep what is
 			join(pkg, '.agents/skills', 'dsi-telegram'),
 			join(pkg, '.agents/skills', 'dsi-whatsapp'),
 			join(pkg, '.agents/skills', 'dsi-settings'),
+			join(pkg, '.agents/skills', 'notebook'),
 			join(pkg, 'skills', 'dsi-adr'),
 			join(pkg, 'skills', 'dsi-rca'),
 			join(pkg, 'skills', 'dsi-spcheck'),
@@ -150,7 +151,7 @@ describe('planSeal / applySeal — link the shelf, copy the marker, keep what is
 		const stockedHome = fakeHome(['browse-url']);
 		writeFileSync(join(stockedHome.agentsDir, 'browse-url', 'SKILL.md'), "the operator's own copy");
 		const stocked = planSeal(manifest, { ...stockedHome, packageRoot: pkg });
-		expect(stocked.mirrors).toHaveLength(8); // never re-mirrored
+		expect(stocked.mirrors).toHaveLength(9); // never re-mirrored
 		expect(stocked.mirrors.some((mirror) => mirror.source === join(pkg, '.agents/skills', 'browse-url'))).toBe(false);
 		expect(stocked.links.filter((link) => link.name === 'browse-url')).toHaveLength(3);
 		mirrorSkills(join(pkg, '.agents/skills'), stockedHome.agentsDir); // the shelf step itself, run again
@@ -192,9 +193,9 @@ describe('planSeal / applySeal — link the shelf, copy the marker, keep what is
 		for (const [blueprint, skills] of Object.entries(manifest.skills)) {
 			expect(names(join(sealedRoot, blueprint))).toEqual(skills.map((skill) => skill.name).sort()); // exactly its list
 		}
-		expect(report.linked).toHaveLength(15);
+		expect(report.linked).toHaveLength(16) // 15 + notebook (ADR-0133 D8);
 		expect(report.copied).toHaveLength(3);
-		expect(report.mirrored.sort()).toEqual(['browse-url', 'dsi-adr', 'dsi-rca', 'dsi-settings', 'dsi-spcheck', 'dsi-spec', 'dsi-task', 'dsi-telegram', 'dsi-whatsapp']);
+		expect(report.mirrored.sort()).toEqual(['browse-url', 'dsi-adr', 'dsi-rca', 'dsi-settings', 'dsi-spcheck', 'dsi-spec', 'dsi-task', 'dsi-telegram', 'dsi-whatsapp', 'notebook']);
 		// ADR-0111 D3
 		expect(readlinkSync(join(sealedRoot, 'bot-std', 'browse-url'))).toBe(join(agentsDir, 'browse-url'));
 		expect(lstatSync(join(sealedRoot, 'bot-ops', 'brainstorming')).isSymbolicLink()).toBe(true);
@@ -215,7 +216,7 @@ describe('planSeal / applySeal — link the shelf, copy the marker, keep what is
 		expect(again.linked).toEqual([]);
 		expect(again.copied).toEqual([]);
 		expect(again.mirrored).toEqual([]);
-		expect(again.kept).toHaveLength(18);
+		expect(again.kept).toHaveLength(19) // 18 + notebook (ADR-0133 D8);
 		expect(names(join(sealedRoot, 'bot-ops'))).toEqual(snapshot);
 	});
 });
@@ -672,5 +673,17 @@ describe('blueprintsReady / waitForBlueprints — the page\'s own route decides'
 		const recovered = await waitForBlueprints(5175, { manifest, failFastOnAuth: false, budgetMs: 5_000, stepMs: 1, fetch: recovering });
 		expect(recoverCalls).toBe(4);
 		expect(recovered).toMatchObject({ ok: true, unreachable: null, authRejected: false });
+	});
+});
+
+// ADR-0133 D8: the notebook discipline is shelfed under bot-ops only, and its package folder ships.
+describe('blueprints.json — the notebook skill (ADR-0133 D8)', () => {
+	it('notebook is a package skill of bot-ops, and of no other blueprint; its folder exists in the template', () => {
+		const manifest = JSON.parse(readFileSync(join(import.meta.dirname, '..', '..', 'template', 'bot-presets', 'blueprints.json'), 'utf-8')) as Manifest;
+		const on = Object.entries(manifest.skills).filter(([, skills]) => skills.some((s) => s.name === 'notebook')).map(([b]) => b);
+		expect(on).toEqual(['bot-ops']);
+		const row = manifest.skills['bot-ops']!.find((s) => s.name === 'notebook')!;
+		expect(row).toMatchObject({ source: 'package', packageDir: '.agents/skills' });
+		expect(existsSync(join(import.meta.dirname, '..', '..', '.agents', 'skills', 'notebook', 'SKILL.md'))).toBe(true);
 	});
 });

@@ -20,6 +20,14 @@ describe('floor-runner — Face bot CLI validation and execution (ADR-0122 D2)',
 			expect(validateBotRequest('whatsapp', null)).toEqual({ ok: true, value: { face: 'whatsapp', verb: 'status' } });
 		});
 
+		it('ADR-0132 D1: probe is an accepted verb on both faces and is forwarded as verb probe with its bot/slot', () => { // 1.6
+			for (const face of ['whatsapp', 'telegram'] as const) {
+				expect(validateBotRequest(face, { verb: 'probe' })).toEqual({ ok: true, value: { face, verb: 'probe' } });
+				expect(validateBotRequest(face, { verb: 'probe', bot: 'ops', slot: 2 })).toEqual({ ok: true, value: { face, verb: 'probe', bot: 'ops', slot: 2 } });
+				expect(buildBotCliArgs({ face, verb: 'probe', bot: 'ops', slot: 2 })).toEqual(['probe', '--bot', 'ops', '--slot', '2']);
+			}
+		});
+
 		it('accepts all 5 WhatsApp verbs and pair options', () => {
 			for (const verb of ['status', 'on', 'off', 'pair', 'unpair'] as const) {
 				const res = validateBotRequest('whatsapp', { verb, bot: 'whatsapp-1', slot: 2 });
@@ -74,6 +82,51 @@ describe('floor-runner — Face bot CLI validation and execution (ADR-0122 D2)',
 				expect(validateBotRequest('whatsapp', { verb: 'pair', bot: 'sales', allow: badAllow }).ok).toBe(false);
 			}
 			expect(validateBotRequest('whatsapp', { verb: 'pair', bot: 'sales', preset: 'Bad;rm' }).ok).toBe(false);
+		});
+		it('ADR-0133 Amendment 2 (D14): cadence on both faces needs bot + chat + every (task optional), validates the three, and refuses them on every other verb', () => {
+			for (const face of ['whatsapp', 'telegram'] as const) {
+				expect(validateBotRequest(face, { verb: 'cadence', bot: 'ops', chat: '7349902759', every: '1h', task: 'reply with the word PING only' })).toEqual({
+					ok: true,
+					value: { face, verb: 'cadence', bot: 'ops', chat: '7349902759', every: '1h', task: 'reply with the word PING only' }
+				});
+				// a WhatsApp jid is a chat id; OFF is normalised; without a task the key is absent (the bot refuses an arm, not the runner)
+				expect(validateBotRequest(face, { verb: 'cadence', bot: 'ops', chat: '6281123456@s.whatsapp.net', every: 'OFF' })).toEqual({
+					ok: true,
+					value: { face, verb: 'cadence', bot: 'ops', chat: '6281123456@s.whatsapp.net', every: 'off' }
+				});
+				for (const input of [{ verb: 'cadence', bot: 'ops', chat: '7' }, { verb: 'cadence', bot: 'ops', every: '1h' }, { verb: 'cadence', chat: '7', every: '1h' }]) {
+					const res = validateBotRequest(face, input);
+					expect(res.ok, JSON.stringify(input)).toBe(false);
+					if (!res.ok) expect(res.error).toMatch(/^cadence needs (every|chat|bot)/);
+				}
+				for (const bad of [{ chat: '7 3' }, { chat: 7 }, { every: 'hourly' }, { every: 3600000 }, { task: '  ' }, { task: 'x'.repeat(1001) }]) {
+					expect(validateBotRequest(face, { verb: 'cadence', bot: 'ops', chat: '7', every: '1h', ...bad }).ok, JSON.stringify(bad)).toBe(false);
+				}
+				// the existing verbs are untouched: the cadence args are refused on every one of them
+				for (const verb of ['status', 'probe', 'on', 'off'] as const) {
+					expect(validateBotRequest(face, { verb, bot: 'ops', chat: '7' }).ok).toBe(false);
+				}
+			}
+			expect(validateBotRequest('whatsapp', { verb: 'pair', bot: 'sales', every: '1h' }).ok).toBe(false);
+			expect(buildBotCliArgs({ face: 'telegram', verb: 'cadence', bot: 'ops', chat: '7349902759', every: '1h', task: 'reply with the word PING only' })).toEqual([
+				'cadence', '--bot', 'ops', '--chat', '7349902759', '--every', '1h', '--task', 'reply with the word PING only'
+			]);
+		});
+
+		it('ADR-0133 Amendment 2 (D17): ctx on both faces needs bot + chat only — every/task are refused — and the argv is ctx --bot --chat', () => {
+			for (const face of ['whatsapp', 'telegram'] as const) {
+				expect(validateBotRequest(face, { verb: 'ctx', bot: 'ops', chat: '7349902759' })).toEqual({ ok: true, value: { face, verb: 'ctx', bot: 'ops', chat: '7349902759' } });
+				expect(validateBotRequest(face, { verb: 'ctx', bot: 'ops', chat: '6281123456@s.whatsapp.net' }).ok).toBe(true); // a jid is a chat id
+				for (const input of [{ verb: 'ctx', chat: '7' }, { verb: 'ctx', bot: 'ops' }, { verb: 'ctx', bot: 'ops', chat: '7', every: '1h' }, { verb: 'ctx', bot: 'ops', chat: '7', task: 'x' }, { verb: 'ctx', bot: 'ops', chat: '7 3' }]) {
+					const res = validateBotRequest(face, input);
+					expect(res.ok, JSON.stringify(input)).toBe(false);
+					if (!res.ok) expect(res.error).toMatch(/ctx needs|only supported|invalid chat/);
+				}
+				// every earlier verb still validates exactly as before
+				for (const verb of ['status', 'probe', 'on', 'off'] as const) expect(validateBotRequest(face, { verb, bot: 'ops' }).ok, verb).toBe(true);
+				expect(validateBotRequest(face, { verb: 'cadence', bot: 'ops', chat: '7', every: 'off' }).ok).toBe(true);
+			}
+			expect(buildBotCliArgs({ face: 'telegram', verb: 'ctx', bot: 'ops', chat: '7349902759', slot: 2 })).toEqual(['ctx', '--bot', 'ops', '--chat', '7349902759', '--slot', '2']);
 		});
 	});
 

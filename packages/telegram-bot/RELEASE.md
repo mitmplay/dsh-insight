@@ -1,5 +1,14 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.13.0
+
+2026-12-20 — **The Notebook, the Notebook Cadence and the Notebook Hand on the Telegram door (ADR-0133, Amendment 1–2).** Publish is **operator-gated**. Bumped from 0.12.0 as MINOR (ADR-0093 D5: feature). Lockstep with `@deepseek-insight/dsi` 0.23.0 (root `bots.telegram` pin = 0.13.0) and `@deepseek-insight/chat-bridge` 0.10.0.
+
+- **`/notebook every <Nm|Nh> <task>` and `/notebook off` (`src/index.ts`, `0ceeb7c4`)** — the bot owns the beat; the cadence record is keyed by chat and fires from the bot's own tick.
+- **Cadence write-through (`src/index.ts`, `00b3020f`)** — the Telegram door wires `cadenceSeam(map, save, now?)` into `startStatusListener`; `POST /cadence` writes through the router's own `setCadence` / `clearCadence` / `touchChat` / `save`. Pinned by the door's cadence tests (+3).
+- **`cadence` and `ctx` verbs on `floor-cli.ts` (`eadb713d`, `4520dba6`)** — `dsi-telegram cadence --bot … --chat … --every <…|off>` and `dsi-telegram ctx --bot … --chat …`; `defaultEffects` gains the production `httpPost`.
+- **`probe` verb (ADR-0132, `35fd462b`)** — the blueprint bubble carries the cause; broken blueprints are reachable through the presets route.
+
 ## 0.12.0
 
 2026-12-18 — **The Start Handshake (ADR-0130, `d739ebc7`).** Publish is **operator-gated**. Bumped from 0.11.0 as MINOR (ADR-0093 D5: feature). **Stale-package bump**: this feature merged after `telegram-bot-v0.11.0` landed on npm, so the published 0.11.0 never carried it; lockstep with `@deepseek-insight/dsi` 0.22.1 (root `bots.telegram` pin = 0.12.0).

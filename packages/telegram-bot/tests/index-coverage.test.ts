@@ -760,7 +760,7 @@ describe('main() — full boot-to-shutdown lifecycles', () => {
 			}
 			if (url.endsWith('/api/dsh/sessions')) {
 				if (createSessionMode === 'dsi-error') {
-					return jsonResponse({ error: { code: 'host/offline', message: 'down' } }, 503);
+					return jsonResponse({ error: { code: 'host/offline', message: 'DSH RPC host/offline: down at /home/op/.dsi/logs/x.log' } }, 503); // ADR-0132 D2: the bubble prints this cause, path stripped
 				}
 				throw new TypeError('ECONNREFUSED');
 			}
@@ -881,7 +881,9 @@ describe('main() — full boot-to-shutdown lifecycles', () => {
 		expect(errs.filter((e) => e.includes('topic rejected, sent without one'))).toHaveLength(2);
 		expect(mockState.bots[0]?.api.sendMessage).toHaveBeenCalledTimes(2);
 
-		expect(ctxMessages.some((m) => m.text === 'Something went wrong: 503 host/offline')).toBe(true);
+		// ADR-0132 D2 (1.3-T): the bubble is the host's cause (DSH prefix off, path → last segment) + the probe hint on its own line.
+		expect(ctxMessages.some((m) => m.text === 'Something went wrong: down at x.log\n→ dsi-telegram --probe')).toBe(true);
+		expect(ctxMessages.some((m) => m.text.includes('503 host/offline') || m.text.includes('/home/op'))).toBe(false);
 		expect(ctxMessages.some((m) => m.text === 'Something went wrong: unknown error')).toBe(true);
 		expect(mockState.bots[0]?.api.raw.getForumTopicInfo).toHaveBeenCalledWith({ chat_id: GROUP_CHAT, message_thread_id: 46 });
 		expect(mockState.bots[0]?.api.editMessageText).toHaveBeenCalledWith(GROUP_CHAT, 50, 'foreign reply', expect.anything());

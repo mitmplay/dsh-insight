@@ -261,12 +261,12 @@ describe('template bot-presets — the Blueprint Shelf (ADR-0111)', () => {
 		expect(readdirSync(join(real, 'bot-presets', 'markers')).every((name) => listed.has(name))).toBe(true);
 	});
 
-	it('exactly two skills are global (brainstorming, bro); the three lists hold the 18 sealed entries', () => {
+	it('exactly two skills are global (brainstorming, bro); the three lists hold the 19 sealed entries', () => {
 		const all = Object.values(manifest.skills).flat();
 		expect(Object.keys(manifest.skills).sort()).toEqual(['bot-coder', 'bot-ops', 'bot-std']);
-		expect(all).toHaveLength(18);
+		expect(all).toHaveLength(19); // 18 + notebook (ADR-0133 D8)
 		expect([...new Set(all.filter((skill) => skill.source === 'global').map((skill) => skill.name))].sort()).toEqual(['brainstorming', 'bro']);
-		expect(all.filter((skill) => skill.source === 'package')).toHaveLength(11); // 9 shipped skills, browse-url in all three
+		expect(all.filter((skill) => skill.source === 'package')).toHaveLength(12); // 10 shipped skills, browse-url in all three (+ notebook, ADR-0133 D8)
 		expect(all.filter((skill) => skill.source === 'global')).toHaveLength(4); // 2 skills, each sealed by two blueprints
 		expect(all.filter((skill) => skill.source === 'marker')).toHaveLength(3);
 		for (const skills of Object.values(manifest.skills)) expect(new Set(skills.map((skill) => skill.name)).size).toBe(skills.length);

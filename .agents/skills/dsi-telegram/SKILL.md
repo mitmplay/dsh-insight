@@ -1,9 +1,9 @@
 ---
 name: dsi-telegram
-description: "The floor's Telegram bot as a declared citizen (ADR-0091 The Bot Slot, ADR-0122 The Face MCP Door). Run /dsi-telegram bare — or ask 'is my Telegram bot up, which DSI is it on' — for the status table of every floor's bot; /dsi-telegram --on --bot <name> starts ONE declared bot detached (--bot is REQUIRED — no bot is bare-named, ADR-0100 as amended); /dsi-telegram --off --bot <name> stops only that bot by its verified pid. Agents call the DSI Face MCP tool mcp__dsi__telegram (loaded on demand via mcp__dsi__load_tools) — never touching Brain disk or local ~/.dsi/settings.yaml."
+description: "The floor's Telegram bot as a declared citizen (ADR-0091 The Bot Slot, ADR-0122 The Face MCP Door). Run /dsi-telegram bare — or ask 'is my Telegram bot up, which DSI is it on' — for the status table of every floor's bot; /dsi-telegram --probe (verb probe) says whether each bot's blueprint is listed, flagged broken by the host, and which copy is mounted (ADR-0132); /dsi-telegram --on --bot <name> starts ONE declared bot detached (--bot is REQUIRED — no bot is bare-named, ADR-0100 as amended); /dsi-telegram --off --bot <name> stops only that bot by its verified pid. Agents call the DSI Face MCP tool mcp__dsi__telegram (loaded on demand via mcp__dsi__load_tools) — never touching Brain disk or local ~/.dsi/settings.yaml."
 ---
 
-# dsi-telegram — status · on · off
+# dsi-telegram — status · probe · on · off
 
 Companions: ADR-0122 (The Face MCP Door — DSI serves `/api/mcp` and DSH connects via `dsh-mcp-manager` with `toolLoading: on-demand` so split-floor agents never touch Brain disk); ADR-0091 (`dev/architectural-decission/2026-12/`) for WHY the bot has a slot; ADR-0100 (and its 2026-12-06 D1/D2 amendment) for MANY bots on one floor and why every bot is named; ADR-0090 for the bot itself; ADR-0093 for the bot as its own npm package; KB `dev/kb/telegram/telegram-bridge.md` for day to day. This skill is the DO-path: one MCP tool call, read its output verbatim.
 
@@ -21,6 +21,7 @@ Companions: ADR-0122 (The Face MCP Door — DSI serves `/api/mcp` and DSH connec
 | "start the ops bot" / `/dsi-telegram --on --bot ops` | `mcp__dsi__telegram({ verb: "on", bot: "ops" })` |
 | "stop the ops bot" / `/dsi-telegram --off --bot ops` | `mcp__dsi__telegram({ verb: "off", bot: "ops" })` — never another bot's |
 | "which bots are up?" / "which bots are there?" | `mcp__dsi__telegram({ verb: "status" })` — one row per declared bot |
+| "is the blueprint healthy?" / "which blueprint does the bot run?" / bare health check / a chat bubble that says `Something went wrong: …` | `mcp__dsi__telegram({ verb: "probe" })` — one row per declared bot (add `bot: "<name>"` for one) |
 | "have one bot hand a task to another" / "watch a hand-off in the group" / "why did nothing appear when I asked X to ask Y?" | nothing to run from here — it is a Telegram message: `@whezagl_bot ask relaywizard <the task>` → four messages in order (ADR-0101). The `dispatch` tool is mounted only in the `telegram-ops` preset; if a NEW ops session lacks it, the preset row was edited after boot — re-mount with `plugin_manager set_bundle` off/on `@local/dsh-telegram-presets`. Mechanics: `dev/kb/2026-12-06 - KB — Bot-to-Bot Dispatch — …md` |
 
 ### ⛔ If `mcp__dsi__*` is unavailable — STOP LOUDLY, NEVER fall back locally
@@ -59,6 +60,20 @@ With more than one declared bot the table gains a `bot` column and one row per b
 
 `running` is `up`, `down`, or `foreign` (the port is held by something that is not the bot — a note line says what; `--off` will refuse). `this floor: unstamped` means this session has no `DSI_UI` — the table is still the answer; pass `--slot k` to act.
 
+### `floor probe` (always exit 0 — a report, never a gate; opens NO session, changes nothing)
+
+``
+bot · preset · listed · broken · mounted from · host message
+<bot> · bot-ops · yes · no · ~/.dsi/bundles/dsh-telegram-presets · —
+@local/dsh-tool-dispatch (dispatch row of bot-ops) · ~/.dsi/bundles/dsh-tool-dispatch
+```
+
+One row per declared bot (`--bot <name>` keeps one). `preset` is the blueprint the bot builds every session from (its `agentPreset`). `listed: no` — the host does not list that preset. `broken: yes` — the host could not load the blueprint; `host message` is the host's own sentence, paths and ids stripped. `mounted from` is `~/.dsi/bundles/<bundle>` (installed by the shelf) or the profile's dependency spec verbatim; a `link:` anywhere else carries **`— stale link`**: the bot runs an old copy, and that is the operator's edit to make (ADR-0132 D3), never yours. `—` means the profile's `package.json` could not be read (a note line says so).
+
+- `probe: DSI_UI is unset` / `probe: DSI_UI <url> did not answer — /api/dsh/presets` — this session is unstamped or DSI is down; report the line, change nothing.
+- `no bot named "<name>" — declared: …` — the same refusal `on`/`off` give; ask which bot.
+
+A refusal bubble in chat now reads `Something went wrong: <the host's cause>` + `→ dsi-telegram --probe`: run the probe and report both, verbatim.
 ### `floor on --bot <name>`
 
 - `running (slot 1, bot <name>, pid <pid>, upstream http://127.0.0.1:5x75, log ~/.dsi/logs/telegram-bot-1-<name>.log)` — started; repeat the bot, the pid and the upstream.

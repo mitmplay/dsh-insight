@@ -8,22 +8,28 @@
  *   floor status [--slot k]   every floor's bot: running · pid · uptime · upstream — exit 0 always (D6)
  *   floor on    [--slot k]    slot from the DSI_UI stamp (or --slot), spawn the bot detached, poll its port (D3/D4)
  *   floor off   [--slot k]    ask the port for the pid, verify the command line, SIGTERM (SIGKILL after 3 s, reported) (D5)
- */
+*   floor probe [--bot <name>] [--profile <name>]   blueprint health per declared bot — listed · broken · mounted from · host message (ADR-0132 D1)
+ *   floor cadence --bot <name> --chat <id> --every <Nm|Nh|off> [--task <text>] [--slot k]   ADR-0133 Amendment 2 (D14): the model's hand — POST the bot's one write route
+*/
 import { execFileSync, spawn as nodeSpawn } from 'node:child_process';
 import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { DEFAULT_BOT_PRESET } from '@deepseek-insight/chat-bridge/bots-config.ts';
 import { ensureDsiTokenInText, formatDsiTokenNotice } from '@deepseek-insight/chat-bridge/dsi-token.ts';
-import { httpGet, main as planMain, parseStatusBody, type FaceConfig, type FloorEffects } from '@deepseek-insight/chat-bridge/floor-plan.ts';
+import { httpGet, httpPost, main as planMain, parseStatusBody, readProfileDepsFromDisk, type FaceConfig, type FloorEffects } from '@deepseek-insight/chat-bridge/floor-plan.ts';
 import { statusUrl, telegramPortForSlot } from '@deepseek-insight/chat-bridge/slot.ts';
 
 import { DEFAULT_SETTINGS_PATH, readTelegramSettings } from './index.ts';
 
 const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-export const USAGE = 'usage: pnpm --dir packages/telegram-bot floor <status|on|off> --bot <name> [--slot k]';
+export const USAGE =
+	'usage: pnpm --dir packages/telegram-bot floor <status|probe|on|off|cadence> --bot <name> [--slot k]' +
+	'\nfloor cadence --bot <name> --chat <id> --every <Nm|Nh|off> [--task <text>]' +
+	'\nfloor ctx --bot <name> --chat <id> [--slot k]';
 
 /** `~/.dsi/settings.yaml` unless DSI_CONFIG_PATH says otherwise — the same file the bot boots from. */
 export function settingsPathFor(env: Record<string, string | undefined>): string {
@@ -83,7 +89,9 @@ export const TELEGRAM_FACE: FaceConfig = {
 	botsFor: (env) =>
 		readTelegramSettings(settingsPathFor(env)).bots.map((spec, index) => ({
 			name: spec.name,
-			index
+			index,
+			// ADR-0132 D1: the blueprint `probe` asks the host about — the settings agentPreset, defaulted by the reader (ADR-0108 D2).
+			preset: spec.agentPreset ?? DEFAULT_BOT_PRESET
 		}))
 };
 
@@ -152,6 +160,10 @@ export function defaultEffects(env: NodeJS.ProcessEnv = process.env, spawn: type
 		now: () => Date.now(),
 		// every bot's log carries its name: telegram-bot-<slot>-<bot>.log (ADR-0100 D2 as amended)
 		logPathFor: (slot, bot) => join(homedir(), '.dsi', 'logs', `telegram-bot-${slot}-${bot}.log`),
+		// ADR-0132 D1: `probe` reads the profile's mounts — one read of package.json, never a write.
+		readProfileDeps: readProfileDepsFromDisk,
+		// ADR-0133 Amendment 2 (D14): the cadence verb's one POST (node:http — the band is fetch-blocked).
+		httpPost,
 		readSettingsFile: () => readFileSync(path(), 'utf8'),
 		writeSettingsFile: (text) => {
 			const target = path();

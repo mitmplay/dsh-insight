@@ -21,7 +21,8 @@ describe('floor-cli — the Telegram face (ADR-0093 D2/D4 as amended by 0.1.1)',
 	});
 
 	it('the USAGE line names the checkout spelling and the face the CLI belongs to', () => {
-		expect(USAGE).toBe('usage: pnpm --dir packages/telegram-bot floor <status|on|off> --bot <name> [--slot k]'); // ADR-0100 D2 as amended: --bot is required
+		// ADR-0100 D2 as amended: --bot is required; ADR-0132 D1: probe; ADR-0133 Amendment 2 (D14): cadence — the model's hand
+		expect(USAGE).toBe('usage: pnpm --dir packages/telegram-bot floor <status|probe|on|off|cadence> --bot <name> [--slot k]\nfloor cadence --bot <name> --chat <id> --every <Nm|Nh|off> [--task <text>]\nfloor ctx --bot <name> --chat <id> [--slot k]');
 	});
 
 	it('the production probe never uses fetch() — the WHATWG blocklist would blind slot 1', () => {
@@ -80,7 +81,11 @@ describe('floor-cli — spawn with --bot, per-bot port and log (ADR-0100 D2)', (
 	it('the face declares every bots[] entry in order (botsFor), from the file the env names; a malformed list AND a flat block die loud here', () => {
 		const settingsPath = join(mkdtempSync(join(tmpdir(), 'tg-face-')), 'settings.yaml');
 		writeFileSync(settingsPath, OPS_YAML);
-		expect(TELEGRAM_FACE.botsFor!({ DSI_CONFIG_PATH: settingsPath }, 1)).toEqual([{ name: 'default', index: 0 }, { name: 'ops', index: 1 }]);
+		// ADR-0132 D1 (1.5): every declared bot carries its blueprint preset — the settings agentPreset, else the sealed default (ADR-0108 D2).
+		expect(TELEGRAM_FACE.botsFor!({ DSI_CONFIG_PATH: settingsPath }, 1)).toEqual([{ name: 'default', index: 0, preset: 'bot-std' }, { name: 'ops', index: 1, preset: 'bot-std' }]);
+		const presetPath = join(mkdtempSync(join(tmpdir(), 'tg-face-')), 'settings.yaml');
+		writeFileSync(presetPath, OPS_YAML.replace('- name: ops\n', '- name: ops\n      agentPreset: bot-ops\n'));
+		expect(TELEGRAM_FACE.botsFor!({ DSI_CONFIG_PATH: presetPath }, 1)[1]).toEqual({ name: 'ops', index: 1, preset: 'bot-ops' });
 		const flat = join(mkdtempSync(join(tmpdir(), 'tg-face-')), 'settings.yaml');
 		writeFileSync(flat, 'telegram:\n  botToken: a\n  allowUserIds: [1]\n  token: t\n');
 		expect(() => TELEGRAM_FACE.botsFor!({ DSI_CONFIG_PATH: flat }, 1)).toThrow(/has no bots list — wrap the block in bots:/); // no flat alias (ADR-0100 D1 as amended)
@@ -227,4 +232,3 @@ describe('ADR-0116 D3/D5 — telegram floor on lazy beforeSpawn dsitoken ensure 
 		expect(bad.said[0]).toContain('dsitoken');
 	});
 });
-

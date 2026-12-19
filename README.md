@@ -89,7 +89,8 @@ Instead of giving a chat window every tool and skill on your machine, Harness-bo
 
 **Shared across both Telegram and WhatsApp:**
 
-- **One command set:** `/new`, `/new --coder`, `/ws <path>`, `/status`, `/cancel`, `/skills`, `/id`, plus `/1`, `/2`… to answer agent questions.
+- **One command set:** `/new`, `/new --coder`, `/ws <path>`, `/status`, `/cancel`, `/skills`, `/id`, `/ctx`, `/notebook`, plus `/1`, `/2`… to answer agent questions.
+- **The notebook (ADR-0133):** a long-running chat keeps its goal outside the conversation. `/notebook on` stamps one line on every prompt telling the agent to read `GOAL.md` and `STATE.md` in the workspace; after each reply the bot measures the session's context from the ledger, and at the threshold (`notebook.rotateAtPercent`, default 40) it asks the old session to write `STATE.md`, opens a fresh session in the same cwd, and logs the decision under `~/.dsi/notebook/`. `/ctx` shows the load; `/ctx rotate` forces it. Set `notebook.contextWindow` in `~/.dsi/settings.yaml` (the wire carries no window — without it the bot reports tokens only and never rotates by itself). The writing discipline is the `notebook` skill on the ops bot's shelf.
 - **Diagrams arrive as pictures:** a mermaid block in a reply is rendered on the Face machine's Chrome and sent as a photo after the text (same rule on both doors, ADR-0125).
 - **Text, photos and documents:** vision-capable models see photos directly; if the active model cannot read images, the bot tells you honestly, saves the file into the workspace, and asks the agent again by path.
 - **Many bots on one floor:** declare multiple Telegram bots (`telegram.bots[]`) and up to seven WhatsApp numbers (`whatsapp.bots[]`) — each with its own blueprint, allow-list and chat map.

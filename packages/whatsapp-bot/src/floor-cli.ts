@@ -14,7 +14,9 @@
  *   floor off   [--bot name] [--slot k]         ask the port for the pid, verify the command line AND --bot, SIGTERM (SIGKILL after 3 s, reported) (D5)
  *   floor pair   --bot name [--allow n]… [--preset p] [--slot k]   write the entry FIRST, then start it inside the pair window; the QR is in the log (D4)
  *   floor unpair --bot name [--slot k]          stop → logout → move the credentials aside → remove the entry (D5)
- *
+*   floor probe [--bot name] [--profile name]   blueprint health per declared bot — listed · broken · mounted from · host message (ADR-0132 D1)
+ *   floor cadence --bot <name> --chat <id> --every <Nm|Nh|off> [--task <text>] [--slot k]   ADR-0133 Amendment 2 (D14): the model's hand — POST the bot's one write route
+*
  * The bot never edits settings (D4); the settings editor (settings-edit.ts) never touches
  * the disk — the face does the backup, the temp file and the rename (D8).
  */
@@ -24,11 +26,11 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { readWhatsAppBots } from '@deepseek-insight/chat-bridge/bots-config.ts';
+import { DEFAULT_BOT_PRESET, readWhatsAppBots } from '@deepseek-insight/chat-bridge/bots-config.ts';
 import { canAutoOpenBrowser, defaultBrowserLaunchContext, pairUrlFor } from '@deepseek-insight/chat-bridge/browser-launch.ts';
 import { createDsiClient } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { ensureDsiTokenInText, formatDsiTokenNotice } from '@deepseek-insight/chat-bridge/dsi-token.ts';
-import { httpGet, main as planMain, parseStatusBody, runOff, slotForThisFloor, startBot, type FaceConfig, type FloorEffects, type OnPlan } from '@deepseek-insight/chat-bridge/floor-plan.ts';
+import { httpGet, httpPost, main as planMain, parseStatusBody, readProfileDepsFromDisk, runOff, slotForThisFloor, startBot, type FaceConfig, type FloorEffects, type OnPlan } from '@deepseek-insight/chat-bridge/floor-plan.ts';
 import { WHATSAPP_BOTS_PER_FLOOR, whatsappPortForSlot, whatsappStatusUrl } from '@deepseek-insight/chat-bridge/slot.ts';
 import YAML from 'yaml';
 
@@ -38,8 +40,10 @@ import { readWhatsAppBotsFromText, removeWhatsAppBot, upsertWhatsAppBot } from '
 const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 export const USAGE =
-	'usage: pnpm --dir packages/whatsapp-bot floor <status|on|off|pair|unpair> [--bot <name>] [--slot k]' +
-	'\nfloor pair --bot <name> [--allow <number>]… [--preset <name>]';
+	'usage: pnpm --dir packages/whatsapp-bot floor <status|probe|on|off|pair|unpair|cadence> [--bot <name>] [--slot k]' +
+	'\nfloor pair --bot <name> [--allow <number>]… [--preset <name>]' +
+	'\nfloor cadence --bot <name> --chat <id> --every <Nm|Nh|off> [--task <text>]' +
+	'\nfloor ctx --bot <name> --chat <id> [--slot k]';
 
 /** The bot every install has today: the flat block is this one bot (ADR-0105 D1). */
 export const WHATSAPP_BOT_NAME = 'whatsapp';
@@ -193,6 +197,10 @@ export function defaultEffects(env: NodeJS.ProcessEnv = process.env): WhatsAppFa
 		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 		now: () => Date.now(),
 		logPathFor,
+		// ADR-0132 D1: `probe` reads the profile's mounts — one read of package.json, never a write.
+		readProfileDeps: readProfileDepsFromDisk,
+		// ADR-0133 Amendment 2 (D14): the cadence verb's one POST (node:http — the band is fetch-blocked).
+		httpPost,
 		readSettingsFile: () => readFileSync(path(), 'utf8'),
 		writeSettingsFile: (text) => {
 			// ADR-0105 D8: the write IS the probe — a denied write throws here and nothing is spawned.
@@ -274,10 +282,11 @@ export function logPathFor(slot: number, bot: string = WHATSAPP_BOT_NAME): strin
 
 export const STATUS_PORT_ENV = 'DSI_WHATSAPP_PORT';
 
-/** The declared bots of the file the effects read: {name, index} in order (ADR-0105 D1). */
-export function declaredBotsFromText(text: string): { name: string; index: number }[] {
+/** The declared bots of the file the effects read: {name, index, preset} in order (ADR-0105 D1; preset per ADR-0132 D1). */
+export function declaredBotsFromText(text: string): { name: string; index: number; preset: string }[] {
 	const doc = (YAML.parse(text) ?? {}) as Record<string, unknown>;
-	return readWhatsAppBots(doc).map((b, index) => ({ name: b.name, index }));
+	// ADR-0132 D1: each declared bot carries its blueprint preset (agentPreset, defaulted by the reader — ADR-0108 D2) for `probe`.
+	return readWhatsAppBots(doc).map((b, index) => ({ name: b.name, index, preset: b.agentPreset ?? DEFAULT_BOT_PRESET }));
 }
 
 /**

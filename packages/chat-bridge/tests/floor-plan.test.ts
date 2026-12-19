@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 
 import { statusUrl, telegramPortForSlot, whatsappPortForSlot, whatsappStatusUrl } from '../src/slot.ts';
 import { startStatusListener } from '../src/status-listener.ts';
+import { NOTEBOOK_USAGE } from '../src/notebook.ts';
 import {
 	httpGet,
 	OFF_TIMEOUT_MS,
@@ -12,6 +13,8 @@ import {
 	parseArgs,
 	parseStatusBody,
 	planOn,
+	runCadence,
+	runCtx,
 	runOff,
 	runOn,
 	runStatus,
@@ -19,6 +22,7 @@ import {
 	renderTable,
 	slotForThisFloor,
 	startBot,
+	UsageError,
 	DEFAULT_IDENTITY_NOTE,
 	type FaceConfig,
 	type FloorEffects,
@@ -30,8 +34,8 @@ import {
 const UP = 'http://127.0.0.1:5175';
 
 /** The two faces (a FaceConfig is the bot's name + where its status port lives). */
-const TG: FaceConfig = { pkgName: 'telegram-bot', portForSlot: telegramPortForSlot, statusUrlFor: statusUrl, botsFor: () => [{ name: 'default', index: 0 }] };
-const WA: FaceConfig = { pkgName: 'whatsapp-bot', portForSlot: whatsappPortForSlot, statusUrlFor: whatsappStatusUrl, botsFor: () => [{ name: 'whatsapp', index: 0 }] };
+const TG: FaceConfig = { pkgName: 'telegram-bot', portForSlot: telegramPortForSlot, statusUrlFor: statusUrl, botsFor: () => [{ name: 'default', index: 0, preset: 'bot-std' }] };
+const WA: FaceConfig = { pkgName: 'whatsapp-bot', portForSlot: whatsappPortForSlot, statusUrlFor: whatsappStatusUrl, botsFor: () => [{ name: 'whatsapp', index: 0, preset: 'bot-std' }] };
 
 function body(pid: number, over: Partial<StatusBody> = {}): StatusBody {
 	return { ok: true, slot: 1, pid, upstream: UP, startedAt: '2026-12-02T16:00:00.000Z', allowCount: 1, ...over };
@@ -374,8 +378,8 @@ describe('httpGet — the real HTTP path (node:http, not fetch: 4190 is a fetch-
 describe('--bot — one row, one port and one kill per declared bot (ADR-0100 D2)', () => {
 	const OPS_CMD = 'node /repo/packages/telegram-bot/dist/index.js --bot ops';
 	const DECLARED = [
-		{ name: 'default', index: 0 },
-		{ name: 'ops', index: 1 }
+		{ name: 'default', index: 0, preset: 'bot-std' },
+		{ name: 'ops', index: 1, preset: 'bot-ops' }
 	];
 	const MANY: FaceConfig = { ...TG, botsFor: () => DECLARED };
 
@@ -475,7 +479,7 @@ describe('--bot — one row, one port and one kill per declared bot (ADR-0100 D2
 
 	it('a face that declares ONE bot prints the unchanged table — no bot column; renderTable takes showBot explicitly, derived from the list not from a word', async () => {
 		const f = fakeMany();
-		const ONE: FaceConfig = { ...TG, botsFor: () => [{ name: 'default', index: 0 }] };
+		const ONE: FaceConfig = { ...TG, botsFor: () => [{ name: 'default', index: 0, preset: 'bot-std' }] };
 		expect(await runStatus(f.e, 1, ONE)).toBe(0);
 		expect(f.said[0]!.split('\n')).toHaveLength(3);
 		expect(f.said[0]).toMatch(/^slot\s+running\s+pid\s+uptime\s+upstream\n[- ]+\n1\s+down\s+—\s+—\s+—$/);
@@ -626,9 +630,9 @@ const WAM: FaceConfig = {
 	portForSlot: whatsappPortForSlot,
 	statusUrlFor: whatsappStatusUrl,
 	botsFor: () => [
-		{ name: 'whatsapp', index: 0 },
-		{ name: 'sales', index: 1 },
-		{ name: 'ops', index: 2 }
+		{ name: 'whatsapp', index: 0, preset: 'bot-std' },
+		{ name: 'sales', index: 1, preset: 'bot-ops' },
+		{ name: 'ops', index: 2, preset: 'bot-coder' }
 	],
 	bareOn: true,
 	showsPairing: true,
@@ -934,3 +938,155 @@ describe('ADR-0117 D5 — honest live-port pairing probe in runOn and runStatus'
 	});
 });
 
+// ─── ADR-0133 Amendment 2 (D14) — the model's hand ───────────────────────────
+describe('cadence — the model\'s hand carried to the bot\'s ONE write route (ADR-0133 Amendment 2, D14)', () => {
+	const NEXT = new Date(2026, 11, 19, 16, 51).getTime();
+	const hhmm = (t: number): string => `${String(new Date(t).getHours()).padStart(2, '0')}:${String(new Date(t).getMinutes()).padStart(2, '0')}`;
+	/** Telegram slot 1: the port answers for bot `default` AND pid 4242's command line is the bot's. */
+	const tgUp = (): ReturnType<typeof fake> =>
+		fake({ env: { DSI_UI: UP }, answers: { 1: { kind: 'status', status: body(4242, { bot: 'default' }) } }, commands: { 4242: DEFAULT_CMD } });
+	/** A recording httpPost: every call is kept and answered from `replies` in order (the last one repeats). */
+	const recording = (f: ReturnType<typeof fake>, ...replies: Array<{ status: number; text: string } | Error>): Array<[string, unknown]> => {
+		const posted: Array<[string, unknown]> = [];
+		f.e.httpPost = async (url, payload) => {
+			posted.push([url, payload]);
+			const r = replies[Math.min(posted.length - 1, replies.length - 1)]!;
+			if (r instanceof Error) throw r;
+			return r;
+		};
+		return posted;
+	};
+
+	it('parseArgs: cadence carries --chat / --every / --task (off needs no task; a jid is a chat id); a missing one, a bad shape, or the flags on another verb die loud', () => {
+		expect(parseArgs(['cadence', '--bot', 'default', '--chat', '7349902759', '--every', '1h', '--task', 'reply with the word PING only'])).toEqual(
+			{ verb: 'cadence', slot: null, bot: 'default', chat: '7349902759', every: '1h', task: 'reply with the word PING only' }
+		);
+		expect(parseArgs(['cadence', '--bot=wa', '--chat=6281123456@s.whatsapp.net', '--every=OFF', '--slot=2'])).toEqual(
+			{ verb: 'cadence', slot: 2, bot: 'wa', chat: '6281123456@s.whatsapp.net', every: 'off', task: null }
+		);
+		// a WhatsApp group jid, and a Telegram supergroup id (negative) — neither is plain digits
+		expect(parseArgs(['cadence', '--bot', 'default', '--chat', '120363012345678901@g.us', '--every', '5m'])).toMatchObject({ chat: '120363012345678901@g.us', every: '5m', task: null });
+		expect(parseArgs(['cadence', '--bot', 'default', '--chat', '-1001234567890', '--every', '5m']).chat).toBe('-1001234567890');
+		// 2m passes the SHAPE here — the bot's parseEveryArg is the ONE parser that refuses it (400 at the port)
+		expect(parseArgs(['cadence', '--bot', 'default', '--chat', '7', '--every', '2m']).every).toBe('2m');
+		for (const bad of [
+			['cadence', '--bot', 'default', '--every', '1h', '--task', 'x'], // no --chat
+			['cadence', '--bot', 'default', '--chat', '7'], // no --every
+			['cadence', '--bot', 'default', '--chat', '7 3', '--every', '1h'], // whitespace is never a chat id
+			['cadence', '--bot', 'default', '--chat', '7', '--every', 'hourly'], // not <Nm|Nh|off>
+			['cadence', '--bot', 'default', '--chat', '7', '--every', '1h', '--task', '   '], // a blank task
+			['on', '--chat', '7'], // cadence-only flags on another verb
+			['status', '--every', '1h'],
+			['off', '--task', 'x']
+		]) {
+			expect(() => parseArgs(bad), bad.join(' ')).toThrow(UsageError);
+			expect(() => parseArgs(bad), bad.join(' ')).toThrow(/usage/);
+		}
+	});
+
+	it('runCadence: POSTs <statusUrl(slot)>/cadence with exactly {chatId, every, task} once the port proves it is THE bot; the printed lines are the router\'s', async () => {
+		const f = tgUp();
+		const posted = recording(
+			f,
+			{ status: 200, text: JSON.stringify({ ok: true, every: '1h', nextAt: NEXT, task: 'reply with the word PING only' }) },
+			{ status: 200, text: JSON.stringify({ ok: true, cleared: true }) }
+		);
+		expect(await runCadence(f.e, null, TG, { bot: 'default', chat: '7349902759', every: '1h', task: 'reply with the word PING only' })).toBe(0);
+		// the router's own reply to `/notebook every 1h …` on an already-armed chat — byte for byte
+		expect(f.said).toEqual([`every 1h — next ${hhmm(NEXT)} · task: reply with the word PING only`]);
+		expect(await runCadence(f.e, null, TG, { bot: 'default', chat: '7349902759', every: 'off', task: null })).toBe(0);
+		expect(f.said[1]).toBe('notebook every off'); // the router's reply to `/notebook every off`
+		expect(posted).toEqual([
+			['http://127.0.0.1:4190/cadence', { chatId: '7349902759', every: '1h', task: 'reply with the word PING only' }],
+			['http://127.0.0.1:4190/cadence', { chatId: '7349902759', every: 'off' }] // no task key without --task
+		]);
+		// the face decides the port (the WhatsApp row is 4k50) and a jid rides along untouched
+		const w = fake({ env: { DSI_UI: UP }, answers: { 1: { kind: 'status', status: body(4243) } }, commands: { 4243: 'node /repo/packages/whatsapp-bot/dist/index.js --bot whatsapp' } });
+		const wPosted = recording(w, { status: 200, text: JSON.stringify({ ok: true, cleared: true }) });
+		expect(await runCadence(w.e, null, WA, { bot: 'whatsapp', chat: '6281123456@s.whatsapp.net', every: 'off', task: null })).toBe(0);
+		expect(wPosted).toEqual([['http://127.0.0.1:4150/cadence', { chatId: '6281123456@s.whatsapp.net', every: 'off' }]]);
+	});
+
+	it('the refusals die loud with exit 1 and never reach the write: a closed or foreign port, an unverified pid, usage (400), unknown-chat (404), no answer, a face without httpPost', async () => {
+		const closed = fake({ env: { DSI_UI: UP } });
+		const closedPosted = recording(closed, { status: 200, text: '{}' });
+		expect(await runCadence(closed.e, null, TG, { bot: 'default', chat: '7', every: '1h', task: 'x' })).toBe(1);
+		expect(closed.said).toEqual(['error down — no bot for this floor (slot 1, bot default -- http://127.0.0.1:4190/ closed): start it first']);
+		const foreign = fake({ env: { DSI_UI: UP }, answers: { 1: { kind: 'foreign', detail: 'HTTP 404: not found' } } });
+		const foreignPosted = recording(foreign, { status: 200, text: '{}' });
+		expect(await runCadence(foreign.e, null, TG, { bot: 'default', chat: '7', every: '1h', task: 'x' })).toBe(1);
+		expect(foreign.said).toEqual(['refusing: http://127.0.0.1:4190/ is held by something that is not the bot (HTTP 404: not found) -- left alone']);
+		const unverified = fake({ env: { DSI_UI: UP }, answers: { 1: { kind: 'status', status: body(4242, { bot: 'default' }) } } }); // no command line for pid 4242
+		const unverifiedPosted = recording(unverified, { status: 200, text: '{}' });
+		expect(await runCadence(unverified.e, null, TG, { bot: 'default', chat: '7', every: '1h', task: 'x' })).toBe(1);
+		expect(unverified.said).toEqual(['refusing: http://127.0.0.1:4190/ names pid 4242 but that process is not the bot default -- no such process (ADR-0091 D5)']);
+		expect([closedPosted, foreignPosted, unverifiedPosted].map((p) => p.length)).toEqual([0, 0, 0]); // no write was attempted
+		// the route's own refusals become `error <why>`
+		const f = tgUp();
+		recording(
+			f,
+			{ status: 400, text: JSON.stringify({ ok: false, error: 'usage', usage: NOTEBOOK_USAGE }) },
+			{ status: 404, text: JSON.stringify({ ok: false, error: 'unknown-chat' }) },
+			new Error('boom'),
+			{ status: 500, text: 'not json' }
+		);
+		expect(await runCadence(f.e, null, TG, { bot: 'default', chat: '7', every: '2m', task: 'x' })).toBe(1);
+		expect(f.said[0]).toBe(`error usage: ${NOTEBOOK_USAGE}`);
+		expect(await runCadence(f.e, null, TG, { bot: 'default', chat: '123456789', every: '1h', task: 'x' })).toBe(1);
+		expect(f.said[1]).toBe(`error unknown-chat — no chat 123456789 in slot 1, bot default's map (the id is the one /id answers in that chat)`);
+		expect(await runCadence(f.e, null, TG, { bot: 'default', chat: '7', every: '1h', task: 'x' })).toBe(1);
+		expect(f.said[2]).toBe('error down — http://127.0.0.1:4190/cadence did not answer (boom)');
+		expect(await runCadence(f.e, null, TG, { bot: 'default', chat: '7', every: '1h', task: 'x' })).toBe(1);
+		expect(f.said[3]).toBe('error HTTP 500');
+		// a face that cannot POST says so; a missing --bot gets the declared names
+		const bare = tgUp();
+		expect(await runCadence(bare.e, null, TG, { bot: 'default', chat: '7', every: '1h', task: 'x' })).toBe(1);
+		expect(bare.said).toEqual(['cadence: this face has no httpPost effect — cannot reach bot default']);
+		const noBot = tgUp();
+		expect(await runCadence(noBot.e, null, TG, { bot: null, chat: '7', every: '1h', task: 'x' })).toBe(1);
+		expect(noBot.said).toEqual(['--bot <name> is required — which bot? declared: default']);
+	});
+
+	it('D17 — ctx: parseArgs takes --bot and --chat only (every / task die loud); runCtx POSTs <statusUrl>/ctx with {chatId} and prints the route line verbatim', async () => {
+			expect(parseArgs(['ctx', '--bot', 'default', '--chat', '7349902759'])).toEqual({ verb: 'ctx', slot: null, bot: 'default', chat: '7349902759', every: null, task: null });
+			expect(parseArgs(['ctx', '--bot', 'wa', '--chat', '6281123456@s.whatsapp.net', '--slot', '2'])).toMatchObject({ verb: 'ctx', slot: 2, bot: 'wa', chat: '6281123456@s.whatsapp.net' });
+		for (const bad of [['ctx', '--bot', 'default'], ['ctx', '--bot', 'default', '--chat', '7', '--every', '1h'], ['ctx', '--bot', 'default', '--chat', '7', '--task', 'x']]) { // a missing --bot is run time's line, not a parse error
+				expect(() => parseArgs(bad), bad.join(' ')).toThrow(UsageError);
+			}
+			const f = tgUp();
+			const posted = recording(f, { status: 200, text: JSON.stringify({ ok: true, ctx: 'context: 430k of 1000k (43%) — notebook on — every 1h · next 16:51 · beats 3' }) });
+			expect(await runCtx(f.e, null, TG, { bot: 'default', chat: '7349902759' })).toBe(0);
+			expect(f.said).toEqual(['context: 430k of 1000k (43%) — notebook on — every 1h · next 16:51 · beats 3']); // the router's own /ctx line
+			expect(posted).toEqual([['http://127.0.0.1:4190/ctx', { chatId: '7349902759' }]]); // the read carries the chat id and nothing else
+	});
+
+	it('D17 — ctx refusals: the same port guard as the write (nothing is POSTed), unknown-chat (404), no session is a 200 line, no answer, a face without httpPost, no --bot', async () => {
+			const closed = fake({ env: { DSI_UI: UP } });
+			const closedPosted = recording(closed, { status: 200, text: '{}' });
+			expect(await runCtx(closed.e, null, TG, { bot: 'default', chat: '7' })).toBe(1);
+			expect(closed.said).toEqual(['error down — no bot for this floor (slot 1, bot default -- http://127.0.0.1:4190/ closed): start it first']);
+			const unverified = fake({ env: { DSI_UI: UP }, answers: { 1: { kind: 'status', status: body(4242, { bot: 'default' }) } } }); // no command line for pid 4242
+			const unverifiedPosted = recording(unverified, { status: 200, text: '{}' });
+			expect(await runCtx(unverified.e, null, TG, { bot: 'default', chat: '7' })).toBe(1);
+			expect([closedPosted, unverifiedPosted].map((p) => p.length)).toEqual([0, 0]); // no read was attempted
+			const f = tgUp();
+			recording(
+				f,
+				{ status: 404, text: JSON.stringify({ ok: false, error: 'unknown-chat' }) },
+				{ status: 200, text: JSON.stringify({ ok: true, ctx: 'no session yet — send a message or /new' }) },
+				new Error('boom')
+			);
+			expect(await runCtx(f.e, null, TG, { bot: 'default', chat: '123456789' })).toBe(1);
+			expect(f.said).toEqual([`error unknown-chat — no chat 123456789 in slot 1, bot default's map (the id is the one /id answers in that chat)`]);
+			expect(await runCtx(f.e, null, TG, { bot: 'default', chat: '8' })).toBe(0); // the door's own no-session line is a 200, not an error
+			expect(f.said[1]).toBe('no session yet — send a message or /new');
+			expect(await runCtx(f.e, null, TG, { bot: 'default', chat: '7' })).toBe(1);
+			expect(f.said[2]).toBe('error down — http://127.0.0.1:4190/ctx did not answer (boom)');
+			const bare = tgUp();
+			expect(await runCtx(bare.e, null, TG, { bot: 'default', chat: '7' })).toBe(1);
+			expect(bare.said).toEqual(['ctx: this face has no httpPost effect — cannot reach bot default']);
+			const noBot = tgUp();
+			expect(await runCtx(noBot.e, null, TG, { bot: null, chat: '7' })).toBe(1);
+			expect(noBot.said).toEqual(['--bot <name> is required — which bot? declared: default']);
+	});
+});

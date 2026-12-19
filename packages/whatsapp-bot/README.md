@@ -80,6 +80,10 @@ pnpm --dir packages/whatsapp-bot floor <status|on|off> [--slot k]
 
 The npm tarball ships **compiled JavaScript in `dist/`**, with the shared bridge modules compiled inside it (`dist/chat-bridge/src/*.js`) — the package is self-contained and never depends on a published `chat-bridge` (ADR-0098 D1 amendment E1). `pnpm publish` runs the whole ritual by itself: `prepack` builds, `prepublishOnly` = typecheck → test → publint.
 
+## Notebook (ADR-0133)
+
+`/notebook on` arms this chat: every prompt then starts with one line telling the agent that `GOAL.md` and `STATE.md` live in the workspace, and after each reply the bot reads the session's context load from the ledger (uncached input + cache read + cache write). At `notebook.rotateAtPercent` (default 40) it asks the old session to write `STATE.md`, opens a fresh session in the same cwd, and appends one line to `~/.dsi/notebook/<bot>/<chatId>.jsonl`. `/ctx` shows the load; `/ctx rotate` forces a rotation. The window comes from `notebook.contextWindow` in `~/.dsi/settings.yaml` — absent means tokens-only lines and no automatic rotation.
+
 ## Commands
 
 | Command | What it does |
@@ -89,8 +93,10 @@ The npm tarball ships **compiled JavaScript in `dist/`**, with the shared bridge
 | `/ws <path>` | set the cwd for the next /new (never moves a live session) |
 | `/status` | is the agent running? |
 | `/cancel` | stop the running turn |
-| `/N` | answer the pending question with option 1 (/2, /3 …) |
 | `/skills` | list the host's skills for this chat's session, or run one: /skills <name> [args] (ADR-0092) |
+| `/ctx` | context load of this session; /ctx rotate starts a fresh one |
+| `/notebook` | on/off/every <Nm\|Nh> <task>: GOAL.md + STATE.md, rotate at threshold, bot-owned beat (ADR-0133) |
+| `/N` | answer the pending question with option 1 (/2, /3 …) |
 | anything else | a prompt — text, photo, or document |
 
 The table is **pinned by test** to `src/commands.ts` (`COMMANDS`), the one list the router and the `unknown command` hint read; `/N` is one row (`/1`). There is no menu to declare — WhatsApp has none. Bare `/skill-name` is not a skill invocation here; the door is `/skills <name>` (ADR-0092 D4). A slash word that is not a command is never a prompt.

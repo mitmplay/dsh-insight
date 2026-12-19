@@ -50,6 +50,7 @@ describe('dsi-whatsapp skill — three copies, one quoted description (W4 4.3-T,
 		// ADR-0122 D4: agents use the Face MCP recipe (five verbs, zero bash/curl)
 		expect(body).toContain('mcp__dsi__load_tools');
 		expect(body).toContain('mcp__dsi__whatsapp({ verb: "status" })');
+		expect(body).toContain('mcp__dsi__whatsapp({ verb: "probe" })'); // ADR-0132 D1: the sixth verb
 		expect(body).toContain('mcp__dsi__whatsapp({ verb: "on" })');
 		expect(body).toContain('mcp__dsi__whatsapp({ verb: "off" })');
 		expect(body).toContain('mcp__dsi__whatsapp({ verb: "pair", bot: "<name>", allow?: ["<digits>"], preset?: "<name>" })');

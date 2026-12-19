@@ -22,6 +22,23 @@ export interface ChatRecord {
 	dtime?: string | null;
 	/** Sanitized alphanumeric correlation id of the inbound message that last touched this record (ADR-0123 D1, ADR-0115). */
 	crid?: string | null;
+	/** ADR-0133 D5: present (`true`) when the chat ran `/notebook on` — header on every prompt, load measured after every reply. Absent = off. */
+	notebook?: true;
+	/** ADR-0133 Amendment 1 (D9–D12): the bot-owned beat. Present only on an armed chat; `/notebook off` and `/notebook every off` remove it. */
+	cadence?: ChatCadence;
+}
+/** The bot-owned beat's durable state (ADR-0133 Amendment 1). */
+export interface ChatCadence {
+	/** The interval in milliseconds (`5m` → 300000). */
+	everyMs: number;
+	/** The task the beat asks for, verbatim. */
+	task: string;
+	/** Epoch ms of the next due; ≤ now means due. */
+	nextAt: number;
+	/** Epoch ms of the last beat or beat-skip handled. */
+	lastAt?: number;
+	/** Beats sent so far (the `/ctx` suffix and the report read it). */
+	beats?: number;
 }
 export interface ChatTouchMeta {
 	dtime?: string;
@@ -67,11 +84,14 @@ export function loadChatMap(path: string, label = 'chat-map'): ChatMap {
 		const out: ChatMap = {};
 		for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
 			const r = (value ?? {}) as Partial<ChatRecord>;
+			const cadence = cadenceOf(r.cadence);
 			out[key] = {
 				sessionId: typeof r.sessionId === 'string' ? r.sessionId : null,
 				cwd: typeof r.cwd === 'string' && r.cwd.length > 0 ? r.cwd : DEFAULT_CWD,
 				dtime: typeof r.dtime === 'string' && r.dtime.length > 0 ? r.dtime : null,
-				crid: typeof r.crid === 'string' ? cleanCrid(r.crid) : null
+				crid: typeof r.crid === 'string' ? cleanCrid(r.crid) : null,
+				...(r.notebook === true ? { notebook: true as const } : {}),
+				...(cadence === undefined ? {} : { cadence })
 			};
 		}
 		return out;
@@ -93,7 +113,9 @@ export function saveChatMap(map: ChatMap, path: string): void {
 			sessionId: rec.sessionId,
 			cwd: rec.cwd,
 			dtime: rec.dtime ?? null,
-			crid: rec.crid ?? null
+			crid: rec.crid ?? null,
+			...(rec.notebook === true ? { notebook: true } : {}),
+			...(rec.cadence === undefined ? {} : { cadence: rec.cadence })
 		};
 	}
 	writeFileSync(tmp, JSON.stringify(normalized, null, 2) + '\n', 'utf-8');
@@ -102,6 +124,19 @@ export function saveChatMap(map: ChatMap, path: string): void {
 
 export function keyOf(chatId: ChatId): string {
 	return String(chatId);
+}
+
+/** A cadence read from disk is kept only when well-formed (everyMs > 0, non-empty task, finite nextAt); optional numbers must be finite. */
+function cadenceOf(c: unknown): ChatCadence | undefined {
+	if (typeof c !== 'object' || c === null || Array.isArray(c)) return undefined;
+	const o = c as Record<string, unknown>;
+	if (typeof o['everyMs'] !== 'number' || !Number.isFinite(o['everyMs']) || o['everyMs'] <= 0) return undefined;
+	if (typeof o['task'] !== 'string' || o['task'].length === 0) return undefined;
+	if (typeof o['nextAt'] !== 'number' || !Number.isFinite(o['nextAt'])) return undefined;
+	const opt = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+	const lastAt = opt(o['lastAt']);
+	const beats = opt(o['beats']);
+	return { everyMs: o['everyMs'], task: o['task'], nextAt: o['nextAt'], ...(lastAt === undefined ? {} : { lastAt }), ...(beats === undefined ? {} : { beats }) };
 }
 
 /** The chat's record, created with defaults ({sessionId:null, cwd:DEFAULT_CWD, dtime:null, crid:null}) on first touch. */
@@ -138,6 +173,30 @@ export function setCwd(map: ChatMap, chatId: ChatId, cwd: string, meta?: ChatTou
 	const rec = get(map, chatId);
 	rec.cwd = cwd;
 	if (meta) applyTouchMeta(rec, meta);
+	return rec;
+}
+
+/** ADR-0133 D5 — arm or disarm the notebook for this chat; the session and cwd are untouched. */
+export function setNotebook(map: ChatMap, chatId: ChatId, on: boolean, meta?: ChatTouchMeta): ChatRecord {
+	const rec = get(map, chatId);
+	if (on) rec.notebook = true;
+	else delete rec.notebook;
+	if (meta) applyTouchMeta(rec, meta);
+	return rec;
+}
+
+/** ADR-0133 Amendment 1 (D12) — set the beat for this chat and arm the notebook; `nextAt` is the caller's (epoch ms). */
+export function setCadence(map: ChatMap, chatId: ChatId, everyMs: number, task: string, nextAt: number): ChatRecord {
+	const rec = get(map, chatId);
+	rec.notebook = true;
+	rec.cadence = { everyMs, task, nextAt };
+	return rec;
+}
+
+/** ADR-0133 Amendment 1 (D12) — remove the beat; the notebook stays as it was (the door disarms on `/notebook off`). */
+export function clearCadence(map: ChatMap, chatId: ChatId): ChatRecord {
+	const rec = get(map, chatId);
+	delete rec.cadence;
 	return rec;
 }
 
