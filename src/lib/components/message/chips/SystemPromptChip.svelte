@@ -32,7 +32,7 @@
 	} = $props();
 </script>
 
-<div class="text-xs" data-testid="system-prompt-chip" data-open={open}>
+<div class="min-w-0 max-w-full text-xs" data-testid="system-prompt-chip" data-open={open}>
 	<button
 		type="button"
 		onclick={() => ontoggle?.()}
@@ -56,9 +56,9 @@
 	{#if open}
 		<div
 			data-testid="system-prompt-body"
-			class="mt-1 rounded-md border border-text-muted/20 bg-surface0/5 p-2"
+			class="mt-1 w-full min-w-0 rounded-md border border-text-muted/20 bg-surface0/5 p-2"
 		>
-			<pre class="max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-text-secondary">{text}</pre>
+			<pre class="context-body-text max-h-72 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] leading-relaxed text-text-secondary">{text}</pre>
 		</div>
 	{/if}
 </div>

@@ -35,7 +35,7 @@
 	{#if open}
 		<pre
 			data-testid="runtime-context-body"
-			class="mt-1 max-w-2xl overflow-x-auto whitespace-pre-wrap break-words rounded-lg bg-surface p-2 font-mono text-[11px] text-text-secondary ring-1 ring-surface-border"
+			class="mt-1 w-full min-w-0 max-w-2xl overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-lg bg-surface p-2 context-body-text text-text-secondary ring-1 ring-surface-border"
 		>{text}</pre>
 	{/if}
 </div>

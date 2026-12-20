@@ -1,3 +1,18 @@
+## 0.23.1
+
+Bumped from 0.23.0 — the transcript's context bodies fit their bubble and read in one voice.
+
+### Bug fixes
+- **The system-prompt body sized itself to its longest line (`c972dbca`)** — the disclosure body sat in a flex row as an item with `min-width: auto`, and its `<pre>` carried only Tailwind `break-words` (`overflow-wrap: break-word`), which the spec excludes from min-content sizing; the chip floored at the prompt line's unwrapped width (649px) inside a 577px bubble and was clipped by the transcript. Chip root `min-w-0 max-w-full`, body `w-full min-w-0`, `<pre>` `[overflow-wrap:anywhere]`; the bubble's 80% width rule is untouched. Live-measured body right edge 1103 → 979 against a 996 bubble edge. RCA: `dev/kb/rca/2026-12/2026-12-21 - RCA — The Body That Asked the Text How Wide to Be`.
+
+### Features
+- **Context popups go flat (`567ce691`)** — `ChipPopup` gains an opt-in `flat` look (near-transparent fill, muted border, no shadow); user approval, runtime-context, skills and time context now share the system-prompt body's fill. Tool/think/file popups keep the elevated card.
+- **Section text contrast (`567ce691`)** — `ContextSnapshotBody` section text moves from the muted secondary to primary (measured `rgb(108,117,125)` → `rgb(33,37,41)`, the color the markdown skills body already used); the section `<p>` and `RuntimeContextChip` take `overflow-wrap:anywhere` + `min-w-0` (the RCA's latent siblings).
+- **Every context body reads in one voice (`26b78e90`)** — 12px Inter instead of 11px mono: a `.context-body-text` rule beside the app's `.md-content` font contract; the system-prompt `<pre>` and runtime/time-context section `<p>` drop their override. Live-measured `12px Inter` on system prompt, user approval, runtime-context, skills, time context.
+
+### Docs
+- ADR-0133 Amendment 3 — 24h run evidence, Amendment 1 Accepted, D18 rotation needs a forced test (`898d2366`).
+
 ## 0.23.0
 
 Bumped from 0.22.1 — the Notebook owns its clock: file-state and session rotation for bot chats, the bot owns the beat (`/notebook every`), and the model gets a hand (cadence armed by tool call, `ctx` verb, Face MCP headline that names the cadence). Plus the Blueprint Health Door.

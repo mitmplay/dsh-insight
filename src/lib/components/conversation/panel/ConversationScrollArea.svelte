@@ -308,7 +308,7 @@
 							</div>
 							{#if group.context.some((ctx) => ctx.id === openChipId)}
 								{@const ctx = group.context.find((c) => c.id === openChipId)!}
-								<ChipPopup>
+								<ChipPopup flat>
 									<!-- Markdown prose, ToolCallDetail/FileContentViewer parity:
 									     injections are markdown sources (AGENTS.md, skill catalog),
 									     and the renderer is escape-first so wire noise stays text. -->
@@ -333,7 +333,7 @@
 						</div>
 						{#if group.entries.some((ctx) => ctx.id === openChipId)}
 							{@const ctx = group.entries.find((c) => c.id === openChipId)!}
-							<ChipPopup>
+							<ChipPopup flat>
 								<!-- Markdown prose, ToolCallDetail/FileContentViewer parity:
 								     injections are markdown sources (AGENTS.md, skill catalog),
 								     and the renderer is escape-first so wire noise stays text. -->

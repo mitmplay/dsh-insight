@@ -402,6 +402,15 @@ body {
 	font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
+/* Context-chip bodies (system prompt, runtime/time-context sections) — the
+ * same Inter stack at 12px as the markdown skills body, so every context
+ * popup reads in one voice (2026-12-21). A <pre> needs the family spelled
+ * out: preflight forces monospace on it. */
+.context-body-text {
+	font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+	font-size: 12px;
+}
+
 .md-content {
 	font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 	/* Long unbroken tokens (paths, URLs, hashes) must wrap inside the popup —
