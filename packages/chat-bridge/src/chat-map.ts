@@ -39,6 +39,8 @@ export interface ChatCadence {
 	lastAt?: number;
 	/** Beats sent so far (the `/ctx` suffix and the report read it). */
 	beats?: number;
+	/** ADR-0133 Amendment 4 (D20): consecutive failed beats; absent = none. Read by `cadenceOf` on load, carried by the settle, reset by the next sent beat. */
+	failStreak?: number;
 }
 export interface ChatTouchMeta {
 	dtime?: string;
@@ -136,7 +138,8 @@ function cadenceOf(c: unknown): ChatCadence | undefined {
 	const opt = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 	const lastAt = opt(o['lastAt']);
 	const beats = opt(o['beats']);
-	return { everyMs: o['everyMs'], task: o['task'], nextAt: o['nextAt'], ...(lastAt === undefined ? {} : { lastAt }), ...(beats === undefined ? {} : { beats }) };
+	const failStreak = opt(o['failStreak']);
+	return { everyMs: o['everyMs'], task: o['task'], nextAt: o['nextAt'], ...(lastAt === undefined ? {} : { lastAt }), ...(beats === undefined ? {} : { beats }), ...(failStreak === undefined ? {} : { failStreak }) };
 }
 
 /** The chat's record, created with defaults ({sessionId:null, cwd:DEFAULT_CWD, dtime:null, crid:null}) on first touch. */

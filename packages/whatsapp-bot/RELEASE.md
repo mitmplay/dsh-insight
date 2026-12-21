@@ -1,7 +1,12 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
-## 0.12.0
+## 0.12.1
 
+2026-12-21 — **The tick settles the record after the wait (ADR-0133 Amendment 4, D19–D22).** Publish is **operator-gated**. Bumped from 0.12.0 as PATCH (fix). Lockstep with `@deepseek-insight/dsi` 0.23.2 (root `bots.whatsapp` pin = 0.12.1) and `@deepseek-insight/chat-bridge` 0.10.1.
+
+- **`startCadenceTimer` calls `settleCadence` (`src/index.ts`, `5f26b5f2`)** — the same four edits as the Telegram door in the WhatsApp copy of the loop: `firedOn`, `try/catch` around `fire` (`beat-skip / failed` on a rejection), `busy` arriving as `fire === false`, the settle from `now()` after the wait. Pinned by `tests/notebook-wiring.test.ts` (+4, mirror of the Telegram cases).
+
+## 0.12.0
 2026-12-20 — **Parity with the Telegram door: the Notebook, the Notebook Cadence and the Notebook Hand on WhatsApp (ADR-0133, Amendment 1–2).** Publish is **operator-gated**. Bumped from 0.11.0 as MINOR (pre-1.0: features). Lockstep with `@deepseek-insight/dsi` 0.23.0 (root `bots.whatsapp` pin = 0.12.0) and `@deepseek-insight/chat-bridge` 0.10.0.
 
 - **`/notebook every` and cadence write-through (`src/index.ts`, `0ceeb7c4`, `00b3020f`)** — the same `cadenceSeam` as the Telegram door, keyed by the JID chat map; the header reads the record once. Pinned by the door's cadence tests (+3).

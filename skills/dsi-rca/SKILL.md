@@ -93,7 +93,12 @@ dev/kb/rca/<YYYY-MM>/<YYYY-MM-DD> - RCA — <Title>.md
    by a specific trap in this RCA.
 9. **Fact discipline (same as the ADR skill):** every fact traces to
    something inspected THIS session — file + line, a simulation's output, a
-   test run, a commit sha. Cite the shas.
+   test run, a commit sha. Cite the shas. A mechanism the author did NOT
+   observe — a refusal line never seen, a kill never watched, a port held by
+   inference from timings — is written as **hypothesis**: the observations it
+   rests on, and what would confirm it. Never in the same voice as an
+   observation (2026-12-21, "The Gate That Never Opened": the boot race was
+   narrated as fact from four timestamps).
 
 ## 3. The self-audit (before claiming done)
 
@@ -118,6 +123,11 @@ Answer each aloud, in the transcript, yes or no:
     — the month folder of its own date, not the rca root — with every
     image under `dev/kb/rca/assets/`? (Run `ls dev/kb/rca/<YYYY-MM>/` and
     name the file; a note at any other path is unfinished.)
+
+11. Is every mechanism either observed (with its citation) or explicitly
+    labelled a hypothesis, in the body AND in every flowchart box that
+    carries it? (Must be yes — read each chain box and ask whether you
+    watched that verb happen.)
 
 Any "no" is an unfinished RCA. Fix it or shrink its claim — never declare
 done with a standing "no".

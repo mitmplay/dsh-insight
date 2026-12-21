@@ -209,6 +209,14 @@ Split-Session Execution) a fresh NORMAL session (auto-spawned via `schedule_crea
 executes from this folder alone — the planner is gone when it runs. Every file:line fact, decision rationale, rejected alternative, and verification command the
 executor will need MUST be written here while the planner still holds it; a gap means the child
 re-does the discovery, which is the exact cost the split exists to cut.
+**Deployment facts are facts too (2026-12-21, RCA "The Gate That Never Opened"):** a
+sentence like "the operator restarts the bot after `pnpm build`" is a claim about *what the
+restart loads*. It must carry the inspection that established it — `ps -o command= -p <pid>` →
+the `dist` → grep for the symbol under test — or be written **UNVERIFIED**, with the
+Live-Verify F1 (AGENTS.md, "F1 for a process, not a tab") ordered to settle it before
+anything asks the operator for a restart. The 2026-12-21 karpathy line "the bots the operator
+runs come from the built output" was written from how the system should work; the bots ran
+the published npm packages, and the whole chain inherited the error.
 
 ### Document 4: Tasks Machine Twin (Tasks.json)
 

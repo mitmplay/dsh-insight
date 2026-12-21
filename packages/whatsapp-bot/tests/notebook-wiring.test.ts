@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { DsiEventsResult } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { DsiClientError } from '@deepseek-insight/chat-bridge/dsi-client.ts';
-import { saveChatMap, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
+import { saveChatMap, setCadence, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
 import { appendNotebookLog, NOTEBOOK_HEADER, notebookLogPath, WRITE_STATE_PROMPT } from '@deepseek-insight/chat-bridge/notebook.ts';
 import { startStatusListener } from '@deepseek-insight/chat-bridge/status-listener.ts';
 import { cadenceSeam, ctxSeam, promptAndTurnForTest as promptAndTurn, NO_SESSION_YET, routeUpdate, startCadenceTimer, type BotDeps, type WaMessage } from '../src/index.ts';
@@ -341,6 +341,88 @@ describe('WhatsApp notebook cadence (ADR-0133 Amendment 1, D9–D12) — mirror 
 		expect(fire).toHaveBeenCalledTimes(1);
 		const next = new Date(d.map[OP]!.cadence!.nextAt);
 		expect([next.getHours(), next.getMinutes()]).toEqual([11, 0]);
+	});
+
+/** Amendment 4 fixtures: a chat map with one due 5 m cadence, a log file, and a timer driven by a movable clock. */
+function tickDeps(chatId: string) {
+	const dir = mkdtempSync(join(tmpdir(), 'dsi-beat-'));
+	const logPath = join(dir, 'beat.jsonl');
+	const logPathFn = vi.fn(() => logPath);
+	const save = vi.fn();
+	let clock = new Date('2026-12-21T00:00:00.000Z').getTime(); // 08:00 local
+	const now = vi.fn(() => new Date(clock));
+	return {
+		dir, logPath, logPathFn, save, now,
+		map: { [chatId]: { sessionId: 's-old', cwd: '/w', notebook: true, cadence: { everyMs: 300_000, task: 't', nextAt: clock } } } as ChatMap,
+		advance: (ms: number) => { clock += ms; },
+		lines: () => readFileSync(logPath, 'utf8').trim().split('\n').map((l) => { const e = JSON.parse(l) as { action: string; reason: string }; return [e.action, e.reason]; })
+	};
+}
+
+	it('D19/D20 — a REJECTING fire is a failed outcome: beat sent then beat-skip failed, nextAt moved by one interval, failStreak 1, saved; the same instant fires nothing more', async () => {
+		const x = tickDeps(OP);
+		const t = x.now().getTime();
+		const log = vi.fn();
+		const fire = vi.fn(async () => { throw new Error('Connection error.: getaddrinfo ENOTFOUND api.z.ai'); });
+		const timer = startCadenceTimer({ map: x.map, save: x.save, log, logPath: x.logPathFn, intervalMs: 60_000, now: x.now, fire });
+		try {
+			await timer.tick();
+			// a second tick at the SAME instant: nextAt is in the future now → no storm
+			await timer.tick();
+		} finally {
+			timer.stop();
+		}
+		expect(fire).toHaveBeenCalledTimes(1);
+		expect(x.lines()).toEqual([['beat', 'sent'], ['beat-skip', 'failed']]);
+		expect(x.map[OP]!.cadence).toMatchObject({ nextAt: t + 300_000, lastAt: t, failStreak: 1 });
+		expect(x.map[OP]!.cadence?.beats).toBeUndefined();
+		expect(x.save).toHaveBeenCalledTimes(1);
+		// the inner catch logged the beat failure by design (D19); the loop's outer catch (`cadence tick failed`) was never reached
+		expect(log).toHaveBeenCalledTimes(1);
+		expect(log).toHaveBeenCalledWith('[whatsapp-bot] cadence beat failed: Connection error.: getaddrinfo ENOTFOUND api.z.ai');
+	});
+
+	it('D20 — two consecutive rejections with the clock moved: failStreak 2 and nextAt = now + 2 × interval', async () => {
+		const x = tickDeps(OP);
+		const fire = vi.fn(async () => { throw new Error('down'); });
+		const timer = startCadenceTimer({ map: x.map, save: x.save, logPath: x.logPathFn, intervalMs: 60_000, now: x.now, fire });
+		await timer.tick();
+		x.advance(300_000); // the backed-off nextAt arrives
+		await timer.tick();
+		timer.stop();
+		expect(fire).toHaveBeenCalledTimes(2);
+		expect(x.map[OP]!.cadence).toMatchObject({ failStreak: 2, nextAt: x.now().getTime() + 600_000 });
+		expect(x.lines()).toEqual([['beat', 'sent'], ['beat-skip', 'failed'], ['beat', 'sent'], ['beat-skip', 'failed']]);
+	});
+
+	it('D21 — a re-arm landing MID-FLIGHT survives to the millisecond: nextAt is the seam\'s value, beats 1, no failStreak', async () => {
+		const x = tickDeps(OP);
+		const t = x.now().getTime();
+		const rearmedTo = t + 4_000 + 3_600_000;
+		const fire = vi.fn(async () => {
+			// the model re-arms from inside the beat\'s turn (cadenceSeam → setCadence: a FRESH cadence object)
+			setCadence(x.map, OP, 3_600_000, 't', rearmedTo);
+			return true;
+		});
+		const timer = startCadenceTimer({ map: x.map, save: x.save, logPath: x.logPathFn, intervalMs: 60_000, now: x.now, fire });
+		await timer.tick();
+		timer.stop();
+		expect(x.map[OP]!.cadence).toEqual({ everyMs: 3_600_000, task: 't', nextAt: rearmedTo, beats: 1 });
+		expect(x.lines()).toEqual([['beat', 'sent']]);
+	});
+
+	it('D21 — a long turn settles from the POST-wait now: nextAt is the first grid point after the turn ended, lastAt is when it ended', async () => {
+		const x = tickDeps(OP);
+		const t = x.now().getTime();
+		const fire = vi.fn(async () => {
+			x.advance(240_000); // the turn ran four minutes
+			return true;
+		});
+		const timer = startCadenceTimer({ map: x.map, save: x.save, logPath: x.logPathFn, intervalMs: 60_000, now: x.now, fire });
+		await timer.tick();
+		timer.stop();
+		// settled from 08:04 (the post-wait now), on the 08:00 grid: the first grid point after 08:04 is 08:05 — lastAt = 08:04, not 08:00
+		expect(x.map[OP]!.cadence).toEqual({ everyMs: 300_000, task: 't', nextAt: t + 300_000, lastAt: t + 240_000, beats: 1 });
 	});
 
 	it('D10 — main() wires the beat through promptAndTurn (the ONLY path, never client.prompt directly) and the timer stops with the process (source pin)', async () => {

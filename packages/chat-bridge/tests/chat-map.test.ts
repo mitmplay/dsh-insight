@@ -210,6 +210,23 @@ describe('chat-map audit keys (ADR-0123 D1)', () => {
 		expect(warn).not.toHaveBeenCalled();
 	});
 
+	it('failStreak (ADR-0133 Amendment 4, D20): round-trips with beats through save + load; a non-finite value is dropped while the cadence is kept; absent stays absent', () => {
+		const map: ChatMap = {};
+		setCadence(map, 7, 3_600_000, 't', T1.getTime());
+		get(map, 7).cadence = { everyMs: 3_600_000, task: 't', nextAt: T1.getTime(), beats: 2, failStreak: 3 };
+		saveChatMap(map, path);
+		expect(loadChatMap(path)[7]?.cadence).toEqual({ everyMs: 3_600_000, task: 't', nextAt: T1.getTime(), beats: 2, failStreak: 3 });
+		// a fresh cadence has no streak key — the shape for a cadence that never failed is unchanged
+		expect('failStreak' in setCadence({}, 8, 300_000, 't', 1).cadence!).toBe(false);
+		writeFileSync(path, JSON.stringify({
+			x: { sessionId: 's', cwd: '/w', notebook: true, cadence: { everyMs: 3_600_000, task: 't', nextAt: T1.getTime(), failStreak: 'x' } },
+			n: { sessionId: 's', cwd: '/w', notebook: true, cadence: { everyMs: 3_600_000, task: 't', nextAt: T1.getTime(), failStreak: NaN } }
+		}));
+		const loaded = loadChatMap(path);
+		expect(loaded.x?.cadence).toEqual({ everyMs: 3_600_000, task: 't', nextAt: T1.getTime() });
+		expect(loaded.n?.cadence).toEqual({ everyMs: 3_600_000, task: 't', nextAt: T1.getTime() });
+	});
+
 	it('clearCadence removes the key; setNotebook(off) leaves the cadence untouched (the clear is explicit — D12 in the door)', () => {
 		const map: ChatMap = {};
 		setCadence(map, 7, 300_000, 't', T1.getTime());

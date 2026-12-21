@@ -1,7 +1,12 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
-## 0.13.0
+## 0.13.1
 
+2026-12-21 — **The tick settles the record after the wait (ADR-0133 Amendment 4, D19–D22).** Publish is **operator-gated**. Bumped from 0.13.0 as PATCH (fix). Lockstep with `@deepseek-insight/dsi` 0.23.2 (root `bots.telegram` pin = 0.13.1) and `@deepseek-insight/chat-bridge` 0.10.1.
+
+- **`startCadenceTimer` calls `settleCadence` (`src/index.ts`, `5f26b5f2`)** — `firedOn` captured before the fire; `fire` wrapped in `try/catch`, a rejection is `beat-skip / failed` + settle + save (never a frozen clock); the ownership branch settles `busy`; the settle runs from `now()` after the wait, never from the pre-wait `t`. RCA `dev/kb/rca/2026-12/2026-12-21 - RCA — The Beat That Couldn't Fail`. Pinned by `tests/notebook-wiring.test.ts` (+4: a rejecting fire, a mid-flight re-arm, a long turn, `off` mid-flight).
+
+## 0.13.0
 2026-12-20 — **The Notebook, the Notebook Cadence and the Notebook Hand on the Telegram door (ADR-0133, Amendment 1–2).** Publish is **operator-gated**. Bumped from 0.12.0 as MINOR (ADR-0093 D5: feature). Lockstep with `@deepseek-insight/dsi` 0.23.0 (root `bots.telegram` pin = 0.13.0) and `@deepseek-insight/chat-bridge` 0.10.0.
 
 - **`/notebook every <Nm|Nh> <task>` and `/notebook off` (`src/index.ts`, `0ceeb7c4`)** — the bot owns the beat; the cadence record is keyed by chat and fires from the bot's own tick.

@@ -1,5 +1,21 @@
-## 0.23.1
+## 0.23.2
 
+Bumped from 0.23.1 — the notebook cadence survives a failed turn and a mid-flight re-arm; the Live-Verify gate learns which code a process runs.
+
+### Bug fixes
+- **The cadence tick settles the record after the wait (`5f26b5f2`)** — ADR-0133 Amendment 4, D19–D22. A rejected `fire` is an outcome (`beat-skip / failed` + settle + save, bounded backoff `min(everyMs · 2^(failStreak − 1), 6 h)`), and a re-arm landing mid-turn is no longer overwritten by a stale fire time: the tick settles only the cadence object it fired on, from `now()`. Lived as 134 beats during a DNS outage and two re-arms rewritten to the past (RCA `dev/kb/rca/2026-12/2026-12-21 - RCA — The Beat That Couldn't Fail`). Pinned by `chat-bridge/tests/cadence.test.ts` (+10) and both doors' `notebook-wiring.test.ts` (+4 each: a rejecting fire, a mid-flight re-arm). Live-Verify H1 still open — this floor's bots run the published packages, which is what this release ships.
+- **`pnpm dsi` binds `0.0.0.0` (`9c31fb93`)** — `HOST=0.0.0.0` on the root script, so `dsi dsh --dev` is reachable on the LAN; the DSH host stays loopback (the page dials it server-side).
+
+### Docs
+- RCA "The Beat That Couldn't Fail", ADR-0133 Amendment 4, spec `dev/specs/2026-12/2026-12-21 - The Cadence Tick That Couldn't Fail/` and completion notes (`2ea825b4`).
+- RCA "The Gate That Never Opened" — why the Live-Verify gate never ran (door boot race as hypothesis; bots run the published packages) — and the shift-left rules: AGENTS.md "F1 for a process, not a tab", fact discipline for deployment preconditions, dsi-rca hypothesis labelling, dsi-spec deployment facts (`ff551799`).
+
+### Sub-packages
+- chat-bridge 0.10.0 → 0.10.1 — `settleCadence`, `failBackoffMs`, `failStreak` on the record (published separately; the installed dsi requires it through its range)
+- telegram-bot 0.13.0 → 0.13.1 — the tick calls the settle rule: failed beats advance with backoff, mid-flight re-arms survive (pinned in root `package.json` `bots.telegram`; `--tg` installs/aligns it)
+- whatsapp-bot 0.12.0 → 0.12.1 — the same four edits in the WhatsApp copy of the tick (pinned in root `package.json` `bots.whatsapp`; `--wa` installs/aligns it)
+
+## 0.23.1
 Bumped from 0.23.0 — the transcript's context bodies fit their bubble and read in one voice.
 
 ### Bug fixes

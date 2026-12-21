@@ -105,6 +105,14 @@ GATE, and the declared plan is the completion evidence:
   class work in this tab (theme applier → its top-level var; locale → its
   cookie)? If the fingerprint is dead, the TAB is broken — stop, file it,
   verify in a clean context instead. Never debug a feature on a dead tab.
+- **F1 for a process, not a tab** (2026-12-21, RCA "The Gate That Never
+  Opened"): when the surface is a bot or any spawned process, the
+  fingerprint is **which code the pid runs** — `ps -o command= -p <pid>` →
+  the `dist` it loads → grep that file for the symbol under test. A rebuild
+  deploys only what the process runs from: this floor's bots run the
+  *published* `@deepseek-insight/*-bot` packages, so "rebuild + restart"
+  shipped nothing and the gate asked the operator for a restart that could
+  not help. A gate whose F1 skips this passes on pre-fix code.
 - **P1 probe plan**: the ≤5 calls that decide pass/fail, named in advance;
   a probe outside the declared plan is a deviation the operator sees.
 - **S1 stop rule**: 2 consecutive probes with zero new information → STOP,
@@ -141,7 +149,12 @@ for every ADR:
 - Numbered decisions (`D1…Dn`), each naming its rejected alternative and why
   the rejection lost — a decision with no named alternative is unfinished.
 - Every stated fact traceable to a source the author inspected (file + line,
-  wire capture, test, dated ADR).
+  wire capture, test, dated ADR). A verification or deployment precondition —
+  what a restart loads, which copy a process runs — is a fact like any other:
+  cite the inspection, or write UNVERIFIED and make it the gate's F1. A
+  mechanism the author did not observe (a refusal line never seen, a kill
+  never watched) is written as *hypothesis*, never in the voice of an
+  observation (2026-12-21).
 - A diagram wherever state changes hands or authority moves (sequence,
   flowchart, state homes, control matrix — as the subject needs).
 - TL;DR and layman glossary, so a newcomer follows without the codebase.

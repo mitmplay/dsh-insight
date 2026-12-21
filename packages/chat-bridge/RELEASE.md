@@ -1,7 +1,14 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
-## 0.10.0
+## 0.10.1
 
+2026-12-21 — **The settle rule (ADR-0133 Amendment 4, D19–D22).** Publish is **operator-gated**. Bumped from 0.10.0 as PATCH (fix). Lockstep with `@deepseek-insight/dsi` 0.23.2, `@deepseek-insight/telegram-bot` 0.13.1 and `@deepseek-insight/whatsapp-bot` 0.12.1.
+
+- **`settleCadence(rec, firedOn, outcome, now)` (`src/cadence.ts`, `5f26b5f2`)** — one pure rule for after the beat's wait: a cadence replaced mid-flight (`rec.cadence !== firedOn`) keeps its `nextAt` and only counts a sent beat; `failed` → `failStreak + 1`, `nextAt = now + failBackoffMs`; `busy` → advance from `now`, streak carried; `sent` → advance from `now`, `beats + 1`, streak reset. `advanceCadence` carries `failStreak`. Pinned by `tests/cadence.test.ts` (+10).
+- **`failBackoffMs(everyMs, streak)` and `FAIL_BACKOFF_CAP_MS` (6 h)** — `min(everyMs · 2^(streak − 1), 6 h)`; an outage costs one beat per step.
+- **`ChatCadence.failStreak?: number` (`src/chat-map.ts`)** — read by `cadenceOf` (finite or absent). Pinned by `tests/chat-map.test.ts` (+1).
+
+## 0.10.0
 2026-12-20 — **The Notebook Hand (ADR-0133 Amendment 2, D14–D17).** Publish is **operator-gated**. Lockstep upgrade with `@deepseek-insight/dsi` 0.23.0, `@deepseek-insight/telegram-bot` 0.13.0 and `@deepseek-insight/whatsapp-bot` 0.12.0. Bumped from 0.9.0 as MINOR (pre-1.0: features).
 
 - **`POST /cadence` seam on the status listener (`src/status-listener.ts`, `c5cc88a0`)** — a door that wires `onCadence` accepts `POST /cadence` with `{every, task}` and binds it into the router's own `every` grammar (`parseEveryArg` stays the only parser); a door without the seam keeps the old status-only behaviour (404). Pinned by `tests/status-listener.test.ts` (12 tests, +5).

@@ -12,7 +12,7 @@ import type { ConnectionState, WAMessageKey } from 'baileys';
 import YAML from 'yaml';
 
 import { cleanCrid, clearCadence, clearSession, get, keyOf, loadChatMap, saveChatMap, setCadence, setCwd, setNotebook, setSession, touchChat, type ChatMap, type ChatTouchMeta } from '@deepseek-insight/chat-bridge/chat-map.ts';
-import { advanceCadence, beatText, dueCadences, everyLabel, parseEveryArg } from '@deepseek-insight/chat-bridge/cadence.ts';
+import { beatText, dueCadences, everyLabel, parseEveryArg, settleCadence, type BeatOutcome } from '@deepseek-insight/chat-bridge/cadence.ts';
 import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow, type PromptImagePart, type WhatsAppPairReport } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { diagramPictures } from '@deepseek-insight/chat-bridge/diagram-pictures.ts';
 import type { renderMermaidImage } from '@deepseek-insight/chat-bridge/mermaid-image.ts';
@@ -562,7 +562,9 @@ export function ctxSeam(deps: { client: Pick<DsiClient, 'events'>; settings: { n
  * ADR-0133 Amendment 1 (D9/D11) — the bot-owned beat on this door. One tick a minute: every due
  * chat (armed, bound, nextAt ≤ now) gets its beat through `promptAndTurn` — the same door a human
  * uses, so the header rides along and the post-turn hook measures the turn — or a `beat-skip` line
- * when the host said busy. The record advances from the fire time (overdue collapses to one beat).
+ * when the host said busy. The record is settled AFTER the wait through `settleCadence`
+ * (ADR-0133 Amendment 4, D19–D22): a rejected `fire` is a `failed` outcome, and a
+ * cadence replaced during the turn keeps its new clock.
  * This door has no turn watcher (foreign turns are not streamed here), so the timer IS the only
  * non-human prompt path; it is created per `connect()` where the socket lives and stopped with it.
  */
@@ -589,21 +591,29 @@ export function startCadenceTimer(deps: {
 		running = true;
 		try {
 			for (const { chatId } of dueCadences(deps.map, now())) {
-				// Re-read the record at fire time: a rotation between the tick and here may have moved the session.
-				const live = get(deps.map, chatId);
-				const sessionId = live.cadence ? live.sessionId : null;
-				if (sessionId === null || !live.cadence) continue;
-				const t = now();
-				const path = deps.logPath(chatId);
-				// Contract order (PRD §5): log `beat` → the turn runs → its own hook logs the measurement.
-				append(path, { time: t.toISOString(), sessionId, tokens: 0, action: 'beat', reason: 'sent' });
-				const sent = await deps.fire(chatId, sessionId, beatText(live.cadence.task, t));
-				// The host refused the prompt (busy): the turn never ran — correct the record to a skip so the report counts it right.
-				if (!sent) append(path, { time: t.toISOString(), sessionId, tokens: 0, action: 'beat-skip', reason: 'busy' });
-				const after = get(deps.map, chatId);
-				if (sent && after.cadence) after.cadence.beats = (after.cadence.beats ?? 0) + 1;
-				advanceCadence(after, t);
-				deps.save(deps.map);
+			// Re-read the record at fire time: a rotation between the tick and here may have moved the session.
+			const live = get(deps.map, chatId);
+			const sessionId = live.cadence ? live.sessionId : null;
+			if (sessionId === null || !live.cadence) continue;
+			const firedOn = live.cadence;
+			const t = now();
+			const path = deps.logPath(chatId);
+			// Contract order (PRD §5): log `beat` → the turn runs → its own hook logs the measurement.
+			append(path, { time: t.toISOString(), sessionId, tokens: 0, action: 'beat', reason: 'sent' });
+			// D19: the wait can end three ways — the turn ran, the host refused it, or the turn threw. All three settle.
+			let outcome: BeatOutcome = 'sent';
+			try {
+				if (!(await deps.fire(chatId, sessionId, beatText(live.cadence.task, t)))) outcome = 'busy';
+			} catch (err) {
+				outcome = 'failed';
+				log(`${LOG_PREFIX} cadence beat failed: ${err instanceof Error ? err.message : String(err)}`);
+			}
+			// busy / failed: the turn never ran — correct the record to a skip so the report nets `sent + skip` to zero.
+			if (outcome !== 'sent') append(path, { time: t.toISOString(), sessionId, tokens: 0, action: 'beat-skip', reason: outcome });
+			// D21: settle only the cadence this tick fired on, from NOW (after the wait) — never from the pre-wait `t`.
+			const after = get(deps.map, chatId);
+			settleCadence(after, firedOn, outcome, now());
+			deps.save(deps.map);
 			}
 		} catch (err) {
 			log(`${LOG_PREFIX} cadence tick failed: ${err instanceof Error ? err.message : String(err)}`);

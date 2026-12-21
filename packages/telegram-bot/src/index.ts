@@ -27,7 +27,7 @@ import { readDsiToken } from '@deepseek-insight/chat-bridge/dsi-token.ts';
 
 import { downloadTelegramMedia, landTelegramMedia, TELEGRAM_FILE_CAP_BYTES, type DownloadedTelegramMedia, type TelegramMediaLoader } from './attachments.ts';
 import { cleanCrid, clearCadence, clearSession, get, keyOf, loadChatMap, saveChatMap, setCadence, setCwd, setNotebook, setSession, touchChat, type ChatMap, type ChatTouchMeta } from '@deepseek-insight/chat-bridge/chat-map.ts';
-import { advanceCadence, beatText, dueCadences, everyLabel, parseEveryArg } from '@deepseek-insight/chat-bridge/cadence.ts';
+import { beatText, dueCadences, everyLabel, parseEveryArg, settleCadence, type BeatOutcome } from '@deepseek-insight/chat-bridge/cadence.ts';
 import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { classifyPromptError, confirmSessionMissing, imagesToLandings, isSessionNotFound, noImagesLine, recoverStaleSession, withLandedPaths } from '@deepseek-insight/chat-bridge/prompt-fallback.ts';
 import { peekSlotFromStamp } from '@deepseek-insight/chat-bridge/slot.ts';
@@ -615,8 +615,10 @@ export function withNotebookHook(
  * ADR-0133 Amendment 1 (D9/D11) — the bot-owned beat. One tick a minute: every due chat
  * (armed, bound, nextAt ≤ now) gets its beat through `promptAndStream` — the same door a
  * human uses, so the header rides along and the post-reply hook measures the turn — or a
- * `beat-skip` line when the session is busy. The record advances from the fire time
- * (overdue collapses to one beat). Returns the timer handle; `stop()` clears it.
+ * `beat-skip` line when the session is busy. The record is settled AFTER the wait
+ * through `settleCadence` (ADR-0133 Amendment 4, D19–D22): a rejected `fire` is a
+ * `failed` outcome, and a cadence replaced during the turn keeps its new clock.
+ * Returns the timer handle; `stop()` clears it.
  */
 export function startCadenceTimer(deps: {
 	client: Pick<DsiClient, 'events' | 'prompt'>;
@@ -644,29 +646,37 @@ export function startCadenceTimer(deps: {
 		running = true;
 		try {
 			for (const { chatId } of dueCadences(deps.map, now())) {
-				// Re-read the record at fire time: a rotation between the tick and here may have moved the session.
-				const id = Number(chatId);
-				const live = get(deps.map, id);
-				const sessionId = live.cadence ? live.sessionId : null;
-				if (sessionId === null || !live.cadence) continue;
-				const t = now();
-				const path = deps.logPath?.(id) ?? notebookLogPath(homedir(), 'telegram-bot', id);
-				if (deps.ownership?.isOwned(sessionId)) {
-					// D11: busy → skip and log, never queue.
-					append(path, { time: t.toISOString(), sessionId, tokens: 0, action: 'beat-skip', reason: 'busy' });
-					advanceCadence(live, t);
-					deps.save(deps.map);
-					continue;
-				}
-					// Contract order (PRD §5): log `beat` → the turn runs → its own hook logs the measurement.
-				append(path, { time: t.toISOString(), sessionId, tokens: 0, action: 'beat', reason: 'sent' });
-				const sent = await deps.fire(id, sessionId, beatText(live.cadence.task, t));
-				// The host refused the prompt (busy): the turn never ran — correct the record to a skip so the report counts it right.
-				if (!sent) append(path, { time: t.toISOString(), sessionId, tokens: 0, action: 'beat-skip', reason: 'busy' });
-				const after = get(deps.map, id);
-				if (sent && after.cadence) after.cadence.beats = (after.cadence.beats ?? 0) + 1;
-				advanceCadence(after, t);
+			// Re-read the record at fire time: a rotation between the tick and here may have moved the session.
+			const id = Number(chatId);
+			const live = get(deps.map, id);
+			const sessionId = live.cadence ? live.sessionId : null;
+			if (sessionId === null || !live.cadence) continue;
+			const firedOn = live.cadence;
+			const t = now();
+			const path = deps.logPath?.(id) ?? notebookLogPath(homedir(), 'telegram-bot', id);
+			if (deps.ownership?.isOwned(sessionId)) {
+				// D11: busy → skip and log, never queue.
+				append(path, { time: t.toISOString(), sessionId, tokens: 0, action: 'beat-skip', reason: 'busy' });
+				settleCadence(live, firedOn, 'busy', t);
 				deps.save(deps.map);
+				continue;
+			}
+			// Contract order (PRD §5): log `beat` → the turn runs → its own hook logs the measurement.
+			append(path, { time: t.toISOString(), sessionId, tokens: 0, action: 'beat', reason: 'sent' });
+			// D19: the wait can end three ways — the turn ran, the host refused it, or the turn threw. All three settle.
+			let outcome: BeatOutcome = 'sent';
+			try {
+				if (!(await deps.fire(id, sessionId, beatText(live.cadence.task, t)))) outcome = 'busy';
+			} catch (err) {
+				outcome = 'failed';
+				log(`[telegram-bot] cadence beat failed: ${err instanceof Error ? err.message : String(err)}`);
+			}
+			// busy / failed: the turn never ran — correct the record to a skip so the report nets `sent + skip` to zero.
+			if (outcome !== 'sent') append(path, { time: t.toISOString(), sessionId, tokens: 0, action: 'beat-skip', reason: outcome });
+			// D21: settle only the cadence this tick fired on, from NOW (after the wait) — never from the pre-wait `t`.
+			const after = get(deps.map, id);
+			settleCadence(after, firedOn, outcome, now());
+			deps.save(deps.map);
 			}
 		} catch (err) {
 			log(`[telegram-bot] cadence tick failed: ${err instanceof Error ? err.message : String(err)}`);

@@ -1,6 +1,6 @@
 {
 	"name": "@deepseek-insight/dsi",
-	"version": "0.23.1",
+	"version": "0.23.2",
 	"description": "See your multiple agents run on the floor (agent, sub-agent, etc), each conversation on the floor are updated instantly.",
 	"keywords": [
 		"Deepseek",
@@ -29,7 +29,7 @@
 		"test:live": "DSH_LIVE=1 vitest run tests/live",
 		"test:coverage": "vitest run --coverage",
 		"start": "node build",
-		"dsi": "node bin/dsi.mjs",
+		"dsi": "HOST=0.0.0.0 node bin/dsi.mjs",
 		"init:config": "node scripts/init-config.mjs",
 		"prepublishOnly": "node scripts/template-pack-gate.mjs && pnpm run build",
 		"pack:gate": "node scripts/template-pack-gate.mjs --verify",
@@ -43,8 +43,8 @@
 		"webVersion": "0.3.0-rc.4"
 	},
 	"bots": {
-		"telegram": "0.13.0",
-		"whatsapp": "0.12.0"
+		"telegram": "0.13.1",
+		"whatsapp": "0.12.1"
 	},
 	"bin": {
 		"dsi": "bin/dsi.mjs"
