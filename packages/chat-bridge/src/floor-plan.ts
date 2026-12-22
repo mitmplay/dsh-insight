@@ -36,6 +36,7 @@ import { stripForChat } from './refusal-line.ts';
 
 import { assertSlot, peekSlotFromStamp, slotFromStamp } from './slot.ts';
 import type { BotStatus } from './status-listener.ts';
+import { dsiJoinIn } from './home.ts';
 
 export type Verb = 'status' | 'probe' | 'on' | 'off' | 'pair' | 'unpair' | 'cadence' | 'ctx';
 
@@ -140,7 +141,7 @@ export function mountSource(spec: string | undefined, home: string): MountSource
 	const m = /^(link|file):(.+)$/.exec(spec);
 	if (!m) return { mountedFrom: spec, staleLink: false };
 	const path = m[2]!;
-	const bundles = join(home, '.dsi', 'bundles') + '/';
+	const bundles = join(dsiJoinIn(home), 'bundles') + '/';
 	if (path.startsWith(bundles)) return { mountedFrom: `~/.dsi/bundles/${path.slice(bundles.length).split('/')[0]!}`, staleLink: false };
 	return { mountedFrom: spec, staleLink: m[1] === 'link' };
 }

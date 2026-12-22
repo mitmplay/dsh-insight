@@ -16,6 +16,7 @@ import { join } from 'node:path';
 // ADR-0133 Amendment 2 (D14): the cadence args' rules are the CLI's own — one regex for both doors into the bot.
 import { CHAT_ID_RE, EVERY_RE, TASK_MAX } from '@deepseek-insight/chat-bridge/floor-plan.js';
 import { dsiSettingsPath } from '../settings-document';
+import { dsiHome } from '../settings-home';
 
 export type BotFace = 'whatsapp' | 'telegram';
 export type BotVerb = 'status' | 'probe' | 'on' | 'off' | 'pair' | 'unpair' | 'cadence' | 'ctx';
@@ -228,7 +229,7 @@ export function buildBotCliArgs(req: ValidatedBotRequest): string[] {
 	return args;
 }
 
-/** Stamp Face-local `DSI_UI` and `DSI_CONFIG_PATH` so bots always dial this Face loopback. */
+/** Stamp Face-local `DSI_UI`, `DSI_CONFIG_PATH` and `DSI_HOME` (ADR-0136 D4) so bots always dial this Face loopback and write into this floor's home. */
 export function faceLocalEnv(
 	env: Record<string, string | undefined> = process.env,
 	settingsPath: string = dsiSettingsPath()
@@ -238,7 +239,8 @@ export function faceLocalEnv(
 	return {
 		...env,
 		DSI_UI: dsiUi,
-		DSI_CONFIG_PATH: settingsPath
+		DSI_CONFIG_PATH: settingsPath,
+		DSI_HOME: env.DSI_HOME ?? dsiHome()
 	};
 }
 

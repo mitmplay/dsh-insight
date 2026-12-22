@@ -25,6 +25,7 @@ import { isRecord } from './dsi-config.mjs';
 import { mirrorSkills } from './mirror-skills.mjs';
 import { dshLauncherCmd } from './plugin-chain.mjs';
 import { profileHasBundle } from './ov-plugin.mjs';
+import { dsiJoinIn, resolveAsset } from '@deepseek-insight/chat-bridge/home.js';
 
 /** Where a sealed skill comes from: shipped in the package, on the operator's shelf, or a shipped marker. */
 /** @typedef {('package' | 'global' | 'marker')} SkillSource */
@@ -203,7 +204,7 @@ export function planSeal(manifest, { agentsDir, sealedRoot, packageRoot, exists 
  * @param {{ bundlesDir?: string }} [opts]
  * @returns {InstallPlans}
  */
-export function planInstalls(manifest, profileManifest, { bundlesDir = join(homedir(), '.dsi', 'bundles') } = {}) {
+export function planInstalls(manifest, profileManifest, { bundlesDir = resolveAsset('bundles') } = {}) {
 	/** @type {InstallPlans} */
 	/** @type {InstallPlans} */
 	const plan = { installs: [], foreign: [], unmounted: [], already: [] };
@@ -359,7 +360,7 @@ export function ensureBlueprints({
 	}
 	const { manifest } = read;
 	const agentsDir = join(home, '.agents', 'skills');
-	const sealedRoot = join(home, '.dsi', 'skills');
+	const sealedRoot = dsiJoinIn(home, 'skills');
 	const plan = planSeal(manifest, { agentsDir, sealedRoot, packageRoot: templateRoot });
 	report.seal = applySeal(plan, { templateRoot });
 	for (const skill of plan.missing) warn(`dsi dsh: skill ${skill.name} of ${skill.blueprint} has no source on this machine — the blueprint installs without it`);
@@ -373,7 +374,7 @@ export function ensureBlueprints({
 		warn(`dsi dsh: blueprints not installed — ${report.error}`);
 		return report;
 	}
-	const installs = planInstalls(manifest, profileManifest, { bundlesDir: join(home, '.dsi', 'bundles') });
+	const installs = planInstalls(manifest, profileManifest, { bundlesDir: resolveAsset('bundles', process.env, home) });
 	report.foreign = installs.foreign;
 	report.unmounted = installs.unmounted;
 	report.already = installs.already;

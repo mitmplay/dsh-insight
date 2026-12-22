@@ -1,3 +1,30 @@
+## 0.24.0
+
+Bumped from 0.23.3 — nine floors on one Mac: every `DSI_SLOT=k` gets its own home, its own door into one Harness, and bots that read the stamp they are handed.
+
+### Features
+- **The Home Slot (ADR-0136, Wave 2 `8ab0259d`)** — `~/.dsi-k` follows the floor digit: `DSI_HOME` is stamped into every spawned child beside `DSI_UI`, with one resolver `dsiHome(env)` in chat-bridge `home.ts`; shared assets fall back to `~/.dsi`. Pinned by `tests/unit/settings-home.test.ts`, `tests/unit/stamped-floor.test.ts`, `packages/chat-bridge/tests/home.test.ts`.
+- **The Multi-Door (ADR-0137, Wave 1 `d3a8bf05`)** — one Harness holds a Face MCP door per floor; Chrome pins to one Face. Pinned by `tests/unit/server/mcp/dsi-face-server.test.ts`.
+- **The Face Picker (ADR-0138, Wave 1 `d3a8bf05`)** — a skill opens the door of the floor it was born on; `--slot` names another. Pinned by `tests/unit/skills-face-door.test.ts`, `packages/chat-bridge/tests/face-door.test.ts`.
+- **Slot sugar fills `DSI_HOME`** (`bin/lib/slot-sugar.mjs`); the floor runner stamps it beside the ports (`tests/unit/server/bots/floor-runner.test.ts`). Live-verified on floor 2 (Wave 3 `0f978106`): own Harness `:3280`, own desk `:5275`, token in `~/.dsi-2` only.
+
+### Bug fixes
+- **`dsh-web-synced.sh` and `init-config.mjs` resolve `settings.yaml` through `DSI_HOME`** (ADR-0139 D3, `4bef88fe`) — a slot-2 Harness no longer writes its token into floor 1's settings. The home guard now sweeps by resource (shell + `scripts/` + `template/`) and proves itself on planted strays (`tests/unit/dsi-home-guard.test.ts`, fixtures under `tests/unit/fixtures/home-guard-strays/`).
+- **Bots read the stamp they are handed** (ADR-0140 D1/D2, `9c8915a0`, `26423bb4`) — `settingsPath(env) = DSI_CONFIG_PATH ?? join(dsiHome(env), 'settings.yaml')`; auth folders, chat maps and notebook logs follow the handed env; no module-scope home constant, no `homedir()` default. Pinned by the bots' `floor-cli`, `boot`, `auth`, `notebook-wiring` suites (whatsapp 502, telegram 423).
+- **The slot sugar refuses an inherited `DSI_HOME` that names another floor** (ADR-0140 D5, `6dc67a0f`) — exit 64 with the remedy line; the 2026-12-22 floor-1 `authToken` clobber cannot recur silently. Pinned by `tests/unit/dsi-slot-sugar.test.ts` (probe P6).
+- **The home guard asks the env question** (ADR-0140 D3, `6dc67a0f`) — module-scope `dsiJoin` constants and `= homedir()` parameter defaults are flagged; two planted strays prove it.
+- **Token notice display base is the caller's** (`packages/chat-bridge/src/dsi-token.ts`, `6dc67a0f`) — `home?: string`, no `homedir()` default (guard finding F-1).
+
+- **Bot test suites can no longer write to the operator's live home** (2026-12-23) — telegram's default-path test unsets `DSI_HOME` before resolving; whatsapp's shim test runs in an isolated temp home. Found the hard way: an inherited `DSI_HOME` in a DSH-child shell let the telegram test overwrite the operator's `settings.yaml` during the release gates.
+
+### Docs
+- ADR-0136/0137/0138/0139/0140, RCAs (*The Sugar That Moved the Target*, *The Guard That Guarded the Known*), KB *Scenario A* / *Scenario B* (second floor on one Mac), specs *Nine Floors, One Harness*, *The Guard Asks the Resource*, *The Bots Read the Stamp* — all under `dev/`.
+
+### Sub-packages
+- chat-bridge 0.10.1 → 0.11.0 — the `dsiHome`/`dsiJoinIn` resolver and the face-door helper (new exports); token-notice display base no longer defaulted (published separately; the installed dsi requires it through its range)
+- telegram-bot 0.13.1 → 0.13.2 — reads the handed env for settings, boot identity and notebook logs (pinned in root `package.json` `bots.telegram`; `--tg` installs/aligns it)
+- whatsapp-bot 0.12.1 → 0.12.2 — the same, plus auth folders and chat maps (pinned in root `package.json` `bots.whatsapp`; `--wa` installs/aligns it)
+
 ## 0.23.3
 
 Bumped from 0.23.2 — the Glass helper takes the floor's middle digit (8k15); the bot-door gate asks the page instead of probing an empty chair.

@@ -66,10 +66,10 @@ import {
 	type SidebarPlacement
 } from '$lib/config';
 
-import { settingsHomeDir } from './settings-home.js';
+import { dsiHome, settingsHomeDir } from './settings-home.js';
 
 /** `~/.dsi/settings.yaml` — DSI's config home (DSH naming parity). */
-export const DSI_CONFIG_PATH = join(homedir(), '.dsi', 'settings.yaml');
+export const DSI_CONFIG_PATH = join(dsiHome(), 'settings.yaml');
 
 /** Resolve the config file path: explicit arg → env override → default. */
 export function insightConfigPath(configPath?: string): string {
@@ -603,7 +603,7 @@ export const DEFAULT_BROWSER_CONFIG: BrowserConfig = {
 	headless: true,
 	brainPort: 8115,
 	mcpPin: '0.0.83',
-	profileRoot: join(homedir(), '.dsi', 'browser-profiles'),
+	profileRoot: join(dsiHome(), 'browser-profiles'),
 	maxSessions: 4,
 	idleMs: 600_000,
 	screencastQuality: 90,

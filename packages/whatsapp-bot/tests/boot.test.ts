@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -90,7 +90,7 @@ describe('boot — one clear line, exit 1, no crash loop (W2 2.5-T)', () => {
 	it('the boot log line names THIS bot: (slot N; bot <name>; …) — source pin (ADR-0105 D3)', () => {
 		const src = readFileSync(join(pkgRoot, 'src/index.ts'), 'utf8');
 		expect(src).toContain("'; bot: ' + botName + '; auth: '");
-		expect(src).toContain('authDirFor(slot, botName)'); // the credential folder is keyed by NAME
+		expect(src).toContain('authDirFor(slot, botName, env)'); // the credential folder is keyed by NAME, under the handed home (ADR-0140 D2)
 		expect(src).not.toContain('loadChatMap(CHAT_MAP_PATH'); // the map is the bot's own, not the constant
 		expect(src).toContain('port: logoutRun ? 0 : env['); // a --logout run answers no status port
 		expect(src).toContain('if (logoutRun || batch.type'); // and handles no message
@@ -546,5 +546,35 @@ describe('pairing lifecycle publisher (ADR-0117 D2)', () => {
 		expect(mainSrc).toContain("state: 'expired'");
 		expect(mainSrc).toContain("state: 'error'");
 		expect(mainSrc.match(/PAIR_PUBLISH_FLUSH_MS/g)).toHaveLength(2);
+	});
+});
+
+/** ADR-0140 D1/D2 (Task 1.2-T): the stamp reaches the settings file through the spawned process's env — no DSI_CONFIG_PATH bridge. */
+describe('boot — the home comes from the handed env (ADR-0140 D1)', () => {
+	it('DSI_HOME set, DSI_CONFIG_PATH unset → boots from <home>/settings.yaml (the file the line names is under the stamped home)', () => {
+		const home = join(mkdtempSync(join(tmpdir(), 'wa-boot-home-')), '.dsi-2');
+		mkdirSync(home);
+		writeFileSync(join(home, 'settings.yaml'), 'dsitoken: t\n'); // the ONLY settings file in play holds dsitoken alone
+		const r = boot({ DSI_CONFIG_PATH: undefined, DSI_HOME: home }, 'dsitoken: ignored\nwhatsapp:\n  allowJids: []\n', ['--bot', 'whatsapp']);
+		expect(r.code).toBe(1);
+		expect(r.stderr.trim().split('\n')).toHaveLength(1);
+		// read from the stamped home (which holds only dsitoken) — NOT the real ~/.dsi, which would answer "no bot named" or "missing dsitoken"
+		expect(r.stderr).toContain(MISSING_WHATSAPP_LINE);
+		expect(r.stderr).toContain(join(home, 'settings.yaml'));
+		expect(r.stderr).not.toContain('dsitoken');
+	});
+
+	it('DSI_HOME set but no file there → the line names <home>/settings.yaml as missing dsitoken; the real ~/.dsi is never consulted', () => {
+		const home = join(mkdtempSync(join(tmpdir(), 'wa-boot-home-')), '.dsi-9');
+		const r = boot({ DSI_CONFIG_PATH: undefined, DSI_HOME: home }, 'ignored', ['--bot', 'whatsapp']);
+		expect(r.code).toBe(1);
+		expect(r.stderr).toContain(join(home, 'settings.yaml') + ' is missing dsitoken');
+	});
+
+	it('DSI_CONFIG_PATH still wins over DSI_HOME (typed override, term 1)', () => {
+		const home = join(mkdtempSync(join(tmpdir(), 'wa-boot-home-')), '.dsi-2');
+		const r = boot({ DSI_HOME: home }, 'dsitoken: t\n', ['--bot', 'whatsapp']);
+		expect(r.stderr).toContain(MISSING_WHATSAPP_LINE);
+		expect(r.stderr).not.toContain(home);
 	});
 });

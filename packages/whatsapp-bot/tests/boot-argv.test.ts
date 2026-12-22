@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { botNameFromArgv, MISSING_BOT_LINE, chatMapPathFor, valueFlagFromArgv } from '../src/index.ts';
-import { WHATSAPP_BOT_NAME } from '../src/floor-cli.ts';
+import { WHATSAPP_BOT_NAME, settingsPath } from '../src/floor-cli.ts';
+import { homedir } from 'node:os';
 
 /** W1 of ADR-0100 D1/D2 as amended (2026-12-06), widened by ADR-0105 D3 (2026-12-09): the WhatsApp entry is ONE declared bot, `--bot <name>`; dies loud without it (BC-8). */
 describe('whatsapp-bot entry — the argv guard (ADR-0100 D5′ / W1, BC-8)', () => {
@@ -29,7 +30,8 @@ describe('whatsapp-bot entry — the argv guard (ADR-0100 D5′ / W1, BC-8)', ()
 	it('source pins: the guard runs first in main(), an unknown --bot dies naming the declared bots, and the status body carries bot + number: null', () => {
 		const mainAt = src.indexOf('export async function main(');
 		const guardAt = src.indexOf('const botName = botNameFromArgv(argv);');
-		const settingsAt = src.indexOf("const settingsPath = env['DSI_CONFIG_PATH']");
+		// ADR-0140 D1 (Task 1.5): the old literal pin on the two-term chain is gone; the ORDER pin stays — the guard runs before the settings file is resolved.
+		const settingsAt = src.indexOf('const settingsFile = settingsPath(env);');
 		expect(mainAt).toBeGreaterThan(-1);
 		expect(guardAt).toBeGreaterThan(mainAt);
 		expect(guardAt).toBeLessThan(settingsAt); // before anything is read
@@ -43,9 +45,21 @@ describe('whatsapp-bot entry — the argv guard (ADR-0100 D5′ / W1, BC-8)', ()
 		expect(src).toContain("'; bot: ' + botName + '; auth: '"); // the boot log line names the bot
 	});
 
-	it('the bot whatsapp keeps its chat map character for character; another bot gets whatsapp-chats.<name>.json (ADR-0098 D4, BC-6 → ADR-0105 D3)', () => {
-		expect(src).toContain('export const CHAT_MAP_PATH = chatMapPathFor(WHATSAPP_BOT_NAME);');
-		expect(chatMapPathFor('whatsapp', '/h')).toBe('/h/.dsi/whatsapp-chats.json');
-		expect(chatMapPathFor('sales', '/h')).toBe('/h/.dsi/whatsapp-chats.sales.json');
+	it('the bot whatsapp keeps its chat map character for character; another bot gets whatsapp-chats.<name>.json (ADR-0098 D4, BC-6 → ADR-0105 D3), under the HANDED home (ADR-0140 D2)', () => {
+		const env = { DSI_HOME: '/h/.dsi' };
+		expect(chatMapPathFor('whatsapp', env)).toBe('/h/.dsi/whatsapp-chats.json');
+		expect(chatMapPathFor('sales', env)).toBe('/h/.dsi/whatsapp-chats.sales.json');
+		expect(src).not.toContain('CHAT_MAP_PATH'); // the module-scope constant (a home frozen at import) is gone
+	});
+
+	it('BEHAVIOR pin (ADR-0140 D1, replaces the source-text pin on env[DSI_CONFIG_PATH] ?? DEFAULT_SETTINGS_PATH): the boot resolves the settings file from the env it is handed', () => {
+		// the three-term order, through the parameter — the old chain could not reach term 2 (ADR-0140 §2 fact 9, probe P1)
+		expect(settingsPath({ DSI_HOME: '/x' })).toBe('/x/settings.yaml');
+		expect(settingsPath({ DSI_CONFIG_PATH: '/y', DSI_HOME: '/x' })).toBe('/y');
+		expect(settingsPath({})).toBe(join(homedir(), '.dsi', 'settings.yaml'));
+		// and main() uses it — no module-scope home constant, no homedir() default survives in the entry
+		expect(src).toContain('const settingsFile = settingsPath(env);');
+		expect(src).not.toContain('DEFAULT_SETTINGS_PATH');
+		expect(src).not.toMatch(/= homedir\(\)\)/);
 	});
 });

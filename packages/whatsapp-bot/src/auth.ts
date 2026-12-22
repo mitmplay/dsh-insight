@@ -8,12 +8,12 @@
  * Pure over injected effects: the fs and the clock are parameters, the network is nowhere.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { useMultiFileAuthState } from 'baileys';
 
 import { BOT_NAME_RE } from '@deepseek-insight/chat-bridge/bots-config.ts';
 import { assertSlot } from '@deepseek-insight/chat-bridge/slot.ts';
+import { dsiHome } from '@deepseek-insight/chat-bridge/home.ts';
 
 export type AuthFs = Pick<typeof import('node:fs'), 'mkdirSync' | 'chmodSync' | 'renameSync'>;
 
@@ -35,9 +35,13 @@ export interface AuthDeps {
 	openState?: typeof useMultiFileAuthState;
 }
 
-/** `~/.dsi/whatsapp-auth-<k>/` — floor k's credentials; k outside 1–9 dies naming ADR-0091 D7. */
-export function authDirForSlot(k: number, home: string = homedir()): string {
-	return join(home, '.dsi', `whatsapp-auth-${assertSlot(k)}`);
+/**
+ * `<home>/whatsapp-auth-<k>/` — floor k's credentials; k outside 1–9 dies naming ADR-0091 D7.
+ * ADR-0140 D2: the home is `dsiHome(env)` of the env this is handed (default: the process's own) —
+ * no `homedir()` base that bypasses the stamp.
+ */
+export function authDirForSlot(k: number, env: Record<string, string | undefined> = process.env): string {
+	return join(dsiHome(env), `whatsapp-auth-${assertSlot(k)}`);
 }
 
 /**
@@ -46,12 +50,12 @@ export function authDirForSlot(k: number, home: string = homedir()): string {
  * Keyed by NAME, never by the list index — an unpair above it must not move its credentials.
  * The name must match the bridge's BOT_NAME_RE (it becomes a folder name).
  */
-export function authDirFor(k: number, name: string, home: string = homedir()): string {
+export function authDirFor(k: number, name: string, env: Record<string, string | undefined> = process.env): string {
 	assertSlot(k);
 	if (!BOT_NAME_RE.test(name)) {
 		throw new Error(`bot name must match ${BOT_NAME_RE.source} (got ${JSON.stringify(name)}) — it becomes a credential folder name (ADR-0105 D3)`);
 	}
-	return name === 'whatsapp' ? authDirForSlot(k, home) : join(home, '.dsi', `whatsapp-auth-${k}-${name}`);
+	return name === 'whatsapp' ? authDirForSlot(k, env) : join(dsiHome(env), `whatsapp-auth-${k}-${name}`);
 }
 
 const CREDS_FILE = 'creds.json';

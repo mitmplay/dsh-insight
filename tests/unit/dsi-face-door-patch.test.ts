@@ -5,12 +5,12 @@
  * rows / comments / `insert:` block survive, parity with the shipped bundle row.
  */
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Y from 'yaml';
 
-import { FACE_DOOR_ROW, FaceDoorPatchError, addFaceDoorRow, planFaceDoor } from '../../bin/lib/face-door-patch.mjs';
+import { FACE_DOOR_ROW, FaceDoorPatchError, addFaceDoorRow, addFaceDoorRows, faceDoorRow, planFaceDoor, slotsPresent } from '../../bin/lib/face-door-patch.mjs';
 import { CORDIS_YAML_OPTIONS, isJsExpr, parsePatchDocument } from '../../bin/lib/cordis-dialect.mjs';
 
 const { isMap, isSeq } = Y;
@@ -162,6 +162,137 @@ describe('addFaceDoorRow (AC-2 / AC-3 / AC-4 / AC-6)', () => {
 	});
 });
 
+describe('The Multi-Door — one row per floor (ADR-0137 D1/D2/D4)', () => {
+	/** the bytes the PRE-change writer (db3a6365) produced for an empty file — captured with `git show HEAD:bin/lib/face-door-patch.mjs` run on a temp file */
+	const PRE_CHANGE_BARE_TEXT = [
+		'- insert:',
+		'    - id: mcp-server-dsi',
+		'      name: "@deepseek-ai/dsh-mcp-manager/server"',
+		'      config:',
+		'        serverName: dsi',
+		'        transport: streamable-http',
+		'        toolLoading: on-demand',
+		'        toolCallTimeoutMs: 300000',
+		"        url: !!js (process.env.DSI_UI ?? 'http://127.0.0.1:5174') + '/api/mcp'",
+		'',
+	].join('\n');
+
+	it('faceDoorRow(1) is the bare row: id, serverName and the js-expr url are the pre-change values', () => {
+		expect(faceDoorRow(1)).toEqual(FACE_DOOR_ROW);
+		expect(faceDoorRow(1, 'dev')).toEqual(FACE_DOOR_ROW); // the bare url reads DSI_UI — no mode
+		expect(isJsExpr(FACE_DOOR_ROW.config.url)).toBe(true);
+	});
+
+	it('the bare row TEXT is byte-identical to the pre-change writer (302 bytes, ADR-0137 D2)', () => {
+		const file = tmpFile('bare');
+		rmSync(file, { force: true });
+		expect(addFaceDoorRows(file, [1]).added).toEqual(['mcp-server-dsi']);
+		const text = readFileSync(file, 'utf-8');
+		expect(text).toBe(PRE_CHANGE_BARE_TEXT);
+		expect(Buffer.byteLength(text)).toBe(302);
+	});
+
+	it('faceDoorRow(2, build) → mcp-server-dsi-2 / dsi-2 / a STATIC http://127.0.0.1:5274/api/mcp (no js expr)', () => {
+		const row = faceDoorRow(2, 'build');
+		expect(row.id).toBe('mcp-server-dsi-2');
+		expect(row.config.serverName).toBe('dsi-2');
+		expect(row.config.url).toBe('http://127.0.0.1:5274/api/mcp');
+		expect(isJsExpr(row.config.url)).toBe(false);
+		const { url: _u, serverName: _s, ...rest } = row.config;
+		const { url: _b, serverName: _n, ...bare } = FACE_DOOR_ROW.config;
+		expect(rest).toEqual(bare); // every config key but url and serverName is the bare row's
+		expect(row.name).toBe(FACE_DOOR_ROW.name);
+	});
+
+	it('faceDoorRow(2, dev) points at the dev port 5275; slot 9 → dsi-9 / 5975', () => {
+		expect(faceDoorRow(2, 'dev').config.url).toBe('http://127.0.0.1:5275/api/mcp');
+		expect(faceDoorRow(9, 'dev').id).toBe('mcp-server-dsi-9');
+		expect(faceDoorRow(9, 'dev').config.serverName).toBe('dsi-9');
+		expect(faceDoorRow(9, 'dev').config.url).toBe('http://127.0.0.1:5975/api/mcp');
+	});
+
+	it('a slot outside 1–9 dies loud', () => {
+		expect(() => faceDoorRow(0)).toThrow(FaceDoorPatchError);
+		expect(() => faceDoorRow(10)).toThrow(/1–9/);
+	});
+
+	it('addFaceDoorRows([1, 2]) on a fresh file writes both rows inside ONE insert entry, in slot order', () => {
+		const file = tmpFile('two');
+		rmSync(file, { force: true });
+		expect(addFaceDoorRows(file, [1, 2], 'dev').added).toEqual(['mcp-server-dsi', 'mcp-server-dsi-2']);
+		const parsed = rows(file);
+		expect(parsed).toHaveLength(1);
+		expect(parsed[0].insert.map((row: { id: string }) => row.id)).toEqual(['mcp-server-dsi', 'mcp-server-dsi-2']);
+		const entry = composedEntries(file).find((row) => row.id === 'mcp-server-dsi-2');
+		expect(entry.config.serverName).toBe('dsi-2');
+		expect(entry.config.url).toBe('http://127.0.0.1:5275/api/mcp');
+		expect(isJsExpr(entry.config.url)).toBe(false);
+	});
+
+	it('addFaceDoorRows([1, 2]) when mcp-server-dsi already exists appends exactly ONE row and leaves the first untouched', () => {
+		const file = tmpFile('one-exists');
+		addFaceDoorRow(file);
+		const first = readFileSync(file, 'utf-8');
+		const result = addFaceDoorRows(file, [1, 2], 'build');
+		expect(result.added).toEqual(['mcp-server-dsi-2']);
+		const text = readFileSync(file, 'utf-8');
+		expect(text.startsWith(first)).toBe(true); // the earlier entry is byte-identical, the new one appended
+		expect(composedEntries(file).filter((row: { id: string }) => row.id === 'mcp-server-dsi-2')).toHaveLength(1);
+	});
+
+	it('a disabled operator row for floor 2 wins — never touched (ADR-0137 D4)', () => {
+		const file = tmpFile('disabled-2', ['- insert:', '    - id: mcp-server-dsi-2', '      disabled: true', ''].join('\n'));
+		const before = readFileSync(file, 'utf-8');
+		expect(addFaceDoorRows(file, [1, 2]).added).toEqual(['mcp-server-dsi']);
+		expect(composedEntries(file).filter((row: { id: string }) => row.id === 'mcp-server-dsi-2')).toHaveLength(1);
+		expect(readFileSync(file, 'utf-8').startsWith(before)).toBe(true);
+	});
+
+	it('a duplicate run adds nothing and changes no byte', () => {
+		const file = tmpFile('idem-2');
+		addFaceDoorRows(file, [1, 2, 3], 'dev');
+		const before = readFileSync(file, 'utf-8');
+		expect(addFaceDoorRows(file, [1, 2, 3], 'dev')).toEqual({ added: [], path: file });
+		expect(readFileSync(file, 'utf-8')).toBe(before);
+	});
+
+	it('addFaceDoorRow(target) is today\'s spelling — exactly addFaceDoorRows(target, [1])', () => {
+		const a = tmpFile('a');
+		const b = tmpFile('b');
+		rmSync(a, { force: true });
+		rmSync(b, { force: true });
+		addFaceDoorRow(a);
+		addFaceDoorRows(b, [1]);
+		expect(readFileSync(a, 'utf-8')).toBe(readFileSync(b, 'utf-8'));
+	});
+
+	it('slotsPresent: floor 1 always; every ~/.dsi-k dir; the launcher\'s own DSI_SLOT or typed DSI_HOME', () => {
+		const home = mkdtempSync(join(tmpdir(), 'dsi-slots-home-'));
+		try {
+			mkdirSync(join(home, '.dsi'));
+			mkdirSync(join(home, '.dsi-bak'));
+			mkdirSync(join(home, '.dsi-7'));
+			mkdirSync(join(home, '.dsi-1')); // not a floor folder: the bare boot is ~/.dsi
+			mkdirSync(join(home, '.dsi-0'));
+			const withHome = { HOME: home } as Record<string, string | undefined>;
+			// readdirSync(homedir()) reads $HOME — restore it around the call
+			const prev = process.env.HOME;
+			process.env.HOME = home;
+			try {
+				expect(slotsPresent(withHome)).toEqual([1, 7]);
+				expect(slotsPresent({ ...withHome, DSI_SLOT: '3' })).toEqual([1, 3, 7]);
+				expect(slotsPresent({ ...withHome, DSI_HOME: join(home, '.dsi-4') })).toEqual([1, 4, 7]);
+				expect(slotsPresent({ ...withHome, DSI_HOME: join(home, '.dsi') })).toEqual([1, 7]); // the bare home adds nothing
+				expect(slotsPresent({ ...withHome, DSI_SLOT: '0' })).toEqual([1, 7]); // a bad slot adds nothing (applySlotSugar dies loud elsewhere)
+			} finally {
+				process.env.HOME = prev;
+			}
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+});
+
 describe('parity with the shipped bundle row (AC-5)', () => {
 	it('FACE_DOOR_ROW equals the template row in id, name and every config key but url; the url source is equal', () => {
 		// a patch file is a list of loader entries; the bundle ships one `- insert: [...]`
@@ -176,7 +307,7 @@ describe('parity with the shipped bundle row (AC-5)', () => {
 		expect(constantConfig).toEqual(shippedConfig);
 		expect(isJsExpr(shippedUrl)).toBe(true);
 		expect(isJsExpr(constantUrl)).toBe(true);
-		expect(constantUrl.__jsExpr).toBe(shippedUrl.__jsExpr);
+		expect(constantUrl).toEqual(shippedUrl); // the same js-expr object, key for key (FACE_DOOR_ROW's url is a union since faceDoorRow(1) builds it)
 		expect(Object.keys(shippedConfig).sort()).toEqual(Object.keys(constantConfig).sort());
 	});
 

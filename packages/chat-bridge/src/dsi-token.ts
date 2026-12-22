@@ -9,7 +9,6 @@
  */
 import { randomBytes } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { Document, Pair, Scalar, YAMLMap, isMap, isPair, isScalar, parseDocument } from 'yaml';
 
 export type DsiTokenAction = 'kept' | 'migrated' | 'minted' | 'unparseable';
@@ -60,7 +59,12 @@ function stamp(d: Date): string {
 	return d.toISOString().replace(/[:.]/g, '-');
 }
 
-function tildePath(filePath: string, home: string = homedir()): string {
+/**
+ * `home` is the BASE dir (`~`) a caller abbreviates for DISPLAY — never the DSI home, never
+ * defaulted here (ADR-0140 D3: no `= homedir()` base default outside home.ts; the caller
+ * that wants `~` says so).
+ */
+function tildePath(filePath: string, home: string | undefined): string {
 	if (home && (filePath === home || filePath.startsWith(home + '/'))) {
 		return '~' + filePath.slice(home.length);
 	}
@@ -68,7 +72,7 @@ function tildePath(filePath: string, home: string = homedir()): string {
 }
 
 /** Format the portable action notice (never contains the secret value). */
-export function formatDsiTokenNotice(action: 'migrated' | 'minted', filePath: string, home: string = homedir()): string {
+export function formatDsiTokenNotice(action: 'migrated' | 'minted', filePath: string, home?: string): string {
 	const pretty = tildePath(filePath, home);
 	return action === 'migrated'
 		? `migrated telegram.token -> dsitoken in ${pretty}`

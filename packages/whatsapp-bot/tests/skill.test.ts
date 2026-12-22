@@ -41,20 +41,20 @@ describe('dsi-whatsapp skill — three copies, one quoted description (W4 4.3-T,
 		expect(body).not.toMatch(/pkill|killall|pgrep -f\s*\|/i);
 		expect(body).not.toMatch(/fetch\(/);
 		expect(body).toMatch(/never kill by name or pattern/i); // the rule is stated, without the command
-		expect(body).toContain('mcp__dsi__whatsapp({ verb: "status" })'); // ADR-0122 D4: verified via Face MCP, not local node http or fetch
+		expect(body).toContain('mcp__<server>__whatsapp({ verb: "status" })'); // ADR-0138 D1 (door resolved) — ADR-0122 D4: verified via Face MCP, not local node http or fetch
 	});
 
 	it('the skill names the Face MCP recipe, the five verbs, the QR handoff, and that the Telegram bot is never stopped (ADR-0105, ADR-0122)', () => {
 		const { body } = frontmatter(COPIES['repo']!);
 		const c = (s: string): string => String.fromCharCode(96) + s + String.fromCharCode(96); // inline code
 		// ADR-0122 D4: agents use the Face MCP recipe (five verbs, zero bash/curl)
-		expect(body).toContain('mcp__dsi__load_tools');
-		expect(body).toContain('mcp__dsi__whatsapp({ verb: "status" })');
-		expect(body).toContain('mcp__dsi__whatsapp({ verb: "probe" })'); // ADR-0132 D1: the sixth verb
-		expect(body).toContain('mcp__dsi__whatsapp({ verb: "on" })');
-		expect(body).toContain('mcp__dsi__whatsapp({ verb: "off" })');
-		expect(body).toContain('mcp__dsi__whatsapp({ verb: "pair", bot: "<name>", allow?: ["<digits>"], preset?: "<name>" })');
-		expect(body).toContain('mcp__dsi__whatsapp({ verb: "unpair", bot: "<name>" })');
+		expect(body).toContain('mcp__<server>__load_tools');
+		expect(body).toContain('mcp__<server>__whatsapp({ verb: "status"');
+		expect(body).toContain('mcp__<server>__whatsapp({ verb: "probe"'); // ADR-0132 D1: the sixth verb
+		expect(body).toContain('mcp__<server>__whatsapp({ verb: "on", slot: <k> })');
+		expect(body).toContain('mcp__<server>__whatsapp({ verb: "off", slot: <k> })');
+		expect(body).toContain('mcp__<server>__whatsapp({ verb: "pair", bot: "<name>", slot: <k>, allow?: ["<digits>"], preset?: "<name>" })');
+		expect(body).toContain('mcp__<server>__whatsapp({ verb: "unpair", bot: "<name>", slot: <k> })');
 		expect(body).not.toContain('dsi-whatsapp <status|on|off> --bot whatsapp [--slot k]'); // the one-bot recipe is gone
 		for (const cmd of ['floor on', 'floor off --bot <name>', 'floor pair --bot <name>', 'floor unpair --bot <name>']) expect(body).toContain(c(cmd));
 		expect(body).toContain('not pairing: this session cannot write <path> — run from a session with full file access'); // ADR-0105 D8

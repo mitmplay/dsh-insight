@@ -1,7 +1,7 @@
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import YAML from 'yaml';
 import { isBotCommand, planOn, type FaceConfig, type FloorEffects, type OnPlan, type Probe } from '@deepseek-insight/chat-bridge/floor-plan.ts';
@@ -17,7 +17,7 @@ vi.mock('node:child_process', () => ({
 	execFileSync: vi.fn(() => 'node /x/packages/whatsapp-bot/dist/index.js --bot whatsapp')
 }));
 
-import { PAIR_WINDOW_ENV, PAIR_WINDOW_MS, STATUS_PORT_ENV, USAGE, WHATSAPP_BOT_NAME, WHATSAPP_FACE, declaredBotsFromText, defaultEffects, logPathFor, main, whatsappFace, type FaceEffectsInput, type WhatsAppFaceEffects } from '../src/floor-cli.ts';
+import { PAIR_WINDOW_ENV, PAIR_WINDOW_MS, STATUS_PORT_ENV, USAGE, WHATSAPP_BOT_NAME, WHATSAPP_FACE, declaredBotsFromText, defaultEffects, logPathFor, main, settingsPath, whatsappFace, type FaceEffectsInput, type WhatsAppFaceEffects } from '../src/floor-cli.ts';
 
 const FACE_SRC = ['../src/floor-cli.ts', '../../chat-bridge/src/floor-plan.ts'].map((f) => readFileSync(join(import.meta.dirname, f), 'utf8'));
 
@@ -484,5 +484,38 @@ describe('ADR-0116 D3/D5/D7 — dsitoken ensure (stderr only) and honest pair ex
 		expect(wDeny.spawns).toHaveLength(0);
 		expect(wDeny.said[0]).toContain('dsitoken');
 		expect(wDeny.said[0]).toContain('settings.yaml');
+	});
+});
+
+/** ADR-0140 D1 (Task 1.1-T, probe P1 turned green): the home reaches the resolver through the PARAMETER; the global stays untouched. */
+describe('whatsapp floor-cli — settingsPath reads the home from the env it is handed (ADR-0140 D1)', () => {
+	const had = 'DSI_HOME' in process.env;
+	const orig = process.env['DSI_HOME'];
+	afterEach(() => {
+		if (had) process.env['DSI_HOME'] = orig;
+		else delete process.env['DSI_HOME'];
+	});
+	beforeEach(() => {
+		delete process.env['DSI_HOME'];
+	});
+
+	it('{DSI_HOME} through the parameter → <home>/settings.yaml (the global is unset)', () => {
+		expect(process.env['DSI_HOME']).toBeUndefined();
+		expect(settingsPath({ DSI_HOME: '/x' })).toBe('/x/settings.yaml');
+		expect('DSI_HOME' in process.env).toBe(false); // nothing leaked into the global
+	});
+
+	it('{DSI_CONFIG_PATH, DSI_HOME} → the typed override wins (term 1 beats term 2)', () => {
+		expect(settingsPath({ DSI_CONFIG_PATH: '/y/settings.yaml', DSI_HOME: '/x' })).toBe('/y/settings.yaml');
+	});
+
+	it('{} → the bare boot ~/.dsi/settings.yaml (term 3)', () => {
+		expect(settingsPath({})).toBe(join(homedir(), '.dsi', 'settings.yaml'));
+	});
+
+	it('a relative DSI_HOME resolves against the base dir (home.ts: resolve(base, typed)); the face log follows the same env (D2)', () => {
+		expect(settingsPath({ DSI_HOME: '.dsi-2' })).toBe(join(homedir(), '.dsi-2', 'settings.yaml'));
+		expect(logPathFor(2, 'whatsapp-1', { DSI_HOME: '.dsi-2' })).toBe(join(homedir(), '.dsi-2', 'logs', 'whatsapp-bot-2-whatsapp-1.log'));
+		expect(logPathFor(1)).toBe(join(homedir(), '.dsi', 'logs', 'whatsapp-bot-1-whatsapp.log'));
 	});
 });

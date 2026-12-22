@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { DSI_MCP_TOOLS, handleDsiMcpRequest } from '$lib/server/mcp/dsi-face-server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BROWSE_PINNED_TEXT, DSI_MCP_TOOLS, browseIsPinnedHere, handleDsiMcpRequest } from '$lib/server/mcp/dsi-face-server';
 import type { BrowseToolResult } from '$lib/server/mcp/browse-client';
 import type { BotCliResult, BotFace } from '$lib/server/bots/floor-runner';
 import { CHAT_ID_RE, EVERY_RE } from '@deepseek-insight/chat-bridge/floor-plan.js';
@@ -58,7 +58,7 @@ describe('dsi-face-server — Stateless Streamable-HTTP MCP server (ADR-0122 D1)
 
 		// ADR-0124 Task 1.2: the browse tool's exact contract.
 		expect(browse.description).toBe(
-			'Drives the Chrome on this DSI Face machine through @opencode/browse (tools: status, tabs, execute). Use when this session holds no mcp__browse__* of its own — the Brain and the Face are different machines. Results pass through verbatim, images included.'
+			'Drives the Chrome on this DSI Face machine through @opencode/browse (tools: status, tabs, execute). Use when this session holds no mcp__browse__* of its own — the Brain and the Face are different machines. Results pass through verbatim, images included. Carried by floor 1\'s door `dsi` only (ADR-0137 D3): on a dsi-k door it answers isError and names that door.'
 		);
 		expect(browse.inputSchema.required).toEqual(['tool']);
 		expect(browse.inputSchema.additionalProperties).toBe(false);
@@ -200,6 +200,42 @@ describe('dsi-face-server — Stateless Streamable-HTTP MCP server (ADR-0122 D1)
 			{ runBot, callBrowse }
 		);
 		expect(runBot).not.toHaveBeenCalled();
+	});
+
+	describe('ADR-0137 D3 — browse is pinned to floor 1\'s door (the one Chrome per machine)', () => {
+		const prev = process.env.DSI_UI;
+		afterEach(() => {
+			if (prev === undefined) delete process.env.DSI_UI; else process.env.DSI_UI = prev;
+		});
+
+		it('DSI_UI=:5275 (a floor-2 Face) → browse answers isError naming dsi, and the browse child is NEVER started', async () => {
+			process.env.DSI_UI = 'http://127.0.0.1:5275';
+			const callBrowse = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'should not run' }] }));
+			const res = await handleDsiMcpRequest(mcpPost({ jsonrpc: '2.0', id: 41, method: 'tools/call', params: { name: 'browse', arguments: { tool: 'status' } } }), { callBrowse });
+			expect(res.status).toBe(200);
+			const json = (await res.json()) as { result: { content: Array<{ text: string }>; isError?: boolean } };
+			expect(json.result.isError).toBe(true);
+			expect(json.result.content).toEqual([{ type: 'text', text: "browse lives on floor 1's door — mcp__dsi__load_tools([browse])" }]);
+			expect(json.result.content[0]?.text).toContain('dsi');
+			expect(callBrowse).not.toHaveBeenCalled();
+		});
+
+		it('DSI_UI=:5174 (the bare floor) → the browse child IS called; unset → called too (today\'s default)', async () => {
+			for (const stamp of ['http://127.0.0.1:5174', undefined, 'http://127.0.0.1:5175/']) {
+				if (stamp === undefined) delete process.env.DSI_UI; else process.env.DSI_UI = stamp;
+				const callBrowse = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'ok' }] }));
+				const res = await handleDsiMcpRequest(mcpPost({ jsonrpc: '2.0', id: 42, method: 'tools/call', params: { name: 'browse', arguments: { tool: 'status' } } }), { callBrowse });
+				expect(((await res.json()) as { result: { isError?: boolean } }).result.isError).toBeFalsy();
+				expect(callBrowse).toHaveBeenCalledTimes(1);
+			}
+		});
+
+		it('the pin reads the stamp only: a non-stamp DSI_UI (host.internal) is the bare floor; slot 9 is refused', () => {
+			expect(browseIsPinnedHere({ DSI_UI: 'http://host.internal:5174' })).toBe(true);
+			expect(browseIsPinnedHere({ DSI_UI: 'http://127.0.0.1:5975' })).toBe(false);
+			expect(browseIsPinnedHere({})).toBe(true);
+			expect(BROWSE_PINNED_TEXT).toBe("browse lives on floor 1's door — mcp__dsi__load_tools([browse])");
+		});
 	});
 
 	it('returns isError=true with verbatim text on CLI refusal, cli-missing, and unknown tool', async () => {

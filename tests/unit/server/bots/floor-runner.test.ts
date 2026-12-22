@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -162,6 +162,18 @@ describe('floor-runner — Face bot CLI validation and execution (ADR-0122 D2)',
 
 			const fallback = faceLocalEnv({}, '/tmp/settings.yaml');
 			expect(fallback.DSI_UI).toBe('http://127.0.0.1:5174');
+		});
+
+		it('ADR-0136 D4 (Task 2.4-T): stamps DSI_HOME — the typed value byte-for-byte, else the one resolver (bare → ~/.dsi)', () => {
+			const typed = faceLocalEnv({ DSI_HOME: '/Users/op/.dsi-2' }, '/tmp/settings.yaml');
+			expect(typed.DSI_HOME).toBe('/Users/op/.dsi-2');
+			const prev = process.env.DSI_HOME;
+			delete process.env.DSI_HOME;
+			try {
+				expect(faceLocalEnv({}, '/tmp/settings.yaml').DSI_HOME).toBe(join(homedir(), '.dsi'));
+			} finally {
+				if (prev !== undefined) process.env.DSI_HOME = prev;
+			}
 		});
 	});
 

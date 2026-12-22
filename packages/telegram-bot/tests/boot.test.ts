@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -235,6 +235,8 @@ describe('--bot — one process per bot, wired by argv (ADR-0100 D1/D2)', () => 
 		return p;
 	}
 	const ENV = { DSI_URL: 'http://127.0.0.1:5175', DSI_SLOT: '1', DSI_TELEGRAM_PORT: '4192' };
+	/** ADR-0140 D2: bootIdentity no longer takes a base-dir argument — the home arrives as the DSI_HOME stamp in the env it is handed. */
+	const ENV_HOME = { ...ENV, DSI_HOME: HOME + '/.dsi' };
 
 	it('botNameFromArgv: --bot ops, --bot=ops, --bot after other tokens; absent → undefined (no bare-named bot)', () => {
 		expect(botNameFromArgv([])).toBeUndefined();
@@ -247,7 +249,7 @@ describe('--bot — one process per bot, wired by argv (ADR-0100 D1/D2)', () => 
 	it('no --bot → dies loud listing the declared bots; nothing boots (ADR-0100 D2 as amended)', () => {
 		let msg = '';
 		try {
-			bootIdentity([], ENV, '', readTelegramSettings(settingsPath(BOTS_YAML)), HOME);
+			bootIdentity([], ENV_HOME, '', readTelegramSettings(settingsPath(BOTS_YAML)));
 		} catch (err) {
 			msg = (err as Error).message;
 		}
@@ -256,7 +258,7 @@ describe('--bot — one process per bot, wired by argv (ADR-0100 D1/D2)', () => 
 	});
 
 	it('--bot default on a list that declares default → telegram-chats.default.json, bot:"default", label (bot: default) — default is an ordinary name (BC-7′)', () => {
-		const id = bootIdentity(['--bot', 'default'], ENV, '', readTelegramSettings(settingsPath(BOTS_YAML)), HOME);
+		const id = bootIdentity(['--bot', 'default'], ENV_HOME, '', readTelegramSettings(settingsPath(BOTS_YAML)));
 		expect(id.name).toBe('default');
 		expect(id.chatMapPath).toBe('/tmp/tg-boot-home/.dsi/telegram-chats.default.json');
 		expect(id.chatMapPath.endsWith('telegram-chats.default.json')).toBe(true);
@@ -266,7 +268,7 @@ describe('--bot — one process per bot, wired by argv (ADR-0100 D1/D2)', () => 
 	});
 
 	it('--bot ops → chat map ends telegram-chats.ops.json, status body bot:"ops" with ITS allow-count, label (bot: ops)', () => {
-		const id = bootIdentity(['--bot', 'ops'], ENV, '', readTelegramSettings(settingsPath(BOTS_YAML)), HOME);
+		const id = bootIdentity(['--bot', 'ops'], ENV_HOME, '', readTelegramSettings(settingsPath(BOTS_YAML)));
 		expect(id.name).toBe('ops');
 		expect(id.chatMapPath.endsWith('telegram-chats.ops.json')).toBe(true);
 		expect(id.chatMapPath).toBe('/tmp/tg-boot-home/.dsi/telegram-chats.ops.json');
@@ -276,7 +278,7 @@ describe('--bot — one process per bot, wired by argv (ADR-0100 D1/D2)', () => 
 		expect(id.label).toBe('bot: ops');
 		expect(id.spec).toEqual({ name: 'ops', botToken: '2:def', allowUserIds: [7, 8], agentPreset: 'telegram-ops' });
 		expect(id.port).toBe('4192');
-		expect(bootIdentity(['--bot=default'], ENV, '', readTelegramSettings(settingsPath(BOTS_YAML)), HOME).chatMapPath).toBe('/tmp/tg-boot-home/.dsi/telegram-chats.default.json');
+		expect(bootIdentity(['--bot=default'], ENV_HOME, '', readTelegramSettings(settingsPath(BOTS_YAML))).chatMapPath).toBe('/tmp/tg-boot-home/.dsi/telegram-chats.default.json');
 	});
 
 	it('the boot log line carries (bot: <name>) — the source formats it from identity.label', () => {
@@ -412,5 +414,27 @@ describe('voice notes — source gate (ADR-0126 D1/D2): no door src/ names the e
 		expect(idx).toContain("case '/voice':");
 		expect(idx).toContain("...(msg.voice === undefined ? {} : { voice: msg.voice }),");
 		expect(idx).toContain('voice: settings.voice ?? resolveVoiceSettings({})');
+	});
+});
+
+/** ADR-0140 D1/D2 (Task 1.4-T): the stamp reaches the settings file through the spawned process's env — no DSI_CONFIG_PATH bridge. */
+describe('boot — the home comes from the handed env (ADR-0140 D1)', () => {
+	it('DSI_HOME set, DSI_CONFIG_PATH unset → boots from <home>/settings.yaml (the file the line names is under the stamped home)', () => {
+		const home = join(mkdtempSync(join(tmpdir(), 'tg-boot-home-')), '.dsi-2');
+		mkdirSync(home);
+		writeFileSync(join(home, 'settings.yaml'), 'dsitoken: t\n'); // the ONLY settings file in play holds dsitoken alone
+		const r = boot({ DSI_CONFIG_PATH: undefined, DSI_HOME: home }, ['--bot', 'telegram-1'], 'dsitoken: ignored\n');
+		expect(r.code).toBe(1);
+		// the stamped file WAS read: it carries a token, so the boot got past dsitoken and stopped at the missing bots list
+		expect(r.stderr).toContain('has no bots list');
+		expect(r.stderr).not.toContain('dsitoken');
+	});
+
+	it('DSI_CONFIG_PATH still wins over DSI_HOME (typed override, term 1)', () => {
+		const home = join(mkdtempSync(join(tmpdir(), 'tg-boot-home-')), '.dsi-2');
+		// the DSI_CONFIG_PATH file declares a bot and has a token → the boot passes settings and dies on the missing DSI_URL; the stamped home holds NO file at all
+		const r = boot({ DSI_HOME: home }, ['--bot', 'telegram-1'], 'dsitoken: t\ntelegram:\n  bots:\n    - name: telegram-1\n      botToken: "1:abc"\n      allowUserIds: [42]\n');
+		expect(r.stderr).toContain(MISSING_DSI_URL_LINE);
+		expect(r.stderr).not.toContain(home);
 	});
 });

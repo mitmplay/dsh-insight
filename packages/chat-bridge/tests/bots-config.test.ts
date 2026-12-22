@@ -201,9 +201,10 @@ describe('selectBot / chatMapPathFor — the named bot, and where its chats live
 	});
 
 	it('chatMapPathFor: every bot is suffixed — default is an ordinary name (BC-7′), ops and qa-2 too; trailing-slash home', () => {
-		expect(chatMapPathFor('default', '/Users/op')).toBe('/Users/op/.dsi/telegram-chats.default.json');
-		expect(chatMapPathFor('ops', '/Users/op')).toBe('/Users/op/.dsi/telegram-chats.ops.json');
-		expect(chatMapPathFor('qa-2', '/Users/op/')).toBe('/Users/op/.dsi/telegram-chats.qa-2.json');
+		// ADR-0136: the caller owns the home — `home` IS the floor's ~/.dsi (or ~/.dsi-k); the module stays pure
+		expect(chatMapPathFor('default', '/Users/op/.dsi')).toBe('/Users/op/.dsi/telegram-chats.default.json');
+		expect(chatMapPathFor('ops', '/Users/op/.dsi-2')).toBe('/Users/op/.dsi-2/telegram-chats.ops.json');
+		expect(chatMapPathFor('qa-2', '/Users/op/.dsi/')).toBe('/Users/op/.dsi/telegram-chats.qa-2.json');
 	});
 });
 

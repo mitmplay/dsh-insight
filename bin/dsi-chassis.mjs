@@ -34,7 +34,6 @@
  */
 import { createServer, request as httpRequest } from 'node:http';
 import { connect as netConnect } from 'node:net';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mkdirSync, rmSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -44,6 +43,7 @@ import {
 	pidOfPort,
 	writeOwnerMarker
 } from '../src/lib/server/browser/chassis-shared.ts';
+import { dsiJoin } from '@deepseek-insight/chat-bridge/home.js';
 
 /** @typedef {{ ok: false, error: string } | { ok: true, addr: string }} BindVerdict */
 /** @typedef {{ bind: string | undefined, port: number | undefined }} ParsedArgs */
@@ -63,7 +63,7 @@ import {
 /** The companion's disposable root — the same default the floor config
  *  ships (insight-config). The companion runs on the host and answers to
  *  the Borrowed Chrome posture, so deletes are GUARDED to this root. */
-const PROFILE_ROOT = join(homedir(), '.dsi', 'browser-profiles');
+const PROFILE_ROOT = dsiJoin('browser-profiles');
 
 /** D4 — the bind verdict. Pure: `--bind` is REQUIRED and 0.0.0.0 (and the
  *  IPv6 all-interfaces '::') are refused. The stamp already names the

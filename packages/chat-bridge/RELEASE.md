@@ -1,5 +1,15 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
+## 0.11.0
+
+2026-12-23 — **Nine Floors, One Harness (ADR-0136/0137/0138) + The Bots Read the Stamp (ADR-0140).** Publish is **operator-gated**. Bumped from 0.10.1 as MINOR (features): new exports since `chat-bridge-v0.10.1`. Lockstep with `@deepseek-insight/dsi` 0.24.0, telegram-bot 0.13.2, whatsapp-bot 0.12.2 (both bots compile these sources in).
+
+- **The home resolver (`src/home.ts`, Wave 2 `8ab0259d`)** — `dsiHome(env, base?)`, `dsiJoin(...)`, `dsiJoinIn(base, ...)`: `DSI_HOME` (absolute, or against `~`) else `~/.dsi`; the deprecated `DSI_HOME_DIR` alias stays read-only. Pinned by `tests/home.test.ts` (+54). Small sweep edits in `bots-config.ts`, `notebook.ts`, `floor-plan.ts`, `voice-note.ts` with their tests.
+- **The face-door helper (`src/face-door.ts`, Wave 1 `d3a8bf05`)** — the one door row a Face registers into the Harness profile, keyed per floor. Pinned by `tests/face-door.test.ts` (+34).
+- **Token notice display base is the caller's (`src/dsi-token.ts`, `6dc67a0f`)** — `tildePath(filePath, home | undefined)` and `formatDsiTokenNotice(action, filePath, home?)`: no `homedir()` default outside `home.ts` (ADR-0140 D3, guard finding F-1); 2-argument calls still compile, unabbreviated when `home` is absent.
+
+### Bug fixes
+- `dsh-web-synced.sh` and `init-config.mjs` resolve `settings.yaml` through `DSI_HOME` (ADR-0139 D3) — covered above; root 0.24.0 carries it.
 ## 0.10.1
 
 2026-12-21 — **The settle rule (ADR-0133 Amendment 4, D19–D22).** Publish is **operator-gated**. Bumped from 0.10.0 as PATCH (fix). Lockstep with `@deepseek-insight/dsi` 0.23.2, `@deepseek-insight/telegram-bot` 0.13.1 and `@deepseek-insight/whatsapp-bot` 0.12.1.

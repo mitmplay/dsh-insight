@@ -48,7 +48,9 @@ import { addZaiProvider as addZaiPatch, zaiPatchPath } from './lib/zai-patch.mjs
 // ADR-0129 The Desk Door: the door flag owns its door — --tg/--wa (on --sync)
 // and --blueprints write the mcp-server-dsi row into the active profile so the
 // operator's OWN desk session answers /dsi-telegram and /dsi-whatsapp.
-import { addFaceDoorRow, planFaceDoor } from './lib/face-door-patch.mjs';
+import { addFaceDoorRows, planFaceDoor, slotsPresent } from './lib/face-door-patch.mjs';
+// ADR-0136 D2/D4: the one resolver of the floor's home — stamped into every child beside DSI_UI.
+import { dsiHome } from '@deepseek-insight/chat-bridge/home.js';
 import { ensureGlassBrowser } from './lib/glass-browser-bootstrap.mjs';
 import { acquireFloorLock, releaseFloorLock } from './lib/floor-lock.mjs';
 import { wireFloorTeardown } from './lib/floor-teardown.mjs';
@@ -269,7 +271,9 @@ if (command === 'dsh') {
 		if (wa.flag) ensureWhatsAppBot();
 		// ADR-0129 D1/D3: a door flag writes the desk row BEFORE the host spawns,
 		// so it is composed on this very boot (a bare --sync writes nothing).
-		if (planFaceDoor({ verb: 'sync', tg: tg.flag, wa: wa.flag })) addFaceDoor();
+		// ADR-0137 D1: one row per floor that has a home here. The k ≥ 2 url is
+		// static, so the mode decides its port now (build → 5k74, --dev → 5k75).
+		if (planFaceDoor({ verb: 'sync', tg: tg.flag, wa: wa.flag })) addFaceDoor(parseDevArg(restNoMcp).mode === 'build' ? 'build' : 'dev');
 		runSkillsMirror();
 		applyDshPathSugar();
 		applyDshVersionSugar();
@@ -421,7 +425,7 @@ if (command === 'dsh') {
 		if (withOv) runOvPlugin();
 		// ADR-0129 D3: the one-shot verb writes the desk row unconditionally —
 		// this is what makes the skills' `dsi dsh --blueprints` advice true.
-		addFaceDoor();
+		addFaceDoor('build');
 		runSkillsMirror();
 		const report = ensureBlueprints({ templateRoot: path.resolve(dsiTemplatePath(), '..'), webVersion: process.env.DSH_WEB_VERSION ?? dshWebVersion() });
 		if (report.ok) {
@@ -453,7 +457,10 @@ if (command === 'dsh') {
 function stampedFloorEnv(uiPort) {
 	const env = {
 		DSI_UI: 'http://127.0.0.1:' + uiPort,
-		GLASS_BRAIN_URL: process.env.GLASS_BRAIN_URL ?? 'http://127.0.0.1:' + (process.env.GLASS_PORT ?? 8115) + '/sse'
+		GLASS_BRAIN_URL: process.env.GLASS_BRAIN_URL ?? 'http://127.0.0.1:' + (process.env.GLASS_PORT ?? 8115) + '/sse',
+		// DSI_HOME (ADR-0136 D4): the floor's home, stamped beside the two — the slot sugar has
+		// filled it by now; the one resolver is the fallback when it has not.
+		DSI_HOME: process.env.DSI_HOME ?? dsiHome()
 	};
 	// Unset means NOTHING is stamped (D5): byte-for-byte today's env shape.
 	if (process.env.GLASS_CHASSIS_URL !== undefined) {
@@ -790,15 +797,17 @@ function addZaiProvider() {
 }
 
 /** Plant the shipped skills into the operator's skill mirror
-/** Write the desk's mcp-server-dsi row into the active profile's
- *  cordis.patch.yml (bin/lib/face-door-patch.mjs, ADR-0129 D1/D2). An
- *  existing row always wins. Exits 65 when the patch file exists but is
- *  not a parseable patch array — the same fail-loud contract as --zai. */
-function addFaceDoor() {
+/** Write the desk's door rows into the active profile's cordis.patch.yml
+ *  (bin/lib/face-door-patch.mjs, ADR-0129 D1/D2; ADR-0137 D1 — one row per
+ *  floor with a home here, floor 1's row unchanged). An existing row always
+ *  wins. Exits 65 when the patch file exists but is not a parseable patch
+ *  array — the same fail-loud contract as --zai.
+ *  @param {'build' | 'dev'} mode which UI port a k ≥ 2 row points at */
+function addFaceDoor(mode) {
 	const target = zaiPatchPath();
 	let result;
 	try {
-		result = addFaceDoorRow(target);
+		result = addFaceDoorRows(target, slotsPresent(), mode);
 	} catch (error) {
 		console.error(`dsi face-door: ${error?.message ?? error}`);
 		process.exit(65);
@@ -807,7 +816,7 @@ function addFaceDoor() {
 		console.log(`dsi face-door: ${target} already has mcp-server-dsi — nothing to do`);
 		return;
 	}
-	console.log(`dsi face-door: added mcp-server-dsi to ${target} — restart dsh web if it is already running`);
+	console.log(`dsi face-door: added ${result.added.join(', ')} to ${target} — restart dsh web if it is already running`);
 }
 
 /** Plant the shipped skills into the operator's skill mirror

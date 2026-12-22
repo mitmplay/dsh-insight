@@ -2,10 +2,10 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { OnPlan } from '@deepseek-insight/chat-bridge/floor-plan.ts';
 
-import { defaultEffects, main, TELEGRAM_FACE, USAGE } from '../src/floor-cli.ts';
+import { defaultEffects, main, settingsPathFor, TELEGRAM_FACE, USAGE } from '../src/floor-cli.ts';
 
 // what stays here pins the Telegram FACE: the production effects in floor-cli.ts and the
 // face-neutral probe they delegate to (chat-bridge/src/floor-plan.ts).
@@ -230,5 +230,38 @@ describe('ADR-0116 D3/D5 — telegram floor on lazy beforeSpawn dsitoken ensure 
 		expect(await main(['on', '--bot', 'ops'], bad.e)).toBe(1);
 		expect(bad.plans).toHaveLength(0);
 		expect(bad.said[0]).toContain('dsitoken');
+	});
+});
+
+/** ADR-0140 D1 (Task 1.3-T, probe P4 turned green): the home reaches the resolver through the PARAMETER; the global stays untouched. */
+describe('telegram floor-cli — settingsPathFor reads the home from the env it is handed (ADR-0140 D1)', () => {
+	const had = 'DSI_HOME' in process.env;
+	const orig = process.env['DSI_HOME'];
+	beforeEach(() => {
+		delete process.env['DSI_HOME'];
+	});
+	afterEach(() => {
+		if (had) process.env['DSI_HOME'] = orig;
+		else delete process.env['DSI_HOME'];
+	});
+
+	it('{DSI_HOME} through the parameter → <home>/settings.yaml (the global is unset)', () => {
+		expect(process.env['DSI_HOME']).toBeUndefined();
+		expect(settingsPathFor({ DSI_HOME: '/x' })).toBe('/x/settings.yaml');
+		expect('DSI_HOME' in process.env).toBe(false);
+	});
+
+	it('{DSI_CONFIG_PATH, DSI_HOME} → the typed override wins (term 1 beats term 2)', () => {
+		expect(settingsPathFor({ DSI_CONFIG_PATH: '/y/settings.yaml', DSI_HOME: '/x' })).toBe('/y/settings.yaml');
+	});
+
+	it('{} → the bare boot ~/.dsi/settings.yaml (term 3); a relative stamp resolves against the base dir', () => {
+		expect(settingsPathFor({})).toBe(join(homedir(), '.dsi', 'settings.yaml'));
+		expect(settingsPathFor({ DSI_HOME: '.dsi-2' })).toBe(join(homedir(), '.dsi-2', 'settings.yaml'));
+	});
+
+	it('the face log follows the same env (D2)', () => {
+		const e = defaultEffects({ DSI_HOME: '~/.dsi-2'.replace('~', homedir()) });
+		expect(e.logPathFor(2, 'telegram-1')).toBe(join(homedir(), '.dsi-2', 'logs', 'telegram-bot-2-telegram-1.log'));
 	});
 });

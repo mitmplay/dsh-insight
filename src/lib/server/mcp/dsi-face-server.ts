@@ -21,6 +21,8 @@ import { callBrowse } from './browse-client';
 import { runBotFloorCli, type BotCliResult, type BotFace } from '../bots/floor-runner';
 // ADR-0133 Amendment 2 (D14): the cadence args' rules are the CLI's own — one regex for both doors into the bot.
 import { CHAT_ID_RE, EVERY_RE } from '@deepseek-insight/chat-bridge/floor-plan.js';
+// ADR-0137 D3: the browse pin reads this Face's own floor stamp through the one decoder (ADR-0138 D1).
+import { peekSlotFromStamp } from '@deepseek-insight/chat-bridge/slot.js';
 
 export const DSI_FACE_SERVER_INFO = {
 	name: 'dsi-face',
@@ -125,7 +127,7 @@ export const DSI_MCP_TOOLS: readonly Tool[] = [
 		{
 			name: 'browse',
 			description:
-				'Drives the Chrome on this DSI Face machine through @opencode/browse (tools: status, tabs, execute). Use when this session holds no mcp__browse__* of its own — the Brain and the Face are different machines. Results pass through verbatim, images included.',
+				'Drives the Chrome on this DSI Face machine through @opencode/browse (tools: status, tabs, execute). Use when this session holds no mcp__browse__* of its own — the Brain and the Face are different machines. Results pass through verbatim, images included. Carried by floor 1\'s door `dsi` only (ADR-0137 D3): on a dsi-k door it answers isError and names that door.',
 			inputSchema: {
 				type: 'object',
 				properties: {
@@ -144,6 +146,17 @@ export const DSI_MCP_TOOLS: readonly Tool[] = [
 			}
 		}
 	];
+
+/** ADR-0137 D3: the Chrome is ONE per machine (ADR-0124 fact 4), so `browse` is
+ *  pinned to floor 1's door. This Face's floor comes from its own `DSI_UI` stamp;
+ *  unset or not a stamp means the bare floor (today's default) — never a guess. */
+export const BROWSE_PINNED_DOOR = 'dsi';
+export const BROWSE_PINNED_TEXT = `browse lives on floor 1's door — mcp__${BROWSE_PINNED_DOOR}__load_tools([browse])`;
+
+export function browseIsPinnedHere(env: Record<string, string | undefined> = process.env): boolean {
+	const own = peekSlotFromStamp(env.DSI_UI);
+	return own === null || own.slot === 1;
+}
 
 export interface DsiFaceServerDeps {
 	runBot?: (face: BotFace, input: unknown) => Promise<BotCliResult>;
@@ -175,6 +188,10 @@ export function createDsiFaceServer(deps: DsiFaceServerDeps = {}): Server {
 		// check so `browse` never falls into the CLI path. The result is returned
 		// AS-IS — content (text + image blocks), structuredContent, isError.
 		if (name === 'browse') {
+			// ADR-0137 D3: a dsi-k door never drives the one Chrome — honest isError, naming the door that does.
+			if (!browseIsPinnedHere()) {
+				return { content: [{ type: 'text', text: BROWSE_PINNED_TEXT }], isError: true };
+			}
  			const result = await browse(args ?? {});
  			// Same wire shape as the SDK's CallToolResult; the handler's declared
  			// union is narrower about `_meta` than the verbatim child result is.

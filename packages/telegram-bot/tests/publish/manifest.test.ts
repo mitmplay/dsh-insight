@@ -14,9 +14,9 @@ describe('publish manifest (W1 1.1-T)', () => {
 
 	// E1: the bridge is COMPILED INTO dist/ (scripts/bundle-bridge.mjs), so it is a build-time (dev) dependency;
 	// as a runtime dep the tarball would demand a private, never-published package and `npm install` would fail.
-  it('is public, versioned 0.13.1, with grammy + marked + mermaid + playwright-core + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (D1/D5 + marked (ADR-0097 D1) + ADR-0098 D1/E1 + ADR-0103 D6)', () => {
+  it('is public, versioned 0.13.2, with grammy + marked + mermaid + playwright-core + yaml as runtime deps and chat-bridge (workspace) as a DEV dep (D1/D5 + marked (ADR-0097 D1) + ADR-0098 D1/E1 + ADR-0103 D6)', () => {
 		expect(pkg).not.toHaveProperty('private');
-  expect(pkg.version).toBe('0.13.1');
+  expect(pkg.version).toBe('0.13.2');
 		expect(pkg.type).toBe('module');
 		expect(Object.keys(pkg.dependencies).sort()).toEqual(['grammy', 'marked', 'mermaid', 'playwright-core', 'yaml']);
 		// ADR-0103 D6: the picture maker's deps — the same playwright-core the page uses; no browser download is ever attempted.
@@ -81,7 +81,8 @@ describe('publish manifest (W1 1.1-T)', () => {
 			// 15 since ADR-0126 D1 (2026-12-16): voice-note rides in every door's dist (the heard voice note, shared bridge)
 			// 16 since ADR-0132 D2 (2026-12-18): refusal-line — the bubble's cause sentence, shared bridge (lockstep)
 			// 18 since ADR-0133 Amendment 1 (2026-12-19): cadence — the bot-owned beat's pure model, shared bridge (lockstep)
-			['bots-config', 'browser-launch', 'cadence', 'chat-map', 'diagram-pictures', 'dsi-client', 'dsi-token', 'floor-plan', 'mermaid-image', 'mermaid-sources', 'notebook', 'prompt-fallback', 'refusal-line', 'slot', 'status-listener', 'turn-loop', 'turn-watcher', 'voice-note'].map((m) => `dist/chat-bridge/src/${m}.js`)
+			// 20 since ADR-0136 D2 / ADR-0138 D1 (2026-12-22): home (the floor's ~/.dsi resolver, every state path) and face-door (the Face Picker) ride in every door's dist (shared bridge, lockstep)
+			['bots-config', 'browser-launch', 'cadence', 'chat-map', 'diagram-pictures', 'dsi-client', 'dsi-token', 'face-door', 'floor-plan', 'home', 'mermaid-image', 'mermaid-sources', 'notebook', 'prompt-fallback', 'refusal-line', 'slot', 'status-listener', 'turn-loop', 'turn-watcher', 'voice-note'].map((m) => `dist/chat-bridge/src/${m}.js`)
 		);
 		expect(paths.filter((p) => p.startsWith('scripts/') || p.endsWith('.ts'))).toEqual([]);
 		const stowaways = paths.filter((p) => p.startsWith('tests/') || p.startsWith('node_modules/'));

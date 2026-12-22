@@ -45,8 +45,8 @@
 	const fullPath = $derived.by(() => {
 		const root = appConfig().settingsHomes[home];
 		const full = root.endsWith('/') ? root + path : root + '/' + path;
-		// /.dsi or /.dsh ends the root; everything before it is homedir.
-		const marker = full.indexOf(home === 'dsi' ? '/.dsi/' : '/.dsh/');
+		// /.dsi (or a floor's /.dsi-k, ADR-0136 D1) or /.dsh ends the root; everything before it is homedir.
+		const marker = full.search(home === 'dsi' ? /\/\.dsi(-[2-9])?\// : /\/\.dsh\//);
 		return marker > 0 ? '~' + full.slice(marker) : full;
 	});
 

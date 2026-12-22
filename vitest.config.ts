@@ -158,7 +158,8 @@ export default defineConfig({
 					environment: 'happy-dom',
 					include: [
 						'tests/unit/**/*.{test,spec}.{ts,js}',
-						'tests/live/**/*.{test,spec}.{ts,js}',
+						// tests/live also holds PLAYWRIGHT specs (*.spec.ts, playwright.floor.config.ts) — vitest never collects those
+					'tests/live/**/*.test.{ts,js}',
 						// container-base package tests (ADR-0062 W2): source-consumed
 						// package, its suites ride the same dom project.
 						'packages/container-base/tests/**/*.{test,spec}.{ts,js}'

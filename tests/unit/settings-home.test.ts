@@ -16,7 +16,9 @@ const fakeHome = mkdtempSync(join(tmpdir(), 'dsi-settings-home-test-'));
 
 import {
 	SettingsHomeRefusal,
+	dsiHome,
 	listSettingsHomeDir,
+	resolveAsset,
 	readSettingsHomeFile,
 	resolveSettingsHomePath,
 	settingsHomeDir,
@@ -75,4 +77,41 @@ describe('settings-home (The Settings Tree ADR 2026-09-18)', () => {
 			SettingsHomeRefusal
 		);
 	});
+describe('settings-home — The Home Slot (ADR-0136 D1/D2, Task 2.1-T)', () => {
+	const prev = { DSI_HOME: process.env.DSI_HOME, DSI_HOME_DIR: process.env.DSI_HOME_DIR };
+	afterEach(() => {
+		for (const [k, v] of Object.entries(prev)) {
+			if (v === undefined) delete process.env[k]; else process.env[k] = v;
+		}
+	});
+
+	it('bare → ~/.dsi (the explorer root follows the one resolver)', () => {
+		delete process.env.DSI_HOME; delete process.env.DSI_HOME_DIR;
+		expect(settingsHomeDir('dsi')).toBe(dsiHome());
+		expect(dsiHome()).toBe(join(fakeHome, '.dsi').replace(fakeHome, process.env.HOME ?? fakeHome));
+	});
+	it('DSI_HOME wins — the explorer shows the floor\'s own root', () => {
+		process.env.DSI_HOME_DIR = fakeHome; // the deprecated alias loses
+		process.env.DSI_HOME = '/Users/op/.dsi-2';
+		expect(settingsHomeDir('dsi')).toBe('/Users/op/.dsi-2');
+	});
+	it('DSI_HOME_DIR is still honoured as the BASE alias when DSI_HOME is unset; dsh never moves', () => {
+		delete process.env.DSI_HOME;
+		process.env.DSI_HOME_DIR = '/tmp/seam';
+		expect(settingsHomeDir('dsi')).toBe(join('/tmp/seam', '.dsi'));
+		expect(settingsHomeDir('dsh')).toBe(join('/tmp/seam', '.dsh'));
+	});
+	it('resolveAsset: present in the home → home; absent there, present in ~/.dsi → shared; absent in both → the home path', () => {
+		process.env.DSI_HOME_DIR = fakeHome;
+		const floor = join(fakeHome, '.dsi-2');
+		mkdirSync(join(floor, 'models'), { recursive: true });
+		writeFileSync(join(floor, 'models', 'own.bin'), 'x');
+		mkdirSync(join(fakeHome, '.dsi', 'models'), { recursive: true });
+		writeFileSync(join(fakeHome, '.dsi', 'models', 'shared.bin'), 'x');
+		process.env.DSI_HOME = floor;
+		expect(resolveAsset('models/own.bin')).toBe(join(floor, 'models', 'own.bin'));
+		expect(resolveAsset('models/shared.bin')).toBe(join(fakeHome, '.dsi', 'models', 'shared.bin'));
+		expect(resolveAsset('models/none.bin')).toBe(join(floor, 'models', 'none.bin'));
+	});
+});
 });

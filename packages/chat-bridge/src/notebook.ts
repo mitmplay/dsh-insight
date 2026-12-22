@@ -23,6 +23,7 @@ import { cadenceLine } from './cadence.ts';
 import type { BirthDoor, DsiClient } from './dsi-client.ts';
 import type { ChatRecord } from './chat-map.ts';
 import { LEDGER_HEAD, runTurn } from './turn-loop.ts';
+import { dsiJoinIn } from './home.ts';
 
 /** D2 — the automatic trigger's default; the operator may lower or raise it. */
 export const DEFAULT_ROTATE_AT_PERCENT = 40;
@@ -186,7 +187,7 @@ export interface NotebookLogEntry {
 
 /** D6 — the log's path for one chat of one bot, beside the chat map. */
 export function notebookLogPath(home: string, botName: string, chatId: number | string): string {
-	return join(home, '.dsi', 'notebook', botName, `${String(chatId)}.jsonl`);
+	return join(dsiJoinIn(home), 'notebook', botName, `${String(chatId)}.jsonl`);
 }
 
 /** Append one JSON line; the directory is created on first use. */

@@ -20,12 +20,13 @@ import { dirname, join } from 'node:path';
 import { ensureDsiTokenFile } from '@deepseek-insight/chat-bridge/dsi-token.js';
 import { isConfigRecord } from '$lib/config';
 import { parse, parseDocument, stringify } from 'yaml';
+import { dsiHome } from './settings-home.js';
 
 /** Which settings document an editor or save addresses. */
 export type SettingsTarget = 'dsi' | 'dsh';
 
 /** `~/.dsi/settings.yaml` — DSI's settings home (post-migration). */
-export const DSI_SETTINGS_PATH = join(homedir(), '.dsi', 'settings.yaml');
+export const DSI_SETTINGS_PATH = join(dsiHome(), 'settings.yaml');
 
 /** `~/.dsh/settings.yaml` — the harness's settings home (DSH-owned). */
 export const DSH_SETTINGS_PATH = join(homedir(), '.dsh', 'settings.yaml');

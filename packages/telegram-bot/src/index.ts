@@ -15,7 +15,6 @@
  * stays plain one-argument text; only streamReply attaches rendered HTML.
  */
 import { readFileSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Bot, type Context } from 'grammy';
@@ -46,7 +45,6 @@ import {
 	appendNotebookLog,
 	contextLoad,
 	loadLine,
-	notebookLogPath,
 	parseCtxArg,
 	parseNotebookSettings,
 	parseNotebookArg,
@@ -61,6 +59,7 @@ import { routeGroupMessage, type Peer } from './mention.ts';
 import { splitMessage, streamReply, type StreamReplyOptions, type TelegramOut } from './reply-stream.ts';
 import { createTopicMemory, createTopicNamer, topicClause, topicOf, type TopicRef } from './topic.ts';
 import { createTelegramOut, describeError } from './telegram-out.ts';
+import { dsiHome } from '@deepseek-insight/chat-bridge/home.ts';
 
 /**
  * The telegram: section of ~/.dsi/settings.yaml. `bots` is every declared bot
@@ -85,7 +84,23 @@ export interface TelegramSettings {
 /** The per-bot view a router needs: this bot's token, ITS allow-list and its blueprint. */
 export type BotSettings = Pick<TelegramSettings, 'botToken' | 'allowUserIds' | 'token' | 'agentPreset' | 'voice' | 'notebook'>;
 
-export const DEFAULT_SETTINGS_PATH = join(homedir(), '.dsi', 'settings.yaml');
+/**
+ * ADR-0140 D1: the settings file, resolved per call from the env this function is HANDED, in the
+ * one three-term order every home resolver in the repo shares: `DSI_CONFIG_PATH` → `DSI_HOME`
+ * (the slot sugar's stamp) → `~/.dsi`. No module constant — the face and the boot both call this.
+ */
+export function settingsPathFor(env: Record<string, string | undefined>): string {
+	return env['DSI_CONFIG_PATH'] ?? join(dsiHome(env), 'settings.yaml');
+}
+
+/**
+ * ADR-0140 D2: the notebook log of one chat under the home the HANDED env names.
+ * chat-bridge's `notebookLogPath(home, …)` takes the BASE dir (`~`) and reads the global for the
+ * stamp; this is the same layout (`<home>/notebook/<bot>/<chat>.jsonl`) with `dsiHome(env)`.
+ */
+export function notebookLogFor(env: Record<string, string | undefined>, botName: string, chatId: number): string {
+	return join(dsiHome(env), 'notebook', botName, `${chatId}.jsonl`);
+}
 /**
  * No default DSI_URL (ADR-0091 D3): the stamp names the floor — a bot without
  * one is a bot guessing. This line is the boot error when DSI_URL is missing.
@@ -103,7 +118,7 @@ export const NOTHING_TO_ANSWER = 'nothing to answer';
  * boot both die loud. `botToken` / `allowUserIds` stay empty here: they are the
  * --bot entry's, and main() fills them from the spec.
  */
-export function readTelegramSettings(path = DEFAULT_SETTINGS_PATH): TelegramSettings {
+export function readTelegramSettings(path = settingsPathFor(process.env)): TelegramSettings {
 	let doc: Record<string, unknown> = {};
 	try {
 		doc = (YAML.parse(readFileUtf8(path)) ?? {}) as Record<string, unknown>;
@@ -159,7 +174,7 @@ export interface BootIdentity {
  * the listener answers with. Pure over its inputs — boot.test.ts reads it
  * without booting Telegram.
  */
-export function bootIdentity(argv: readonly string[], env: NodeJS.ProcessEnv, settingsPath: string, settings: TelegramSettings, home: string = homedir()): BootIdentity {
+export function bootIdentity(argv: readonly string[], env: NodeJS.ProcessEnv, settingsPath: string, settings: TelegramSettings): BootIdentity {
 	const name = botNameFromArgv(argv);
 	if (name === undefined) {
 		throw new Error(`${MISSING_BOT_LINE} — declared: ${settings.bots.map((b) => b.name).join(', ')}`);
@@ -173,7 +188,7 @@ export function bootIdentity(argv: readonly string[], env: NodeJS.ProcessEnv, se
 	return {
 		name,
 		spec,
-		chatMapPath: chatMapPathFor(name, home),
+		chatMapPath: chatMapPathFor(name, dsiHome(env)), // ADR-0136: the chat map lives in the floor's home — the one this env was handed (ADR-0140 D2)
 		port: env['DSI_TELEGRAM_PORT'],
 		status: { slot, pid: process.pid, upstream: env['DSI_URL'] === undefined ? '' : env['DSI_URL'], startedAt: new Date().toISOString(), allowCount: spec.allowUserIds.length, bot: name },
 		label: `bot: ${name}`
@@ -636,6 +651,8 @@ export function startCadenceTimer(deps: {
 	intervalMs?: number;
 	/** Seam for tests; defaults to the wall clock. */
 	now?: () => Date;
+	/** ADR-0140 D2: the env the fallback log path resolves the home from; defaults to the process's own. */
+	env?: Record<string, string | undefined>;
 }): { stop(): void; tick(): Promise<void> } {
 	const log = deps.log ?? console.error;
 	const now = deps.now ?? (() => new Date());
@@ -653,7 +670,7 @@ export function startCadenceTimer(deps: {
 			if (sessionId === null || !live.cadence) continue;
 			const firedOn = live.cadence;
 			const t = now();
-			const path = deps.logPath?.(id) ?? notebookLogPath(homedir(), 'telegram-bot', id);
+			const path = deps.logPath?.(id) ?? notebookLogFor(deps.env ?? process.env, 'telegram-bot', id);
 			if (deps.ownership?.isOwned(sessionId)) {
 				// D11: busy → skip and log, never queue.
 				append(path, { time: t.toISOString(), sessionId, tokens: 0, action: 'beat-skip', reason: 'busy' });
@@ -1135,7 +1152,8 @@ export async function resolveBotUsernames(bots: readonly BotSpec[], getMe: (botT
 
 /** Boot: clear error line + exit 1 on a missing/half telegram section — no crash loop. */
 export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly string[] = process.argv.slice(2)): Promise<void> {
-	const settingsPath = env['DSI_CONFIG_PATH'] ?? DEFAULT_SETTINGS_PATH;
+	// ADR-0140 D1: the three-term order, from the env this process was handed — never a module constant.
+	const settingsPath = settingsPathFor(env);
 	const notStarting = (detail: string): never => {
 		console.error(`[telegram-bot] not starting: ${detail} (see packages/telegram-bot/README.md)`);
 		process.exit(1);
@@ -1203,7 +1221,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly 
 	// the sender at every send, both in the handler below and in the watcher's senders here.
 	const topicMemory = createTopicMemory();
 	// ADR-0133 Amendment 1 (D10): the foreign turn streams first, THEN the notebook hook measures the session — the header is never added to it.
-	const cadenceLog = (chatId: number, entry: NotebookLogEntry): void => appendNotebookLog(notebookLogPath(homedir(), ident.name, chatId), entry);
+	const cadenceLog = (chatId: number, entry: NotebookLogEntry): void => appendNotebookLog(notebookLogFor(env, ident.name, chatId), entry);
 	// One sender factory for everything that speaks outside a handler update: the watcher's streams and the beat (ADR-0100 D5-R3: both read the one topic memory).
 	const makeOut = (chatId: number): TelegramOut => createTelegramOut(bot.api, chatId, console.error, topicMemory.reader(chatId), () => topicMemory.forget(chatId));
 	const beatDeps = (chatId: number): BotDeps => ({
@@ -1271,7 +1289,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly 
 		if (!update) return;
 		const chatId = update.chat.id;
 		const out: TelegramOut = createTelegramOut(ctx.api, chatId, console.error, topicMemory.reader(chatId), () => topicMemory.forget(chatId));
-			const deps: BotDeps = { settings, client, map, save, chatId, out, load, ownership, ...(group === undefined ? {} : { group }), topicName, notebookLog: (entry) => appendNotebookLog(notebookLogPath(homedir(), ident.name, chatId), entry) };
+			const deps: BotDeps = { settings, client, map, save, chatId, out, load, ownership, ...(group === undefined ? {} : { group }), topicName, notebookLog: (entry) => appendNotebookLog(notebookLogFor(env, ident.name, chatId), entry) };
 		deps.rememberTopic = (topic) => topicMemory.set(chatId, topic); // ADR-0100 D5-R4 — this chat's return address
 		try {
 			await routeUpdate(update, deps);
@@ -1295,7 +1313,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly 
 		fire: (chatId, sessionId, text) => promptAndStream(beatDeps(chatId), sessionId, { text }),
 		log: (line) => console.error(line),
 		notebookLog: (entry) => cadenceLog(/* the per-chat path is resolved by logPath below */ 0, entry),
-		logPath: (chatId) => notebookLogPath(homedir(), ident.name, chatId)
+		logPath: (chatId) => notebookLogFor(env, ident.name, chatId)
 	});
 	const watched = mappedSessions(map, ownership).length;
 	console.log(`[telegram-bot] turn watcher on: ${watched} mapped session${watched === 1 ? '' : 's'} — every turn on them is streamed, whoever started it (ADR-0101 D7)`);

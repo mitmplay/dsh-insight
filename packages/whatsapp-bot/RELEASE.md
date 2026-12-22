@@ -1,5 +1,16 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
+## 0.12.2
+
+2026-12-23 — **The Bots Read the Stamp (ADR-0140, D1–D3).** Publish is **operator-gated**. Bumped from 0.12.1 as PATCH (fix). Lockstep: root `bots.whatsapp` pin = 0.12.2; the bot compiles `@deepseek-insight/chat-bridge` 0.11.0 sources in (`dist/chat-bridge/src/home.js` carries the resolver).
+
+- **The resolver reads the env it is handed (`src/floor-cli.ts`, `src/index.ts`, `9c8915a0`)** — `settingsPath(env) = env.DSI_CONFIG_PATH ?? join(dsiHome(env), 'settings.yaml')`, the three-term order shell, launcher, server and bots now share. The module-scope `DEFAULT_SETTINGS_PATH` (a home frozen at import — the reason 0.12.1 answered `no bot named “whatsapp-1” — declared: whatsapp-2` on floor 2) is gone. Pinned by `tests/floor-cli.test.ts` (+4, probe P1 turned green) and `tests/boot.test.ts` (+3, child-process boots from `<home>/settings.yaml`); `tests/boot-argv.test.ts`'s source-text pin became a behavior pin.
+- **Every home path follows the handed env (`src/index.ts`, `src/auth.ts`)** — chat map `chatMapPathFor(name, env)`, credential folders `authDirForSlot(k, env)` / `authDirFor(k, name, env)`, notebook logs `notebookLogFor(env, …)`, the face log; no `homedir()` base default remains, the unused `CHAT_MAP_PATH` constant is removed. Pinned by `tests/auth.test.ts`, `tests/index-coverage.test.ts`, `tests/notebook-wiring.test.ts`.
+- **Token notice base is the caller's (`src/floor-cli.ts`, `6dc67a0f`)** — `formatDsiTokenNotice(action, file, homedir())`; the display base is no longer a default inside chat-bridge (guard finding F-1).
+
+- **Test isolation — `tests/publish/bin.test.ts` runs the shim in an isolated temp home** (2026-12-23) — the two `status` cases inherited the environment and read the operator's live settings (red the moment it declared no WhatsApp bot). Filed, unchanged: `status` exits 1 with `the face declares no bots` when no bot is declared, where ADR-0105 D6 says exit 0 always — pre-existing.
+
+Bare boot (`~/.dsi`) and a typed `DSI_CONFIG_PATH` are unchanged. Wa 502/502.
 ## 0.12.1
 
 2026-12-21 — **The tick settles the record after the wait (ADR-0133 Amendment 4, D19–D22).** Publish is **operator-gated**. Bumped from 0.12.0 as PATCH (fix). Lockstep with `@deepseek-insight/dsi` 0.23.2 (root `bots.whatsapp` pin = 0.12.1) and `@deepseek-insight/chat-bridge` 0.10.1.

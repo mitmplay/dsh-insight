@@ -24,14 +24,19 @@
 # DSH_WEB_CMD='pnpm --dir ~/agentic-ai/deepseek-harness dsh' — it wins over
 # the pin.
 #
-# Config file resolution matches DSI's reader exactly: $DSI_CONFIG_PATH or
-# ~/.dsi/settings.yaml. The yaml package is loaded from DSI's
+# Config file resolution matches DSI's reader exactly: $DSI_CONFIG_PATH, else
+# $DSI_HOME/settings.yaml, else ~/.dsi/settings.yaml (see below). The yaml package is loaded from DSI's
 # node_modules — run this script from anywhere.
 
 set -eu
 
 DSI_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-CONFIG_PATH=${DSI_CONFIG_PATH:-$HOME/.dsi/settings.yaml}
+# Config file resolution (ADR-0139 D3, matching bin/lib/dsi-config.mjs dsiConfigPath()):
+#   $DSI_CONFIG_PATH wins, else $DSI_HOME/settings.yaml (the floor's home — DSI_SLOT=k
+#   sets it, ADR-0136), else ~/.dsi/settings.yaml (the bare boot). Before 2026-12-23
+#   this line read $HOME/.dsi only and would have written floor k's token into
+#   floor 1's file (RCA The Guard That Guarded the Known).
+CONFIG_PATH=${DSI_CONFIG_PATH:-${DSI_HOME:-$HOME/.dsi}/settings.yaml}
 
 update_token() {
   token=$1

@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import { ensureDsiTokenFile } from '@deepseek-insight/chat-bridge/dsi-token.js';
 import { parse, stringify } from 'yaml';
+import { dsiHome } from '@deepseek-insight/chat-bridge/home.js';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -26,7 +27,7 @@ export function isRecord(value) {
  *  exactly: $DSI_CONFIG_PATH or ~/.dsi/settings.yaml — the LIVE config
  *  (config.json is the migrated-from legacy file, never read again). */
 export function dsiConfigPath() {
-	return process.env.DSI_CONFIG_PATH ?? path.join(homedir(), '.dsi', 'settings.yaml');
+	return process.env.DSI_CONFIG_PATH ?? path.join(dsiHome(), 'settings.yaml');
 }
 
 /** The shipped template home — one name for every launcher reader: $DSI_TEMPLATE_PATH,

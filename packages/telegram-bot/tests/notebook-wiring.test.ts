@@ -9,7 +9,7 @@ import { clearCadence, saveChatMap, setCadence, type ChatMap } from '@deepseek-i
 import { appendNotebookLog, NOTEBOOK_HEADER, notebookLogPath, WRITE_STATE_PROMPT } from '@deepseek-insight/chat-bridge/notebook.ts';
 import { startStatusListener } from '@deepseek-insight/chat-bridge/status-listener.ts';
 import type { streamReply } from '../src/reply-stream.ts';
-import { cadenceSeam, ctxSeam, createTurnOwnership, NO_SESSION_YET, routeUpdate, startCadenceTimer, withNotebookHook, type BotDeps, type BotUpdate } from '../src/index.ts';
+import { cadenceSeam, ctxSeam, createTurnOwnership, notebookLogFor, NO_SESSION_YET, routeUpdate, startCadenceTimer, withNotebookHook, type BotDeps, type BotUpdate } from '../src/index.ts';
 
 /** A session whose last usage is `percent` of a 1,000,000 window (ADR-0133 D1 shape: uncached input + cache read). */
 const loaded = (percent: number): DsiEventsResult => ({
@@ -605,5 +605,21 @@ describe('Telegram — POST /cadence writes through the router\'s writer (ADR-01
 		}
 		const src = readFileSync(join(import.meta.dirname, '..', 'src', 'index.ts'), 'utf8');
 		expect(src).toContain('onCtx: ctxSeam(');
+	});
+});
+
+/** ADR-0140 D2 (Task 1.4-T): the notebook log path main() wires sits under the home the bot was HANDED. */
+describe('notebook log path — the home from the handed env (ADR-0140 D2)', () => {
+	it('notebookLogFor(env, …) → <home>/notebook/<bot>/<chat>.jsonl for the stamped home; the global is never consulted', () => {
+		const had = 'DSI_HOME' in process.env;
+		const orig = process.env['DSI_HOME'];
+		delete process.env['DSI_HOME'];
+		try {
+			const p = notebookLogFor({ DSI_HOME: '/tmp/probe-home' }, 'telegram-1', 42);
+			expect(p).toBe('/tmp/probe-home/notebook/telegram-1/42.jsonl');
+			expect('DSI_HOME' in process.env).toBe(false);
+		} finally {
+			if (had) process.env['DSI_HOME'] = orig;
+		}
 	});
 });

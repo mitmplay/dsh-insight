@@ -246,7 +246,7 @@ Skills ship with DSI and are ready in your desk sessions (and linked selectively
 
 - Coding agents (`bot-coder` & desk): `/dsi-adr`, `/dsi-spec`, `/dsi-spcheck`, `/dsi-task`, `/dsi-rca`
 - Browsers (`bot-ops` & desk): `/browse-url` (your real Chrome via `@opencode/browse`), plus `/glass-url`, `/glass-dsi`, `/glass-dsh` (the clean Glass browser)
-- Mobile doors: `/dsi-telegram`, `/dsi-whatsapp`
+- Mobile doors: `/dsi-telegram`, `/dsi-whatsapp` — the door follows the desk: a session on desk *k* manages floor *k*'s bots by default, and `--slot k` names another floor on purpose (ADR-0137 The Multi-Door, ADR-0138 The Face Picker)
 - Integration helper for [OpenViking](https://openviking.ai/): `/dsi-ov-setup`
 
 # Choose your setup (local, multi-floor, or Host and VM)
@@ -264,9 +264,11 @@ Before picking a command, there is **only one mental model to know**:
 
 | # | Your situation | Where DSH runs | Where DSI (+ `--tg`/`--wa`) runs | Recipe |
 |---|---|---|---|---|
-| **1** | **Just me, one machine** — simplest way to start | Your computer (`:3180`) | Your computer (`:5174`) | [Setup 1](#setup-1-all-in-one-on-one-machine) |
-| **2** | **Two separate workspaces on one machine** — own Harness, own bots, nothing shared | Your computer (`:3280`) | Your computer (`:5274`) | [Setup 2](#setup-2-second-independent-floor-on-one-machine) |
-| **3** | **Two windows, one Harness** — save RAM and share one plugin set | Your computer (`:3180`) | Second DSI page (`:5274`) | [Setup 3](#setup-3-two-dsi-windows-sharing-one-harness) |
+| # | Your situation | Where DSH runs | Where DSI (+ `--tg`/`--wa`) runs | Home (settings, pairings, logs) | Recipe |
+|---|---|---|---|---|---|
+| **1** | **Just me, one machine** — simplest way to start | Your computer (`:3180`) | Your computer (`:5174`) | `~/.dsi` | [Setup 1](#setup-1-all-in-one-on-one-machine) |
+| **2** | **Two separate workspaces on one machine** — own Harness, own bots, own home, nothing shared | Your computer (`:3280`) | Your computer (`:5274`) | `~/.dsi-2` | [Setup 2](#setup-2-second-independent-floor-on-one-machine) |
+| **3** | **Nine windows, one Harness** — save RAM and share one plugin set | Your computer (`:3180`) | DSI pages on `:5274`, `:5374`, … (`DSI_SLOT=2…9`) | one `~/.dsi-k` per desk | [Setup 3](#setup-3-nine-dsi-windows-sharing-one-harness) |
 | **4** | **Split: DSH in OrbStack VM, DSI + `--wa` on your Mac** — keep agent shell/code sandboxed in Linux while Chrome, `/pair` QR, and WhatsApp stay on your Mac | OrbStack VM (`:3080`, auto-forwarded to Mac) | Host Mac (`:5174`, or `:5274` with `DSI_SLOT=2`) | [Setup 4](#setup-4-dsh-in-an-orbstack-vm-dsi-and-whatsapp-on-your-mac) |
 | **5** | **Split: DSH on your Mac, DSI + `--wa` in OrbStack VM** — keep your main Harness on Mac while running a separate desk/bot inside a VM | Host Mac (`:3180` with `--trusted-host`) | OrbStack VM (`:5174`, auto-forwarded to Mac browser) | [Setup 5](#setup-5-dsh-on-your-mac-dsi-and-whatsapp-in-an-orbstack-vm) |
 | **6** | **Whole floor inside a VM, visible Glass browser on your Mac** — both DSH and DSI sandboxed in the VM, only the visible browser window lives on your Mac screen | OrbStack VM | OrbStack VM (Glass helper on Mac `:8115`) | [Setup 6](#setup-6-whole-floor-in-a-vm-visible-glass-browser-on-your-mac) |
@@ -289,27 +291,31 @@ Need a second, completely isolated floor beside a running one? Add **`DSI_SLOT=2
 DSI_SLOT=2 npx -y @deepseek-insight/dsi@latest dsh --sync --zai --tg --wa
 ```
 
-On one machine, the middle digit *k* of every port is the floor number:
+On one machine, the middle digit *k* of every port is the floor number — and, since ADR-0136, of its **home** too: floor *k* keeps its settings, `dsitoken`, pairings, chat maps, logs and sqlite files under `~/.dsi-k`, so two floors can never pair the same number or write one database (the bare floor stays `~/.dsi`, byte for byte):
 
-| Floor | DSH Harness | DSI Web desk (build / dev) | Glass helper |
-|---|---|---|---|
-| **DSI-1** *(default)* | `3180` | `5174` / `5175` | `8115` |
-| **DSI-2** (`DSI_SLOT=2`) | `3280` | `5274` / `5275` | `8215` |
-| **DSI-3** (`DSI_SLOT=3`) | `3380` | `5374` / `5375` | `8315` |
+| Floor | DSH Harness | DSI Web desk (build / dev) | Glass helper | Home |
+|---|---|---|---|---|
+| **DSI-1** *(default)* | `3180` | `5174` / `5175` | `8115` | `~/.dsi` |
+| **DSI-2** (`DSI_SLOT=2`) | `3280` | `5274` / `5275` | `8215` | `~/.dsi-2` |
+| **DSI-3** (`DSI_SLOT=3`) | `3380` | `5374` / `5375` | `8315` | `~/.dsi-3` |
+
+A new floor's home starts **empty** — nothing migrates: its first `--wa` pairs fresh (`dsi: floor 2 has its own home ~/.dsi-2 — empty on first run`), and the heavy read-only assets (`models/`, `bundles/`) are looked up in `~/.dsi-k` first and fall back to the shared `~/.dsi`.
 
 *(Long form of `DSI_SLOT=2` if you ever want to override individual ports: `DSI_PORT=5274 DSH_PORT=3280 GLASS_PORT=8215 npx -y @deepseek-insight/dsi@latest dsh --sync --zai` — use `DSI_PORT=5275` for `--dev`.)*
 
 *In releases before 0.23.3 the brain was `9515 + 10000·(k−1)`; an install that must keep it sets `GLASS_PORT=9515` (ADR-0134).*
 
-### Setup 3: Two DSI windows sharing one Harness
+### Setup 3: Nine DSI windows sharing one Harness
 
-Already running DSI-1 on `:3180` and want a second window (or a separate WhatsApp desk on slot 2) connected to that **same** Harness? Use **`dsi web`** (not `dsh --sync`, which would try to start a second Harness on `:3180`):
+Already running DSI-1 on `:3180` and want more windows (or a separate WhatsApp desk per number) connected to that **same** Harness? Each extra window is one floor: `DSI_SLOT=k` moves its page to `:5k74`, its bots' ports and — its own home `~/.dsi-k` (ADR-0136 The Home Slot). Use **`dsi web`** per window (not `dsh --sync`, which would try to start a second Harness on `:3180`):
 
 ```bash
-DSI_SLOT=2 DSH_PORT=3180 npx -y @deepseek-insight/dsi@latest web --wa
+# one recipe per desk — k = 2 … 9; the first --wa of a new floor pairs FRESH (its home starts empty)
+DSI_SLOT=2 DSH_PORT=3180 npx -y @deepseek-insight/dsi@latest web --wa   # desk 2 → :5274, home ~/.dsi-2
+DSI_SLOT=3 DSH_PORT=3180 npx -y @deepseek-insight/dsi@latest web --wa   # desk 3 → :5374, home ~/.dsi-3
 ```
 
-DSI-2 opens on `:5274`, reads DSI-1's login token automatically from `~/.dsi/settings.yaml`, and talks to `:3180` over HTTP without touching `~/.dsh` or restarting DSI-1. *(Because the shared Harness's `DSI_UI` targets window 1, pass `slot: 2` / `--slot 2` when managing window 2's bots via `/dsi-whatsapp` or `/dsi-telegram`.)*
+Each desk reads the shared Harness's login token, talks to `:3180` over HTTP without touching `~/.dsh`, never restarts DSI-1, and — a desk on slot *k* reads its own `~/.dsi-k` (ADR-0136): its bots, pairings and logs are that floor's alone. The Harness holds **one door per floor** (ADR-0137 The Multi-Door): `--tg`/`--wa` or `dsi dsh --blueprints` on the Harness machine writes a row for every `~/.dsi-k` it finds, so a session on desk *k* reaches floor *k*'s bots by default and `--slot j` names another floor on purpose (ADR-0138 The Face Picker). **The real Chrome is carried by floor 1's door only (ADR-0137 D3)** — `dsi-k` doors serve the bots, and `browse` on them answers with the door that carries Chrome. *(A session on desk *k* manages floor *k*'s bots by default; to name another floor on purpose, pass `slot: 2` / `--slot 2`.)*
 
 ### Setup 4: DSH in an OrbStack VM, DSI and WhatsApp on your Mac
 
@@ -410,7 +416,8 @@ A floor started through `dsi` automatically passes its own addresses (`DSI_UI`, 
 
 | Variable | Default | Plain meaning |
 |---|---|---|
-| `DSI_SLOT` | `1` *(range `1–9`)* | One digit that shifts the whole floor's ports (`5k74/5k75`, `3k80`, `8k15`). Any explicit variable below always wins |
+| `DSI_SLOT` | `1` *(range `1–9`)* | One digit that shifts the whole floor's ports (`5k74/5k75`, `3k80`, `8k15`) **and its home** (`~/.dsi-k`). Any explicit variable below always wins |
+| `DSI_HOME` | `~/.dsi` *(bare)* / `~/.dsi-k` | The floor's home: settings.yaml, `dsitoken`, pairings, chat maps, logs, sqlite. Set by the slot sugar and stamped into every child; a typed value wins (ADR-0136) |
 | `DSI_PORT` | `5174` *(build)* / `5175` *(`--dev`)* | Port for the DSI web desk. `--tg` and `--wa` bots follow this port automatically |
 | `DSH_PORT` | `3180` | Loopback Harness port (`127.0.0.1:<n>`). Moves the spawned Harness on `dsh --sync`, or sets the target port on `dsi web` (CLI `--port` wins) |
 | `DSH_BASE_URL` | *(from `DSH_PORT`)* | Full `http://` or `https://` URL for a Harness on another host (e.g. `http://host.internal:3180`). Beats `DSH_PORT` and `DSI_SLOT`; CLI `--dsh-url` wins |

@@ -31,7 +31,6 @@ vi.mock('@deepseek-insight/chat-bridge/floor-plan.ts', async (importOriginal) =>
 });
 
 import { defaultEffects, settingsPathFor } from '../src/floor-cli.ts';
-import { DEFAULT_SETTINGS_PATH } from '../src/index.ts';
 
 const tempDirs: string[] = [];
 function makeTempDir(prefix: string): string {
@@ -56,10 +55,10 @@ afterEach(() => {
 });
 
 describe('telegram floor-cli — settingsPathFor & defaultEffects defaults', () => {
-	it('settingsPathFor returns DSI_CONFIG_PATH when set and DEFAULT_SETTINGS_PATH when unset', () => {
+	it('settingsPathFor returns DSI_CONFIG_PATH when set and the bare-boot ~/.dsi/settings.yaml when unset (ADR-0140 D1: per call, no module constant)', () => {
 		expect(settingsPathFor({ DSI_CONFIG_PATH: '/tmp/custom-settings.yaml' })).toBe('/tmp/custom-settings.yaml');
-		expect(settingsPathFor({})).toBe(DEFAULT_SETTINGS_PATH);
-		expect(settingsPathFor({ DSI_CONFIG_PATH: undefined })).toBe(DEFAULT_SETTINGS_PATH);
+		expect(settingsPathFor({})).toBe(join(homedir(), '.dsi', 'settings.yaml'));
+		expect(settingsPathFor({ DSI_CONFIG_PATH: undefined })).toBe(join(homedir(), '.dsi', 'settings.yaml'));
 	});
 
 	it('defaultEffects() with default arguments binds process.env and safe read-only helpers', () => {

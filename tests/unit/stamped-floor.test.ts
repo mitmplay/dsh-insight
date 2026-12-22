@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dsiHome as realDsiHome } from '@deepseek-insight/chat-bridge/home.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = readFileSync(join(here, '../../bin/dsi.mjs'), 'utf8');
@@ -22,13 +23,16 @@ function stampedEnv(uiPort: string, brainPort?: string): Record<string, string> 
 function loadStampedFloorEnv(env: Record<string, string | undefined>): (uiPort: string) => Record<string, string> {
 	const match = src.match(/function stampedFloorEnv\(uiPort\) \{[\s\S]*?\n\}/);
 	if (!match) throw new Error('stampedFloorEnv not found in bin/dsi.mjs');
+	// ADR-0136 D4: the stamp now calls the one home resolver — give the extracted
+	// function the SAME binding bin/dsi.mjs imports (the shared layer's dist).
+	const dsiHome = realDsiHome;
 	// eslint-disable-next-line no-eval
 	const fn = eval('(' + match[0] + ')');
 	// stampedFloorEnv reads process.env at call time — apply the fixture
 	// around each call, restoring the runner's real env after.
 	return (uiPort: string) => {
 		const saved: Record<string, string | undefined> = {};
-		for (const key of ['GLASS_BRAIN_URL', 'GLASS_PORT', 'GLASS_CHASSIS_URL']) {
+		for (const key of ['GLASS_BRAIN_URL', 'GLASS_PORT', 'GLASS_CHASSIS_URL', 'DSI_HOME']) {
 			saved[key] = process.env[key];
 			if (env[key] === undefined) delete process.env[key];
 			else process.env[key] = env[key] as string;
@@ -108,11 +112,18 @@ describe('GLASS_CHASSIS_URL stamp (ADR-0054, D1/D5 — where the window is born)
 		expect(fn('5174').GLASS_CHASSIS_URL).toBe('not-a-url  ');
 	});
 
-	it('UNSET: nothing is stamped — the env shape is byte-for-byte today (D5)', () => {
-		const fn = loadStampedFloorEnv({ GLASS_CHASSIS_URL: undefined, GLASS_BRAIN_URL: undefined, GLASS_PORT: undefined });
+	it('UNSET: the chassis stamp is absent — and DSI_HOME is ALWAYS stamped beside the two (ADR-0136 D4 amended the shape)', () => {
+		const fn = loadStampedFloorEnv({ GLASS_CHASSIS_URL: undefined, GLASS_BRAIN_URL: undefined, GLASS_PORT: undefined, DSI_HOME: undefined });
 		const env = fn('5174');
 		expect('GLASS_CHASSIS_URL' in env).toBe(false);
-		expect(Object.keys(env).sort()).toEqual(['DSI_UI', 'GLASS_BRAIN_URL']);
+		expect(Object.keys(env).sort()).toEqual(['DSI_HOME', 'DSI_UI', 'GLASS_BRAIN_URL']);
+		expect(env.DSI_HOME).toBe(realDsiHome()); // the slot sugar fills it before this runs; the resolver is the fallback
+	});
+
+	it('ADR-0136 D4: a typed DSI_HOME passes through byte-for-byte, and the import is the shared layer', () => {
+		const fn = loadStampedFloorEnv({ GLASS_CHASSIS_URL: undefined, GLASS_BRAIN_URL: undefined, GLASS_PORT: undefined, DSI_HOME: '/Users/op/.dsi-2' });
+		expect(fn('5275').DSI_HOME).toBe('/Users/op/.dsi-2');
+		expect(src).toMatch(/import \{ dsiHome \} from '@deepseek-insight\/chat-bridge\/home\.js'/);
 	});
 });
 

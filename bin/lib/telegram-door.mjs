@@ -5,12 +5,12 @@
 // step: `on --bot <name>` with the terminal inherited, its output unread.
 // Every exported name and every log line are the ones the 28 door cases pin.
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { parseBots } from '@deepseek-insight/chat-bridge/bots-config.js';
 
 import { DOOR_NAME_RE, botPinnedVersion, defaultSh, doorTargets, ensureBot, findBin, nameRefusedLine, parseFlag, planDoor, readBots, readInstalledBotVersion, settingsWarning } from './bot-door.mjs';
+import { dsiHome } from '@deepseek-insight/chat-bridge/home.js';
 
 export { defaultSh };
 
@@ -109,7 +109,7 @@ export function ensureTelegramBot({ sh = defaultSh, log = (line) => console.log(
  * @param {{ uiPort: string | number, settingsPath?: string, env?: Record<string, string | undefined>, sh?: Sh, log?: (line: string) => void, pageUp?: boolean, only?: string | null }} opts
  * @returns {{ verdicts: { bot: string, verdict: 'started' | 'refused' }[] } | 'warned' | 'unknown' | 'no-page' | 'no-bin' | 'none'}
  */
-export function startTelegramBot({ uiPort, env = process.env, settingsPath = env.DSI_CONFIG_PATH || join(homedir(), '.dsi', 'settings.yaml'), sh = defaultSh, log = (line) => console.log(line), pageUp = true, only = null }) {
+export function startTelegramBot({ uiPort, env = process.env, settingsPath = env.DSI_CONFIG_PATH || join(dsiHome(env), 'settings.yaml'), sh = defaultSh, log = (line) => console.log(line), pageUp = true, only = null }) {
 	const plan = doorTargets({ settingsText: readFileSync(settingsPath, 'utf8'), settingsPath, reader, ...FACE, only, pageUp, uiPort, sh, log });
 	if (!('targets' in plan)) return plan.verdict;
 	const { targets } = plan;

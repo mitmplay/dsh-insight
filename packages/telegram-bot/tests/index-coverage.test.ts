@@ -1,6 +1,8 @@
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
+import { notebookLogPath } from '@deepseek-insight/chat-bridge/notebook.ts';
+import { settingsPathFor } from '../src/floor-cli.ts';
 import type { Bot } from 'grammy';
 import type { BotCommand } from 'grammy/types';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
@@ -142,7 +144,6 @@ vi.mock('@deepseek-insight/chat-bridge/bots-config.ts', async (importOriginal) =
 });
 
 import {
-	DEFAULT_SETTINGS_PATH,
 	MISSING_DSI_URL_LINE,
 	NOTHING_TO_ANSWER,
 	SKILL_LINE_MAX,
@@ -152,11 +153,13 @@ import {
 	foreignTurnStrategy,
 	formatSkillList,
 	main,
+	notebookLogFor,
 	optionAnswerPayload,
 	pushCommandMenu,
 	readTelegramSettings,
 	resolveBotUsernames,
 	routeUpdate,
+	startCadenceTimer,
 	startTurnWatcher,
 	telegramMediaLoader,
 	toBotUpdate,
@@ -292,7 +295,7 @@ describe('readTelegramSettings & bootIdentity uncovered branches', () => {
 			token: 'tok',
 			bots: [{ name: 'ops', botToken: '1:ops', allowUserIds: [42], agentPreset: 'bot-std' }]
 		};
-		const ident = bootIdentity(['--bot', 'ops'], { DSI_URL: 'http://127.0.0.1:5375' }, '', settings, mockState.fakeHome);
+		const ident = bootIdentity(['--bot', 'ops'], { DSI_URL: 'http://127.0.0.1:5375' }, '', settings);
 		expect(ident.status.slot).toBe(3);
 		expect(ident.status.upstream).toBe('http://127.0.0.1:5375');
 	});
@@ -304,11 +307,11 @@ describe('readTelegramSettings & bootIdentity uncovered branches', () => {
 			token: 'tok',
 			bots: [{ name: 'ops', botToken: '1:ops', allowUserIds: [42], agentPreset: 'bot-std' }]
 		};
-		const ident = bootIdentity(['--bot', 'ops'], { DSI_SLOT: '0' }, '', settings, mockState.fakeHome);
+		const ident = bootIdentity(['--bot', 'ops'], { DSI_SLOT: '0' }, '', settings);
 		expect(ident.status.slot).toBeNull();
 		expect(ident.status.upstream).toBe('');
 
-		const identBlank = bootIdentity(['--bot', 'ops'], { DSI_SLOT: '   ', DSI_URL: 'http://127.0.0.1:9999' }, '', settings, mockState.fakeHome);
+		const identBlank = bootIdentity(['--bot', 'ops'], { DSI_SLOT: '   ', DSI_URL: 'http://127.0.0.1:9999' }, '', settings);
 		expect(identBlank.status.slot).toBeNull();
 		expect(identBlank.status.upstream).toBe('http://127.0.0.1:9999');
 	});
@@ -666,7 +669,7 @@ describe('main() — error-exit paths', () => {
 		expect(errSpy).toHaveBeenNthCalledWith(2, MISSING_DSI_URL_LINE);
 	});
 
-	it('uses default env, default argv, and DEFAULT_SETTINGS_PATH when called with no arguments', async () => {
+	it('uses default env, default argv, and the default settings path when called with no arguments', async () => {
 		stubProcessExit();
 		const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 		const origArgv = process.argv;
@@ -674,11 +677,16 @@ describe('main() — error-exit paths', () => {
 		const origConfig = process.env['DSI_CONFIG_PATH'];
 		const hadUrl = 'DSI_URL' in process.env;
 		const origUrl = process.env['DSI_URL'];
+		const hadHome = 'DSI_HOME' in process.env;
+		const origHome = process.env['DSI_HOME'];
 
 		mkdirSync(join(mockState.fakeHome, '.dsi'), { recursive: true });
-		writeFileSync(DEFAULT_SETTINGS_PATH, VALID_YAML, 'utf-8');
+		// A typed DSI_HOME beats the mocked homedir() — and in a DSH-child shell it names the OPERATOR's real home.
+		// 2026-12-23: this line once wrote the fixture over the operator's live settings.yaml. Unset it FIRST, then resolve.
+		delete process.env['DSI_HOME'];
 		delete process.env['DSI_CONFIG_PATH'];
 		delete process.env['DSI_URL'];
+		writeFileSync(settingsPathFor(process.env), VALID_YAML, 'utf-8'); // resolved per call in the mocked temp home (ADR-0140 D1)
 		process.argv = ['node', 'index.ts', '--bot', 'ops'];
 		try {
 			await expect(main()).rejects.toThrow(ExitSignal);
@@ -689,6 +697,8 @@ describe('main() — error-exit paths', () => {
 			else delete process.env['DSI_CONFIG_PATH'];
 			if (hadUrl) process.env['DSI_URL'] = origUrl;
 			else delete process.env['DSI_URL'];
+			if (hadHome) process.env['DSI_HOME'] = origHome;
+			else delete process.env['DSI_HOME'];
 		}
 	});
 });
@@ -942,3 +952,37 @@ describe('main() — full boot-to-shutdown lifecycles', () => {
 		expect(replies).toEqual(['chat id: 99\nuser id: 42']);
 	});
 });
+
+/** ADR-0140 D2 (Task 1.4-T): boot identity and notebook log follow the env the bot is HANDED. */
+describe('boot identity & notebook log — the home from the handed env (ADR-0140 D2)', () => {
+	it('bootIdentity: the chat map sits under DSI_HOME of the handed env, with the global unset', () => {
+		const had = 'DSI_HOME' in process.env;
+		const orig = process.env['DSI_HOME'];
+		delete process.env['DSI_HOME'];
+		try {
+			const settings: TelegramSettings = { botToken: '', allowUserIds: [], token: 'tok', bots: [{ name: 'ops', botToken: '1:ops', allowUserIds: [42], agentPreset: 'bot-std' }] };
+			const ident = bootIdentity(['--bot', 'ops'], { DSI_URL: 'http://127.0.0.1:5275', DSI_HOME: '/tmp/probe-home/.dsi-2' }, '', settings);
+			expect(ident.chatMapPath).toBe('/tmp/probe-home/.dsi-2/telegram-chats.ops.json');
+			expect('DSI_HOME' in process.env).toBe(false);
+		} finally {
+			if (had) process.env['DSI_HOME'] = orig;
+		}
+	});
+
+	it('notebookLogFor lays the log out like chat-bridge notebookLogPath, under the HANDED home; startCadenceTimer takes env for its fallback path', async () => {
+		expect(notebookLogFor({ DSI_HOME: '/tmp/probe-home' }, 'ops', 7)).toBe('/tmp/probe-home/notebook/ops/7.jsonl');
+		expect(relative(notebookLogPath('/home/op', 'ops', 7), notebookLogFor({ DSI_HOME_DIR: '/home/op' }, 'ops', 7))).toBe('');
+		// the cadence timer's fallback (no deps.logPath) resolves the home from deps.env, not from ~
+		const timer = startCadenceTimer({
+			client: { events: async () => ({ ok: true, entries: [], lastSeq: 0, running: false, pendingAnswers: [] }), prompt: async () => ({ accepted: true }) } as never,
+			fire: async () => false,
+			map: {}, save: () => {}, ownership: { isOwned: () => false, release: () => {} } as never, env: { DSI_HOME: '/tmp/probe-home' }, appendLog: (path) => {
+			seen.push(path);
+		}, log: () => {} });
+		seen.length = 0;
+		await timer.tick();
+		timer.stop();
+		expect(seen.every((p) => p.startsWith('/tmp/probe-home/notebook/'))).toBe(true);
+	});
+});
+const seen: string[] = [];

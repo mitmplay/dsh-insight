@@ -1,7 +1,10 @@
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
+import { chatMapPathFor, notebookLogFor } from '../src/index.ts';
+import { settingsPath } from '../src/floor-cli.ts';
+import { notebookLogPath } from '@deepseek-insight/chat-bridge/notebook.ts';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -107,7 +110,6 @@ vi.mock('@deepseek-insight/chat-bridge/dsi-client.ts', async (importOriginal) =>
 });
 
 import {
-	DEFAULT_SETTINGS_PATH,
 	LOGOUT_NOT_REACHED_LINE,
 	LOGOUT_TIMEOUT_MS,
 	MISSING_BOT_LINE,
@@ -328,7 +330,7 @@ describe('helpers & settings edge branches', () => {
 	});
 
 	it('readWhatsAppSettings handles missing file, malformed YAML, empty YAML, and missing sections', () => {
-		expect(DEFAULT_SETTINGS_PATH.startsWith(tmpdir())).toBe(true);
+		expect(settingsPath(process.env).startsWith(tmpdir())).toBe(true); // the default settings file resolves per call in the mocked temp home
 		expect(readWhatsAppSettings()).toEqual({ token: '', bots: [], wakeupBot: '@' });
 
 		const missing = join(makeTempDir('wa-idx-miss-'), 'does-not-exist.yaml');
@@ -751,7 +753,7 @@ describe('main(env) — boot guards, lifecycle, messages, pair window, and --log
 		});
 	}
 
-	it('exits 1 on missing --bot (including default env arg), missing token (with DEFAULT_SETTINGS_PATH), missing whatsapp section, unknown bot, missing DSI_URL, and missing slot', async () => {
+	it('exits 1 on missing --bot (including default env arg), missing token (with the default settings path), missing whatsapp section, unknown bot, missing DSI_URL, and missing slot', async () => {
 		const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 		const exitSpy = mockThrowingExit();
 
@@ -761,7 +763,7 @@ describe('main(env) — boot guards, lifecycle, messages, pair window, and --log
 		expect(errSpy).toHaveBeenCalledWith(`[whatsapp-bot] not starting: ${MISSING_BOT_LINE}`);
 
 		// 2. Missing dsitoken using DEFAULT_SETTINGS_PATH (in mocked temp home, never real ~/.dsi)
-		expect(DEFAULT_SETTINGS_PATH.startsWith(tmpdir())).toBe(true);
+		expect(settingsPath(process.env).startsWith(tmpdir())).toBe(true); // the default settings file resolves per call in the mocked temp home
 		process.argv = ['node', 'index.ts', '--bot', 'whatsapp'];
 		errSpy.mockClear();
 		await expect(main({ DSI_URL: 'http://127.0.0.1:5175' })).rejects.toThrow('EXIT:1');
@@ -1186,5 +1188,34 @@ describe('module top-level guards (PKG_VERSION catch & isMain)', () => {
 			expect(exitSpy).toHaveBeenCalledTimes(2);
 			expect(errSpy).toHaveBeenCalledWith('[whatsapp-bot] fatal:', expect.any(ExitSentinel));
 		});
+	});
+});
+
+/** ADR-0140 D2 (Task 1.2-T): the chat map follows the env the resolver is handed; the global is untouched. */
+describe('chatMapPathFor — the home from the handed env (ADR-0140 D2)', () => {
+	it('DSI_HOME through the parameter → <home>/whatsapp-chats[.<name>].json, with the global unset', () => {
+		const had = 'DSI_HOME' in process.env;
+		const orig = process.env['DSI_HOME'];
+		delete process.env['DSI_HOME'];
+		try {
+			expect(chatMapPathFor('whatsapp', { DSI_HOME: '/x/.dsi-2' })).toBe('/x/.dsi-2/whatsapp-chats.json');
+			expect(chatMapPathFor('sales', { DSI_HOME: '/x/.dsi-2' })).toBe('/x/.dsi-2/whatsapp-chats.sales.json');
+			expect('DSI_HOME' in process.env).toBe(false);
+		} finally {
+			if (had) process.env['DSI_HOME'] = orig;
+		}
+	});
+
+	it('a relative stamp resolves against the base dir; no stamp → the bare boot', () => {
+		expect(chatMapPathFor('whatsapp', { DSI_HOME: '.dsi-2', DSI_HOME_DIR: '/home/op' })).toBe('/home/op/.dsi-2/whatsapp-chats.json');
+		expect(chatMapPathFor('whatsapp', { DSI_HOME_DIR: '/home/op' })).toBe('/home/op/.dsi/whatsapp-chats.json');
+	});
+
+	it('notebookLogFor lays the log out like chat-bridge notebookLogPath, under the HANDED home', () => {
+		const env = { DSI_HOME: '/tmp/probe-home' };
+		expect(notebookLogFor(env, 'wa-bot', '1@s.whatsapp.net')).toBe('/tmp/probe-home/notebook/wa-bot/1@s.whatsapp.net.jsonl');
+		expect(notebookLogFor(env, 'wa-bot', '7')).toBe('/tmp/probe-home/notebook/wa-bot/7.jsonl');
+		// the same layout chat-bridge's resolver produces from a base dir
+		expect(relative(notebookLogPath('/home/op', 'wa-bot', '7'), notebookLogFor({ DSI_HOME_DIR: '/home/op' }, 'wa-bot', '7'))).toBe('');
 	});
 });

@@ -1,5 +1,16 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.13.2
+
+2026-12-23 — **The Bots Read the Stamp (ADR-0140, D1–D3).** Publish is **operator-gated**. Bumped from 0.13.1 as PATCH (fix). Lockstep: root `bots.telegram` pin = 0.13.2; the bot compiles `@deepseek-insight/chat-bridge` 0.11.0 sources in (`dist/chat-bridge/src/home.js` carries the resolver).
+
+- **The resolver reads the env it is handed (`src/index.ts`, `src/floor-cli.ts`, `9c8915a0`)** — `settingsPathFor(env) = env.DSI_CONFIG_PATH ?? join(dsiHome(env), 'settings.yaml')`, defined once in `index.ts` and re-exported by the face; the module-scope `DEFAULT_SETTINGS_PATH` is gone. Pinned by `tests/floor-cli.test.ts` (+4, probe P4 turned green) and `tests/boot.test.ts` (+2, child-process boots from `<home>/settings.yaml`).
+- **Boot identity and notebook logs follow the handed env (`src/index.ts`)** — `bootIdentity(argv, env, settingsPath, settings)` puts the chat map under `dsiHome(env)` (the base-dir parameter is gone); `notebookLogFor(env, …)`; `startCadenceTimer` takes `deps.env` for its fallback path. Pinned by `tests/index-coverage.test.ts` (+2), `tests/notebook-wiring.test.ts` (+1).
+- **Token notice base is the caller's (`src/floor-cli.ts`, `6dc67a0f`)** — `formatDsiTokenNotice(tok.action, file, homedir())`; the display base is no longer a default inside chat-bridge (guard finding F-1).
+
+- **Test isolation — the default-path test can no longer write over the operator's home** (`tests/index-coverage.test.ts`, 2026-12-23) — it unsets `DSI_HOME` before resolving the default settings path: a typed home beat the mocked `homedir()` and, in a DSH-child shell, named the real `~/.dsi`. Found the hard way at 06:47 that day — the fixture overwrote the operator's live `settings.yaml` during the release gates. Proven by running the test unguarded with `DSI_HOME` inherited: passes, real file untouched.
+
+Bare boot (`~/.dsi`) and a typed `DSI_CONFIG_PATH` are unchanged. Tg 423/423.
 ## 0.13.1
 
 2026-12-21 — **The tick settles the record after the wait (ADR-0133 Amendment 4, D19–D22).** Publish is **operator-gated**. Bumped from 0.13.0 as PATCH (fix). Lockstep with `@deepseek-insight/dsi` 0.23.2 (root `bots.telegram` pin = 0.13.1) and `@deepseek-insight/chat-bridge` 0.10.1.

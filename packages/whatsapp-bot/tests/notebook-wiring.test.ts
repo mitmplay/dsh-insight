@@ -1,7 +1,7 @@
 import { createServer } from 'node:net';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { DsiEventsResult } from '@deepseek-insight/chat-bridge/dsi-client.ts';
@@ -9,7 +9,7 @@ import { DsiClientError } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { saveChatMap, setCadence, type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
 import { appendNotebookLog, NOTEBOOK_HEADER, notebookLogPath, WRITE_STATE_PROMPT } from '@deepseek-insight/chat-bridge/notebook.ts';
 import { startStatusListener } from '@deepseek-insight/chat-bridge/status-listener.ts';
-import { cadenceSeam, ctxSeam, promptAndTurnForTest as promptAndTurn, NO_SESSION_YET, routeUpdate, startCadenceTimer, type BotDeps, type WaMessage } from '../src/index.ts';
+import { cadenceSeam, ctxSeam, notebookLogFor, promptAndTurnForTest as promptAndTurn, NO_SESSION_YET, routeUpdate, startCadenceTimer, type BotDeps, type WaMessage } from '../src/index.ts';
 
 const OP = '1@s.whatsapp.net';
 const settings: BotDeps['settings'] = { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow', notebook: { contextWindow: 1_000_000, rotateAtPercent: 40, hardStopPercent: 50 } };
@@ -591,5 +591,25 @@ describe('WhatsApp — POST /cadence writes through the router\'s writer (ADR-01
 		}
 		const src = readFileSync(join(import.meta.dirname, '..', 'src', 'index.ts'), 'utf8');
 		expect(src).toContain('onCtx: ctxSeam(');
+	});
+});
+
+/** ADR-0140 D2 (Task 1.2-T): the notebook log path main() wires sits under the home the bot was HANDED. */
+describe('notebook log path — the home from the handed env (ADR-0140 D2)', () => {
+	it('notebookLogFor(env, …) → <home>/notebook/<bot>/<chat>.jsonl for the stamped home; the global is never consulted', () => {
+		const had = 'DSI_HOME' in process.env;
+		const orig = process.env['DSI_HOME'];
+		delete process.env['DSI_HOME'];
+		try {
+			const p = notebookLogFor({ DSI_HOME: '/tmp/probe-home' }, 'wa-bot', OP);
+			expect(p).toBe(join('/tmp/probe-home', 'notebook', 'wa-bot', OP + '.jsonl'));
+			// written where it says — the file lands under the handed home, not under ~
+			mkdirSync(dirname(p), { recursive: true });
+			appendNotebookLog(p, { at: '2026-12-23T00:00:00.000Z', sessionId: 's', percent: 10, action: 'beat', reason: 'r' } as never);
+			expect(existsSync(p)).toBe(true);
+			expect('DSI_HOME' in process.env).toBe(false);
+		} finally {
+			if (had) process.env['DSI_HOME'] = orig;
+		}
 	});
 });

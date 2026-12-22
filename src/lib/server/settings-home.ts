@@ -11,13 +11,19 @@ import { homedir } from 'node:os';
 import { join, resolve, sep, dirname } from 'node:path';
 import { promises as fs } from 'node:fs';
 
+// ADR-0136 D2: ONE resolver for the floor's home — re-exported, never re-spelled.
+export { dsiHome, resolveAsset } from '@deepseek-insight/chat-bridge/home.js';
+import { dsiHome } from '@deepseek-insight/chat-bridge/home.js';
+
 /** The settings home per target — verbatim, the explorer's `root`.
- *  `DSI_HOME_DIR` overrides homedir() (the same env-seam discipline as
- *  DSI_CONFIG_PATH; used by the settings-home tests). */
+ *  `dsi` is the floor's own home (ADR-0136 D1: `DSI_HOME`, else `~/.dsi-k` by
+ *  the slot sugar, else `~/.dsi`; `DSI_HOME_DIR` stays as the deprecated BASE
+ *  alias the settings-home tests use). `dsh` is the Brain's and never moves. */
 export function settingsHomeDir(home: 'dsi' | 'dsh'): string {
+	if (home === 'dsi') return dsiHome();
 	const env = process.env.DSI_HOME_DIR;
 	const base = env !== undefined && env.trim().length > 0 ? env : homedir();
-	return home === 'dsi' ? join(base, '.dsi') : join(base, '.dsh');
+	return join(base, '.dsh');
 }
 
 /** Is the target a known home? (The routes' literal gate.) */

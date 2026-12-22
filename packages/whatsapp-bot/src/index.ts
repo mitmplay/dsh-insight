@@ -4,7 +4,6 @@
  * router; the router itself is pure over them and never touches Baileys or DSI directly.
  */
 import { readFileSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { DisconnectReason, downloadMediaMessage, fetchLatestBaileysVersion, makeWASocket } from 'baileys';
@@ -28,7 +27,6 @@ import {
 	appendNotebookLog,
 	contextLoad,
 	loadLine,
-	notebookLogPath,
 	parseCtxArg,
 	parseNotebookArg,
 	parseNotebookSettings,
@@ -41,7 +39,7 @@ import { readDsiToken } from '@deepseek-insight/chat-bridge/dsi-token.ts';
 import { refusalLine } from '@deepseek-insight/chat-bridge/refusal-line.ts';
 import { peekSlotFromStamp, WHATSAPP_BOTS_PER_FLOOR, whatsappPortForSlot, whatsappStatusUrl } from '@deepseek-insight/chat-bridge/slot.ts';
 
-import { WHATSAPP_BOT_NAME } from './floor-cli.ts';
+import { WHATSAPP_BOT_NAME, settingsPath } from './floor-cli.ts';
 import { startStatusListener, type BotStatus, type OnCadence, type OnCtx } from '@deepseek-insight/chat-bridge/status-listener.ts';
 
 import { authDirFor, authDirForSlot, moveAside, openAuth } from './auth.ts';
@@ -56,6 +54,7 @@ import { classify, parseNewArg, unknownCommandHint } from './commands.ts';
 import { DEFAULT_PRIVATE_MODE, DEFAULT_WAKEUP, privateGate, splitWake, type PrivateMessageMode } from './private-gate.ts';
 import { onQr, qrMatrix } from './qr.ts';
 import { startComposing } from './presence.ts';
+import { dsiHome } from '@deepseek-insight/chat-bridge/home.ts';
 
 export const LOG_PREFIX = '[whatsapp-bot]';
 
@@ -108,17 +107,25 @@ export interface BotSettings {
 export const MISSING_BOT_LINE = '--bot <name> is required — the floor starts a bot as: node dist/index.js --bot <name> (declared in whatsapp.bots[])';
 export const MISSING_WHATSAPP_LINE = 'is missing the whatsapp: section — add it (see packages/whatsapp-bot/README.md)';
 
-export const DEFAULT_SETTINGS_PATH = join(homedir(), '.dsi', 'settings.yaml');
 /**
  * The chat map of bot `name` (ADR-0105 D3, keyed by NAME): the bot `whatsapp` keeps today's
  * `~/.dsi/whatsapp-chats.json` character for character (ADR-0098 D4, BC-6); any other bot gets
  * `~/.dsi/whatsapp-chats.<name>.json`. The path is the face's, the file format chat-bridge's (ADR-0098 D1).
+ * ADR-0140 D2: the home comes from the env this is handed — no base-dir default, no module constant.
  */
-export function chatMapPathFor(name: string, home: string = homedir()): string {
-	return name === WHATSAPP_BOT_NAME ? join(home, '.dsi', 'whatsapp-chats.json') : join(home, '.dsi', `whatsapp-chats.${name}.json`);
+export function chatMapPathFor(name: string, env: Record<string, string | undefined> = process.env): string {
+	const home = dsiHome(env);
+	return name === WHATSAPP_BOT_NAME ? join(home, 'whatsapp-chats.json') : join(home, `whatsapp-chats.${name}.json`);
 }
-/** The bot `whatsapp`'s map — the name every existing caller uses. */
-export const CHAT_MAP_PATH = chatMapPathFor(WHATSAPP_BOT_NAME);
+
+/**
+ * ADR-0140 D2: the notebook log of one chat under the home the HANDED env names.
+ * chat-bridge's `notebookLogPath(home, …)` takes the BASE dir (`~`) and reads the global for the
+ * stamp; this is the same layout (`<home>/notebook/<bot>/<chat>.jsonl`) with `dsiHome(env)`.
+ */
+export function notebookLogFor(env: Record<string, string | undefined>, botName: string, chatId: string): string {
+	return join(dsiHome(env), 'notebook', botName, `${chatId}.jsonl`);
+}
 
 /** A bare flag (`--logout`) from the process argv: present → true. */
 export function flagFromArgv(argv: readonly string[], flag: string): boolean {
@@ -210,7 +217,7 @@ export function isMentioned(mentions: readonly string[] | undefined, me: string 
 }
 
 /** Missing file/section → empty defaults; the boot step owns the clear error. */
-export function readWhatsAppSettings(path = DEFAULT_SETTINGS_PATH): WhatsAppSettings {
+export function readWhatsAppSettings(path = settingsPath(process.env)): WhatsAppSettings {
 	let doc: Record<string, unknown> = {};
 	try {
 		doc = (YAML.parse(readFileSync(path, 'utf-8')) ?? {}) as Record<string, unknown>;
@@ -1198,14 +1205,15 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 	}
 	// ADR-0105 D5: `--logout` with `--bot <name>` logs this bot's device out and leaves — no status port, no messages.
 	const logoutRun = flagFromArgv(argv, '--logout');
-	const settingsPath = env['DSI_CONFIG_PATH'] ?? DEFAULT_SETTINGS_PATH;
-	const settings = readWhatsAppSettings(settingsPath);
+	// ADR-0140 D1: the three-term order, from the env this process was handed — never a module constant.
+	const settingsFile = settingsPath(env);
+	const settings = readWhatsAppSettings(settingsFile);
 	if (settings.token.length === 0) {
-		log(LOG_PREFIX + ' not starting: ' + settingsPath + ' is missing dsitoken — set top-level dsitoken or restart DSI to auto-generate it (see packages/whatsapp-bot/README.md)');
+		log(LOG_PREFIX + ' not starting: ' + settingsFile + ' is missing dsitoken — set top-level dsitoken or restart DSI to auto-generate it (see packages/whatsapp-bot/README.md)');
 		process.exit(1);
 	}
 	if (settings.bots.length === 0) {
-		log(LOG_PREFIX + ' not starting: ' + settingsPath + ' ' + MISSING_WHATSAPP_LINE);
+		log(LOG_PREFIX + ' not starting: ' + settingsFile + ' ' + MISSING_WHATSAPP_LINE);
 		process.exit(1);
 	}
 	let spec: WhatsAppBotSpec;
@@ -1249,7 +1257,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 	);
 
 	const client = createDsiClient({ baseUrl, token: settings.token });
-	const chatMapPath = chatMapPathFor(botName); // ADR-0105 D3: keyed by the bot's NAME
+	const chatMapPath = chatMapPathFor(botName, env); // ADR-0105 D3: keyed by the bot's NAME; ADR-0140 D2: under the handed home
 	const map = loadChatMap(chatMapPath, 'whatsapp-bot');
 	const save = (m: ChatMap): void => saveChatMap(m, chatMapPath);
 
@@ -1268,7 +1276,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 	});
 	const statusLine = status.port === null ? 'status: off' : 'status: http://127.0.0.1:' + status.port + '/';
 
-	const authDir = logoutRun && botName === WHATSAPP_BOT_NAME ? authDirForSlot(slot) : authDirFor(slot, botName); // ADR-0105 D3
+	const authDir = logoutRun && botName === WHATSAPP_BOT_NAME ? authDirForSlot(slot, env) : authDirFor(slot, botName, env); // ADR-0105 D3; ADR-0140 D2: under the handed home
 	const { state, saveCreds } = await openAuth(authDir);
 	const writeQr = onQr({ log, stdout: process.stdout });
 
@@ -1431,7 +1439,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 					startPresence: () => startComposing((type, jid) => sock.sendPresenceUpdate(type, jid), chatId, { log }),
 					log,
 					downloadMediaMessage: (_media, full) => downloadMediaMessage(full as never, 'buffer', {}),
-					notebookLog: (entry) => appendNotebookLog(notebookLogPath(homedir(), botName, chatId), entry)
+					notebookLog: (entry) => appendNotebookLog(notebookLogFor(env, botName, chatId), entry)
 				};
 				void routeUpdate(msg, deps).catch((err: unknown) => {
 					log(LOG_PREFIX + ' update failed: ' + (err instanceof Error ? err.message : String(err)));
@@ -1453,7 +1461,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 		map,
 		save,
 		log,
-		logPath: (chatId) => notebookLogPath(homedir(), botName, chatId),
+	logPath: (chatId) => notebookLogFor(env, botName, chatId),
 		fire: async (chatId, sessionId, text) => {
 			const sock = currentSock;
 			if (!sock) return false;
@@ -1471,7 +1479,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 				voice: settings.voice ?? resolveVoiceSettings({}),
 				startPresence: () => startComposing((type, jid) => sock.sendPresenceUpdate(type, jid), chatId, { log }),
 				log,
-				notebookLog: (entry) => appendNotebookLog(notebookLogPath(homedir(), botName, chatId), entry)
+				notebookLog: (entry) => appendNotebookLog(notebookLogFor(env, botName, chatId), entry)
 			};
 			// D9: the beat's ONLY path — the same promptAndTurn a human message takes (header + hook ride along).
 			// A refused busy prompt answers BUSY to the chat and reports it as a plain reply — the turn did not run.

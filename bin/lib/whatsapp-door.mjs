@@ -13,12 +13,12 @@
 // must reach the operator, and the launcher never recomputes a log path.
 // The launcher writes no settings file: the verb `pair` is the only writer.
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import * as bridge from '@deepseek-insight/chat-bridge/bots-config.js';
 
 import { botPinnedVersion, botVerb, defaultSh, doorTargets, ensureBot, findBin, firstLine, parseFlag, planDoor, readBots, readInstalledBotVersion, settingsWarning, startBots } from './bot-door.mjs';
+import { dsiHome } from '@deepseek-insight/chat-bridge/home.js';
 
 /**
  * The shell the face runs through — the door's own (injected in tests).
@@ -118,7 +118,7 @@ export function ensureWhatsAppBot({ sh = defaultSh, log = (line) => console.log(
  * @param {{ uiPort: string | number, settingsPath?: string, env?: Record<string, string | undefined>, sh?: Sh, log?: (line: string) => void, pageUp?: boolean, only?: string | null }} opts
  * @returns {{ verdicts: { bot: string, verdict: 'started' | 'paired' | 'listed' | 'refused' | string }[] } | 'warned' | 'unknown' | 'no-page' | 'no-bin' | 'none'}
  */
-export function startWhatsAppBots({ uiPort, env = process.env, settingsPath = env.DSI_CONFIG_PATH || join(homedir(), '.dsi', 'settings.yaml'), sh = defaultSh, log = (line) => console.log(line), pageUp = true, only = null }) {
+export function startWhatsAppBots({ uiPort, env = process.env, settingsPath = env.DSI_CONFIG_PATH || join(dsiHome(env), 'settings.yaml'), sh = defaultSh, log = (line) => console.log(line), pageUp = true, only = null }) {
 	const plan = doorTargets({ settingsText: readFileSync(settingsPath, 'utf8'), settingsPath, reader, ...FACE, only, pageUp, uiPort, sh, log });
 	if (!('targets' in plan)) return plan.verdict;
 	const envFor = { ...env, DSI_UI: 'http://127.0.0.1:' + uiPort };

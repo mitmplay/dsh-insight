@@ -313,6 +313,7 @@ describe('voice-note (ADR-0126)', () => {
       expect(resolveVoiceSettings({ voice: { model: '/m.bin', language: '   ' } })).toEqual({ model: '/m.bin' });
       expect(resolveVoiceSettings({ voice: 'on' })).toEqual({ model: DEFAULT_MODEL });
       expect(resolveVoiceSettings(undefined)).toEqual({ model: DEFAULT_MODEL });
+      // bare boot (no DSI_HOME): the floor's own path — the shared fallback resolves to the same file when it exists
       expect(DEFAULT_MODEL).toBe(join(process.env.HOME ?? '', '.dsi', 'models', 'ggml-base.bin'));
     });
   });
@@ -329,7 +330,8 @@ describe('voice-note (ADR-0126)', () => {
   it('(13) module gate — the file imports ONLY node:child_process, node:fs, node:os, node:path; no dynamic import; never feeds whisper a bare dash', () => {
     const text = readFileSync(join(import.meta.dirname, '../src/voice-note.ts'), 'utf8');
     const froms = [...text.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]!);
-    expect(froms.sort()).toEqual(['node:child_process', 'node:fs', 'node:os', 'node:path']);
+    // ADR-0136 D3 amended the leaf list by ONE pure sibling: the asset resolver (`./home.ts` — env + existsSync only, no spawn, no dynamic import)
+    expect(froms.sort()).toEqual(['./home.ts', 'node:child_process', 'node:fs', 'node:os', 'node:path']);
     expect(text).not.toMatch(/import\s*\(/);
     expect(text).not.toMatch(/'-f',\s*'-'/);
   });

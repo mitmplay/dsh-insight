@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -10,14 +10,34 @@ const tmp = () => mkdtempSync(join(tmpdir(), 'wa-auth-'));
 
 describe('auth — the credential directory (W2 2.2-T)', () => {
 	it('authDirForSlot(k) = ~/.dsi/whatsapp-auth-<k>/', () => {
-		expect(authDirForSlot(1, '/home/op')).toBe('/home/op/.dsi/whatsapp-auth-1');
-		expect(authDirForSlot(9, '/home/op')).toBe('/home/op/.dsi/whatsapp-auth-9');
+		expect(authDirForSlot(1, { DSI_HOME: '/home/op/.dsi' })).toBe('/home/op/.dsi/whatsapp-auth-1');
+		expect(authDirForSlot(9, { DSI_HOME: '/home/op/.dsi' })).toBe('/home/op/.dsi/whatsapp-auth-9');
+	});
+
+	/** ADR-0140 D2 (Task 1.2-T, probe P3 turned green): the credential folder follows the env the function is HANDED; the global is never read or written. */
+	it('ADR-0140 D2: the credential folder sits under the HANDED home — with the global DSI_HOME unset', () => {
+		const had = 'DSI_HOME' in process.env;
+		const orig = process.env['DSI_HOME'];
+		delete process.env['DSI_HOME'];
+		try {
+			expect(authDirForSlot(2, { DSI_HOME: '/tmp/probe-home' })).toBe('/tmp/probe-home/whatsapp-auth-2');
+			expect(authDirFor(2, 'whatsapp', { DSI_HOME: '/tmp/probe-home' })).toBe('/tmp/probe-home/whatsapp-auth-2');
+			expect(authDirFor(2, 'sales', { DSI_HOME: '/tmp/probe-home' })).toBe('/tmp/probe-home/whatsapp-auth-2-sales');
+			// term 3 — no stamp: the bare boot ~/.dsi
+			expect(authDirForSlot(1, {})).toBe(join(homedir(), '.dsi', 'whatsapp-auth-1'));
+			expect(authDirFor(1, 'sales', {})).toBe(join(homedir(), '.dsi', 'whatsapp-auth-1-sales'));
+			// a relative stamp resolves against the base dir
+			expect(authDirForSlot(2, { DSI_HOME: '.dsi-2' })).toBe(join(homedir(), '.dsi-2', 'whatsapp-auth-2'));
+			expect('DSI_HOME' in process.env).toBe(false);
+		} finally {
+			if (had) process.env['DSI_HOME'] = orig;
+		}
 	});
 
 	it('a slot outside 1–9 throws naming ADR-0091 D7', () => {
 		for (const bad of [0, 10, 1.5, NaN]) {
-			expect(() => authDirForSlot(bad, '/home/op')).toThrow(/1–9/);
-			expect(() => authDirForSlot(bad, '/home/op')).toThrow(/ADR-0091 D7/);
+			expect(() => authDirForSlot(bad, { DSI_HOME: '/home/op/.dsi' })).toThrow(/1–9/);
+			expect(() => authDirForSlot(bad, { DSI_HOME: '/home/op/.dsi' })).toThrow(/ADR-0091 D7/);
 		}
 	});
 
@@ -72,19 +92,20 @@ import { authDirFor, isRegistered } from '../src/auth.ts';
 describe('authDirFor — a credential folder per BOT, keyed by name (ADR-0105 D3)', () => {
 	it('the bot whatsapp keeps authDirForSlot character for character; another bot gets -<name>', () => {
 		for (const k of [1, 2, 9]) {
-			expect(authDirFor(k, 'whatsapp', '/home/op')).toBe(authDirForSlot(k, '/home/op'));
+			const env = { DSI_HOME: '/home/op/.dsi' };
+			expect(authDirFor(k, 'whatsapp', env)).toBe(authDirForSlot(k, env));
 			expect(authDirFor(k, 'whatsapp')).toBe(authDirForSlot(k));
 		}
-		expect(authDirFor(1, 'sales', '/home/op')).toBe('/home/op/.dsi/whatsapp-auth-1-sales');
-		expect(authDirFor(9, 'bot-2', '/home/op')).toBe('/home/op/.dsi/whatsapp-auth-9-bot-2');
+		expect(authDirFor(1, 'sales', { DSI_HOME: '/home/op/.dsi' })).toBe('/home/op/.dsi/whatsapp-auth-1-sales');
+		expect(authDirFor(9, 'bot-2', { DSI_HOME: '/home/op/.dsi' })).toBe('/home/op/.dsi/whatsapp-auth-9-bot-2');
 	});
 
 	it('a name that is not BOT_NAME_RE or a slot outside 1–9 throws; nothing is created', () => {
-		expect(() => authDirFor(1, 'Bad_Name', '/home/op')).toThrow(/bot name must match/);
-		expect(() => authDirFor(1, 'Sales', '/home/op')).toThrow(/bot name must match/);
-		expect(() => authDirFor(1, '../x', '/home/op')).toThrow(/bot name must match/);
-		expect(() => authDirFor(0, 'sales', '/home/op')).toThrow(/1–9/);
-		expect(() => authDirFor(10, 'whatsapp', '/home/op')).toThrow(/1–9/);
+		expect(() => authDirFor(1, 'Bad_Name', { DSI_HOME: '/home/op/.dsi' })).toThrow(/bot name must match/);
+		expect(() => authDirFor(1, 'Sales', { DSI_HOME: '/home/op/.dsi' })).toThrow(/bot name must match/);
+		expect(() => authDirFor(1, '../x', { DSI_HOME: '/home/op/.dsi' })).toThrow(/bot name must match/);
+		expect(() => authDirFor(0, 'sales', { DSI_HOME: '/home/op/.dsi' })).toThrow(/1–9/);
+		expect(() => authDirFor(10, 'whatsapp', { DSI_HOME: '/home/op/.dsi' })).toThrow(/1–9/);
 	});
 });
 

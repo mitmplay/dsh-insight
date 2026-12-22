@@ -42,8 +42,8 @@ vi.mock('../src/auth.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('../src/auth.ts')>();
 	return {
 		...actual,
-		authDirFor: (k: number, name: string, home?: string) =>
-			actual.authDirFor(k, name, home ?? mocks.authHome ?? undefined),
+		authDirFor: (k: number, name: string, env?: Record<string, string | undefined>) =>
+			actual.authDirFor(k, name, env ?? (mocks.authHome ? { DSI_HOME_DIR: mocks.authHome } : undefined)), // the seam is the BASE dir (~): the deprecated alias spells it (ADR-0140 D2)
 	};
 });
 
@@ -59,7 +59,6 @@ vi.mock('../src/settings-edit.ts', async (importOriginal) => {
 });
 
 import {
-	DEFAULT_SETTINGS_PATH,
 	IDENTITY_NOTE,
 	PAIR_WINDOW_ENV,
 	PAIR_WINDOW_MS,
@@ -174,9 +173,9 @@ afterEach(() => {
 });
 
 describe('whatsapp floor-cli — settingsPath, declaredBotsFromText, withFaceEffects', () => {
-	it('settingsPath honours DSI_CONFIG_PATH and falls back to DEFAULT_SETTINGS_PATH', () => {
+	it('settingsPath honours DSI_CONFIG_PATH and falls back to the bare-boot ~/.dsi (ADR-0140 D1: resolved per call, no module constant)', () => {
 		expect(settingsPath({ DSI_CONFIG_PATH: '/tmp/wa-settings.yaml' })).toBe('/tmp/wa-settings.yaml');
-		expect(settingsPath({})).toBe(DEFAULT_SETTINGS_PATH);
+		expect(settingsPath({})).toBe(join(homedir(), '.dsi', 'settings.yaml'));
 	});
 
 	it('declaredBotsFromText handles empty / comment-only YAML where YAML.parse returns null', () => {

@@ -24,15 +24,16 @@
  */
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import { accessSync, closeSync, constants as FS, openSync, readdirSync, statSync, unlinkSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { basename, delimiter, join } from 'node:path';
+import { resolveAsset } from './home.ts';
 
 /** A note longer than this is refused before anything is spawned. */
 export const VOICE_MAX_S = 120;
 /** Wall-clock budget for one transcription; on expiry both children are killed. */
 export const VOICE_BUDGET_MS = 30_000;
 /** The whisper.cpp `base` model, kept off the repo on the bot host. */
-export const DEFAULT_MODEL = join(homedir(), '.dsi', 'models', 'ggml-base.bin');
+export const DEFAULT_MODEL = resolveAsset('models/ggml-base.bin');
 /** Probe order (ADR-0126 D2): Homebrew's whisper-cpp ships the first, Debian has shipped both. */
 export const WHISPER_BINS = ['whisper-cli', 'whisper-cpp'] as const;
 /** The engine's input file: this prefix in the OS temp dir, mode 0600, unlinked before the result returns. */

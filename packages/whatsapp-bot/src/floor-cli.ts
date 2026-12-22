@@ -22,7 +22,6 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, copyFileSync, closeSync, existsSync, readdirSync, realpathSync, writeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -34,8 +33,10 @@ import { httpGet, httpPost, main as planMain, parseStatusBody, readProfileDepsFr
 import { WHATSAPP_BOTS_PER_FLOOR, whatsappPortForSlot, whatsappStatusUrl } from '@deepseek-insight/chat-bridge/slot.ts';
 import YAML from 'yaml';
 
+import { homedir } from 'node:os';
 import { authDirFor, isRegistered, moveAside } from './auth.ts';
 import { readWhatsAppBotsFromText, removeWhatsAppBot, upsertWhatsAppBot } from './settings-edit.ts';
+import { dsiHome } from '@deepseek-insight/chat-bridge/home.ts';
 
 const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -58,11 +59,14 @@ export const PAIR_WINDOW_ENV = 'DSI_WHATSAPP_PAIR_WINDOW_MS';
 export const PAIR_QR_WAIT_MS = 4_000;
 export const PAIR_QR_POLL_MS = 250;
 
-/** The one file the face writes — and only through pair/unpair (ADR-0105 D4). */
-export const DEFAULT_SETTINGS_PATH = join(homedir(), '.dsi', 'settings.yaml');
-
+/**
+ * The one file the face writes — and only through pair/unpair (ADR-0105 D4).
+ * ADR-0140 D1: resolved per call from the env this function is HANDED, in the one
+ * three-term order every home resolver in the repo shares:
+ * `DSI_CONFIG_PATH` → `DSI_HOME` (the slot sugar's stamp) → `~/.dsi`. No module constant.
+ */
 export function settingsPath(env: Record<string, string | undefined>): string {
-	return env['DSI_CONFIG_PATH'] ?? DEFAULT_SETTINGS_PATH;
+	return env['DSI_CONFIG_PATH'] ?? join(dsiHome(env), 'settings.yaml');
 }
 
 /**
@@ -103,7 +107,7 @@ function stamp(d: Date): string {
 
 function emitTokenNotice(e: WhatsAppFaceEffects, action: 'migrated' | 'minted', file: string): void {
 	const sink = e.notice ?? ((line: string) => console.error(line));
-	sink(`[whatsapp-bot] ${formatDsiTokenNotice(action, file)}`);
+	sink(`[whatsapp-bot] ${formatDsiTokenNotice(action, file, homedir())}`); // `~` abbreviates the notice for display (ADR-0140 D3: the base is the caller's to name)
 }
 
 /** ADR-0116 D3/D5: lazy pre-spawn `dsitoken` upgrade/mint for `on`. Zero writes when already set. */
@@ -275,9 +279,9 @@ export function defaultEffects(env: NodeJS.ProcessEnv = process.env): WhatsAppFa
 	return fx;
 }
 
-/** `~/.dsi/logs/whatsapp-bot-<k>-<bot>.log` — the floor log `on` appends to; every bot's log carries its name. */
-export function logPathFor(slot: number, bot: string = WHATSAPP_BOT_NAME): string {
-	return join(homedir(), '.dsi', 'logs', `whatsapp-bot-${slot}-${bot}.log`);
+/** `<home>/logs/whatsapp-bot-<k>-<bot>.log` — the floor log `on` appends to; every bot's log carries its name (ADR-0140 D2: the home comes from the handed env). */
+export function logPathFor(slot: number, bot: string = WHATSAPP_BOT_NAME, env: Record<string, string | undefined> = process.env): string {
+	return join(dsiHome(env), 'logs', `whatsapp-bot-${slot}-${bot}.log`);
 }
 
 export const STATUS_PORT_ENV = 'DSI_WHATSAPP_PORT';

@@ -14,24 +14,25 @@ describe('bot skills MCP contract & README Setup 4/5 stamps (ADR-0122 D4/D5)', (
 
 	it('dsi-whatsapp skill routes through mcp__dsi__whatsapp with MCP status verification and no local ~/.dsi fallback', () => {
 		const text = read('.agents/skills/dsi-whatsapp/SKILL.md');
-		expect(text).toContain('mcp__dsi__load_tools');
-		expect(text).toContain('mcp__dsi__whatsapp');
+		// ADR-0138 D1: the door is resolved — <server> is dsi on floor 1, dsi-k otherwise; never the literal dsi
+		expect(text).toContain('mcp__<server>__load_tools');
+		expect(text).toContain('mcp__<server>__whatsapp');
 		expect(text).toContain('dsi dsh --blueprints');
 		expect(text).toContain('DSI_UI=http://host.internal:');
 		expect(text).toMatch(/NEVER fall back locally/i);
-		expect(text).toContain('re-call `mcp__dsi__whatsapp({ verb: "status" })`');
+		expect(text).toContain('re-call `mcp__<server>__whatsapp({ verb: "status" })`');
 		// Rule 9 must no longer instruct agents to read local 127.0.0.1:<port> via node http
 		expect(text).not.toContain('read `GET http://127.0.0.1:<port>/` yourself');
 	});
 
 	it('dsi-telegram skill routes through mcp__dsi__telegram with MCP status verification and no local ~/.dsi fallback', () => {
 		const text = read('.agents/skills/dsi-telegram/SKILL.md');
-		expect(text).toContain('mcp__dsi__load_tools');
-		expect(text).toContain('mcp__dsi__telegram');
+		expect(text).toContain('mcp__<server>__load_tools');
+		expect(text).toContain('mcp__<server>__telegram');
 		expect(text).toContain('dsi dsh --blueprints');
 		expect(text).toContain('DSI_UI=http://host.internal:');
 		expect(text).toMatch(/NEVER fall back locally/i);
-		expect(text).toContain('re-call `mcp__dsi__telegram({ verb: "status" })`');
+		expect(text).toContain('re-call `mcp__<server>__telegram({ verb: "status" })`');
 		// Rule 7 must no longer instruct agents to probe local 127.0.0.1:4k9i/ directly
 		expect(text).not.toContain('read the bot\'s `GET http://127.0.0.1:4k9i/` yourself');
 	});

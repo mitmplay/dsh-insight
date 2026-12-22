@@ -13,7 +13,6 @@
 */
 import { execFileSync, spawn as nodeSpawn } from 'node:child_process';
 import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,7 +21,12 @@ import { ensureDsiTokenInText, formatDsiTokenNotice } from '@deepseek-insight/ch
 import { httpGet, httpPost, main as planMain, parseStatusBody, readProfileDepsFromDisk, type FaceConfig, type FloorEffects } from '@deepseek-insight/chat-bridge/floor-plan.ts';
 import { statusUrl, telegramPortForSlot } from '@deepseek-insight/chat-bridge/slot.ts';
 
-import { DEFAULT_SETTINGS_PATH, readTelegramSettings } from './index.ts';
+import { readTelegramSettings, settingsPathFor } from './index.ts';
+import { homedir } from 'node:os';
+import { dsiHome } from '@deepseek-insight/chat-bridge/home.ts';
+
+/** ADR-0140 D1: defined once in index.ts (the boot's resolver) and re-exported for the face's callers. */
+export { settingsPathFor };
 
 const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -30,11 +34,6 @@ export const USAGE =
 	'usage: pnpm --dir packages/telegram-bot floor <status|probe|on|off|cadence> --bot <name> [--slot k]' +
 	'\nfloor cadence --bot <name> --chat <id> --every <Nm|Nh|off> [--task <text>]' +
 	'\nfloor ctx --bot <name> --chat <id> [--slot k]';
-
-/** `~/.dsi/settings.yaml` unless DSI_CONFIG_PATH says otherwise — the same file the bot boots from. */
-export function settingsPathFor(env: Record<string, string | undefined>): string {
-	return env['DSI_CONFIG_PATH'] ?? DEFAULT_SETTINGS_PATH;
-}
 
 export interface TelegramFaceEffects extends FloorEffects {
 	/** The settings file's text. */
@@ -71,7 +70,7 @@ function ensureTokenBeforeSpawn(e: TelegramFaceEffects): string | null {
 		return `not starting: missing dsitoken and this session cannot write ${file} — set top-level dsitoken or run from a session with full file access`;
 	}
 	const sink = e.notice ?? ((line: string) => console.error(line));
-	sink(`[telegram-bot] ${formatDsiTokenNotice(tok.action, file)}`);
+	sink(`[telegram-bot] ${formatDsiTokenNotice(tok.action, file, homedir())}`); // `~` abbreviates the notice for display (ADR-0140 D3: the base is the caller's to name)
 	return null;
 }
 
@@ -159,7 +158,8 @@ export function defaultEffects(env: NodeJS.ProcessEnv = process.env, spawn: type
 		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 		now: () => Date.now(),
 		// every bot's log carries its name: telegram-bot-<slot>-<bot>.log (ADR-0100 D2 as amended)
-		logPathFor: (slot, bot) => join(homedir(), '.dsi', 'logs', `telegram-bot-${slot}-${bot}.log`),
+		// ADR-0140 D2: the log follows the home the env this face was handed names
+		logPathFor: (slot, bot, envArg = env) => join(dsiHome(envArg), 'logs', `telegram-bot-${slot}-${bot}.log`),
 		// ADR-0132 D1: `probe` reads the profile's mounts — one read of package.json, never a write.
 		readProfileDeps: readProfileDepsFromDisk,
 		// ADR-0133 Amendment 2 (D14): the cadence verb's one POST (node:http — the band is fetch-blocked).

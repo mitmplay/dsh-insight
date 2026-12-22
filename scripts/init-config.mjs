@@ -15,7 +15,8 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { parse, stringify } from 'yaml';
 
-const CONFIG_DIR = join(homedir(), '.dsi');
+// ADR-0139 D3: the home follows the floor — DSI_HOME (set by DSI_SLOT=k, ADR-0136) before ~/.dsi.
+const CONFIG_DIR = process.env.DSI_HOME?.trim() || join(homedir(), '.dsi');
 const CONFIG_PATH = process.env.DSI_CONFIG_PATH ?? join(CONFIG_DIR, 'settings.yaml');
 
 const DEFAULTS = {

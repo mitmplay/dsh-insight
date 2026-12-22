@@ -286,7 +286,8 @@ export function selectBot(specs: readonly BotSpec[], name: string, label: string
  * every bot is named, so every map is suffixed (ADR-0100 D2 as amended
  * 2026-12-06). A bot called `default` gets `telegram-chats.default.json`.
  */
+/** `home` is the floor's DSI home (`dsiHome()`, ADR-0136) — this module stays pure and never reads env; the caller owns the home. */
 export function chatMapPathFor(name: string, home: string): string {
 	const base = home.replace(/\/+$/, '');
-	return `${base}/.dsi/telegram-chats.${name}.json`;
+	return `${base}/telegram-chats.${name}.json`;
 }

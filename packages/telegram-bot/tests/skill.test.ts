@@ -28,11 +28,12 @@ describe('dsi-telegram skill — repo and ~/.agents copies, the --bot contract (
 
 	it('the Face MCP recipe names bot; on and off never run bare; the die-loud lines are quoted (BC-10, ADR-0122)', () => {
 		const b = body(COPIES['repo']!);
-		expect(b).toContain('mcp__dsi__load_tools');
-		expect(b).toContain('mcp__dsi__telegram({ verb: "status" })');
-		expect(b).toContain('mcp__dsi__telegram({ verb: "probe" })'); // ADR-0132 D1: the blueprint health door
-		expect(b).toContain('mcp__dsi__telegram({ verb: "on", bot: "<name>" })');
-		expect(b).toContain('mcp__dsi__telegram({ verb: "off", bot: "<name>" })');
+		// ADR-0138 D1: the door is resolved (<server> = dsi on floor 1, dsi-k otherwise), never the literal dsi
+		expect(b).toContain('mcp__<server>__load_tools');
+		expect(b).toContain('mcp__<server>__telegram({ verb: "status"');
+		expect(b).toContain('mcp__<server>__telegram({ verb: "probe"'); // ADR-0132 D1: the blueprint health door
+		expect(b).toContain('mcp__<server>__telegram({ verb: "on", bot: "<name>"');
+		expect(b).toContain('mcp__<server>__telegram({ verb: "off", bot: "<name>"');
 		expect(b).toContain('`floor on --bot <name>`');
 		expect(b).toContain('`floor off --bot <name>`');
 		expect(b).toContain('--bot <name> is required — which bot? declared:');
