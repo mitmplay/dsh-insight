@@ -12,7 +12,7 @@ describe('readBrowserConfig', () => {
 	it('DEFAULT_BROWSER_CONFIG pins headless=true (operator decision 2026-10-20)', () => {
 		expect(DEFAULT_BROWSER_CONFIG.headless).toBe(true);
 		expect(DEFAULT_BROWSER_CONFIG.enabled).toBe(true);
-		expect(DEFAULT_BROWSER_CONFIG.brainPort).toBe(9515);
+		expect(DEFAULT_BROWSER_CONFIG.brainPort).toBe(8115);
 		expect(DEFAULT_BROWSER_CONFIG.mcpPin).toMatch(/^\d+\.\d+\.\d+$/);
 	});
 

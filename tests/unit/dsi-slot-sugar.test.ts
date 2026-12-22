@@ -7,11 +7,22 @@ import { applySlotSugar, parseSlot, resolveSlotPorts, slotPorts } from '../../bi
 
 const bin = join(import.meta.dirname, '..', '..', 'bin', 'dsi.mjs');
 
-describe('DSI_SLOT — the slot table and its parser (ADR-0094 D1)', () => {
-	it('slotPorts is the ADR-0089 table: 5k74/5k75 · 3k80 · brain 9515 + 10000·(k-1)', () => {
-		expect(slotPorts(1)).toEqual({ uiBuild: '5174', uiDev: '5175', host: '3180', glass: '9515' });
-		expect(slotPorts(2)).toEqual({ uiBuild: '5274', uiDev: '5275', host: '3280', glass: '19515' });
-		expect(slotPorts(3)).toEqual({ uiBuild: '5374', uiDev: '5375', host: '3380', glass: '29515' });
+describe('DSI_SLOT — the slot table and its parser (ADR-0094 D1, brain column ADR-0134 D1)', () => {
+	it('slotPorts is the ADR-0089 table with the 8k15 brain: 5k74/5k75 · 3k80 · brain 8k15', () => {
+		expect(slotPorts(1)).toEqual({ uiBuild: '5174', uiDev: '5175', host: '3180', glass: '8115' });
+		expect(slotPorts(2)).toEqual({ uiBuild: '5274', uiDev: '5275', host: '3280', glass: '8215' });
+		expect(slotPorts(3)).toEqual({ uiBuild: '5374', uiDev: '5375', host: '3380', glass: '8315' });
+	});
+
+	it('every slot 1–9: the brain is a 4-char port whose middle digit is the slot, and ≤ 65535 (ADR-0134 D1 — the +10000 rule overflowed at slot 6)', () => {
+		for (let slot = 1; slot <= 9; slot++) {
+			const glass = slotPorts(slot).glass;
+			expect(glass).toHaveLength(4);
+			expect(glass[1]).toBe(String(slot));
+			expect(Number(glass)).toBeLessThanOrEqual(65535);
+		}
+		// the +60 scan headroom: slot 9 → 8915..8975, still clear of the 9xxx CDP band
+		expect(Number(slotPorts(9).glass) + 60).toBeLessThan(9000);
 	});
 
 	it('parseSlot: unset/blank → null; one digit 1–9 → the number; anything else → NaN', () => {
@@ -23,13 +34,14 @@ describe('DSI_SLOT — the slot table and its parser (ADR-0094 D1)', () => {
 	});
 
 	it('resolveSlotPorts: the slot fills what the operator left unset and never touches what they typed', () => {
-		expect(resolveSlotPorts({ slot: 2, mode: 'build', env: {} })).toEqual({ ui: '5274', host: '3280', glass: '19515', fromSlot: { ui: true, host: true, glass: true } });
+		expect(resolveSlotPorts({ slot: 2, mode: 'build', env: {} })).toEqual({ ui: '5274', host: '3280', glass: '8215', fromSlot: { ui: true, host: true, glass: true } });
 		expect(resolveSlotPorts({ slot: 2, mode: 'pair', env: {} }).ui).toBe('5275');
 		// scenario 2 (shared host) and scenario 3/4 (brain elsewhere) are LEGAL breaks of the pattern
+		// ADR-0134 D3: GLASS_PORT=9515 is the documented migration pin for a legacy install
 		expect(resolveSlotPorts({ slot: 2, mode: 'build', env: { DSH_PORT: '3180', GLASS_PORT: '9515' } })).toEqual({ ui: '5274', host: '3180', glass: '9515', fromSlot: { ui: true, host: false, glass: false } });
 		expect(resolveSlotPorts({ slot: 2, mode: 'build', env: { DSI_PORT: '5176' } }).ui).toBe('5176');
-		// no slot → today's defaults, byte-identical
-		expect(resolveSlotPorts({ slot: null, mode: 'build', env: {} })).toEqual({ ui: '5174', host: '3180', glass: '9515', fromSlot: { ui: true, host: true, glass: true } });
+		// no slot → the bare defaults = slot 1 (ADR-0134 D2)
+		expect(resolveSlotPorts({ slot: null, mode: 'build', env: {} })).toEqual({ ui: '5174', host: '3180', glass: '8115', fromSlot: { ui: true, host: true, glass: true } });
 	});
 });
 
@@ -37,14 +49,14 @@ describe('applySlotSugar — fills env, never overwrites, dies loud on a bad slo
 	it('DSI_SLOT=2 fills the three unset vars (build → 5274)', () => {
 		const env: Record<string, string | undefined> = { DSI_SLOT: '2' };
 		expect(applySlotSugar('build', { env, log: () => {} })).toBe(true);
-		expect(env).toEqual({ DSI_SLOT: '2', DSI_PORT: '5274', DSH_PORT: '3280', GLASS_PORT: '19515' });
+		expect(env).toEqual({ DSI_SLOT: '2', DSI_PORT: '5274', DSH_PORT: '3280', GLASS_PORT: '8215' });
 	});
 
 	it('an explicit var wins silently — a shared host is the operator intent, not a mistake', () => {
 		const lines: string[] = [];
 		const env: Record<string, string | undefined> = { DSI_SLOT: '2', DSH_PORT: '3180' };
 		expect(applySlotSugar('pair', { env, log: (l) => lines.push(l) })).toBe(true);
-		expect(env).toMatchObject({ DSI_PORT: '5275', DSH_PORT: '3180', GLASS_PORT: '19515' });
+		expect(env).toMatchObject({ DSI_PORT: '5275', DSH_PORT: '3180', GLASS_PORT: '8215' });
 		expect(lines).toEqual([]);
 	});
 

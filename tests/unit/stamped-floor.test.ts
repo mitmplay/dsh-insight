@@ -46,10 +46,10 @@ function loadStampedFloorEnv(env: Record<string, string | undefined>): (uiPort: 
 
 describe('stamped floor env (D1 — the launcher writes the seam)', () => {
 	it('helper builds DSI_UI and GLASS_BRAIN_URL with the default brain port', () => {
-		// mirrors stampedFloorEnv's shape: UI port from the launch, brain from GLASS_PORT ?? 9515
-		const env = stampedEnv('5174', '9515');
+		// mirrors stampedFloorEnv's shape: UI port from the launch, brain from GLASS_PORT ?? 8115 (ADR-0134 D2)
+		const env = stampedEnv('5174', '8115');
 		expect(env.DSI_UI).toBe('http://127.0.0.1:5174');
-		expect(env.GLASS_BRAIN_URL).toBe('http://127.0.0.1:9515/sse');
+		expect(env.GLASS_BRAIN_URL).toBe('http://127.0.0.1:8115/sse');
 	});
 
 	it('source contract: all three spawn points stamp the env', () => {
@@ -61,7 +61,7 @@ describe('stamped floor env (D1 — the launcher writes the seam)', () => {
 	});
 
 	it('source contract: brain port honors the GLASS_PORT override', () => {
-		expect(src).toContain("process.env.GLASS_PORT ?? 9515");
+		expect(src).toContain("process.env.GLASS_PORT ?? 8115");
 	});
 });
 
@@ -71,13 +71,18 @@ describe('GLASS_BRAIN_URL rename + operator override (ADR 2026-11-08, D1-D2)', (
 		expect(src).not.toContain(['DSI', 'MCP_URL'].join('_'));
 	});
 
-	it('unset override: brain URL computed from GLASS_PORT ?? 9515', () => {
+	it('unset override: brain URL computed from GLASS_PORT ?? 8115', () => {
 		const fn = loadStampedFloorEnv({ GLASS_BRAIN_URL: undefined, GLASS_PORT: '9600' });
 		expect(fn('5174').GLASS_BRAIN_URL).toBe('http://127.0.0.1:9600/sse');
 	});
 
-	it('unset override + unset GLASS_PORT: bare-boot default 9515', () => {
+	it('unset override + unset GLASS_PORT: bare-boot default 8115 (ADR-0134 D2)', () => {
 		const fn = loadStampedFloorEnv({ GLASS_BRAIN_URL: undefined, GLASS_PORT: undefined });
+		expect(fn('5174').GLASS_BRAIN_URL).toBe('http://127.0.0.1:8115/sse');
+	});
+
+	it('GLASS_PORT=9515 typed: the legacy brain pin passes through — the documented migration (ADR-0134 D3)', () => {
+		const fn = loadStampedFloorEnv({ GLASS_BRAIN_URL: undefined, GLASS_PORT: '9515' });
 		expect(fn('5174').GLASS_BRAIN_URL).toBe('http://127.0.0.1:9515/sse');
 	});
 
@@ -112,11 +117,12 @@ describe('GLASS_CHASSIS_URL stamp (ADR-0054, D1/D5 — where the window is born)
 });
 
 describe('preset patch (D2 — env URL with a bare-boot fallback)', () => {
-	it('glass mcp-client URL reads GLASS_BRAIN_URL with the 9515 fallback literal unchanged', () => {
+	it('glass mcp-client URL reads GLASS_BRAIN_URL with the 8115 fallback literal (ADR-0134 D2)', () => {
 		expect(patch).toContain('url: !!js process.env.GLASS_BRAIN_URL ?? ');
-		expect(patch).toContain("'http://127.0.0.1:9515/sse'");
+		expect(patch).toContain("'http://127.0.0.1:8115/sse'");
+		expect(patch).not.toContain("'http://127.0.0.1:9515/sse'");
 		// the hardcode must not survive as the unconditional value
-		expect(patch).not.toMatch(/^      url: http:\/\/127\.0\.0\.1:9515\/sse$/m);
+		expect(patch).not.toMatch(/^      url: http:\/\/127\.0\.0\.1:8115\/sse$/m);
 	});
 
 	it('preset patch no longer reads the legacy DSI MCP URL name', () => {

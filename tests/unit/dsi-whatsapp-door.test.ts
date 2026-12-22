@@ -350,7 +350,8 @@ describe('launcher wiring — --wa / --wa=<name> in both branches (ADR-0107 D2/D
 	it('runSyncedPair starts the WhatsApp bots only after the UI port answers AND the host lists the blueprints (ADR-0107 D2, ADR-0111 D5), passing the name', () => {
 		const pair = src.slice(src.indexOf('async function runSyncedPair'), src.indexOf('async function killOrphans'));
 		// the page wait and the blueprint check both live inside startDoorGated (pinned in dsi-cli.test.ts)
-		expect(pair).toMatch(/startDoorGated\('whatsapp', uiPort, \(up\) => startWhatsAppBots\(\{ uiPort, pageUp: up, only: opts\.whatsappOnly \}\)\)/);
+		// re-aimed 2026-12-22 (ADR-0135 D2): the gate now carries the page's probe host
+	expect(pair).toMatch(/startDoorGated\('whatsapp', uiPort, \(up\) => startWhatsAppBots\(\{ uiPort, pageUp: up, only: opts\.whatsappOnly \}\), \{ probeHost: uiProbeHost \}\)/);
 		expect(pair).not.toMatch(/\.then\(\(up\) => startWhatsAppBots\(/); // never ungated
 		expect(pair).toContain('if (opts.whatsapp === true)');
 	});

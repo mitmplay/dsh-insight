@@ -269,7 +269,7 @@ Before picking a command, there is **only one mental model to know**:
 | **3** | **Two windows, one Harness** — save RAM and share one plugin set | Your computer (`:3180`) | Second DSI page (`:5274`) | [Setup 3](#setup-3-two-dsi-windows-sharing-one-harness) |
 | **4** | **Split: DSH in OrbStack VM, DSI + `--wa` on your Mac** — keep agent shell/code sandboxed in Linux while Chrome, `/pair` QR, and WhatsApp stay on your Mac | OrbStack VM (`:3080`, auto-forwarded to Mac) | Host Mac (`:5174`, or `:5274` with `DSI_SLOT=2`) | [Setup 4](#setup-4-dsh-in-an-orbstack-vm-dsi-and-whatsapp-on-your-mac) |
 | **5** | **Split: DSH on your Mac, DSI + `--wa` in OrbStack VM** — keep your main Harness on Mac while running a separate desk/bot inside a VM | Host Mac (`:3180` with `--trusted-host`) | OrbStack VM (`:5174`, auto-forwarded to Mac browser) | [Setup 5](#setup-5-dsh-on-your-mac-dsi-and-whatsapp-in-an-orbstack-vm) |
-| **6** | **Whole floor inside a VM, visible Glass browser on your Mac** — both DSH and DSI sandboxed in the VM, only the visible browser window lives on your Mac screen | OrbStack VM | OrbStack VM (Glass helper on Mac `:9515`) | [Setup 6](#setup-6-whole-floor-in-a-vm-visible-glass-browser-on-your-mac) |
+| **6** | **Whole floor inside a VM, visible Glass browser on your Mac** — both DSH and DSI sandboxed in the VM, only the visible browser window lives on your Mac screen | OrbStack VM | OrbStack VM (Glass helper on Mac `:8115`) | [Setup 6](#setup-6-whole-floor-in-a-vm-visible-glass-browser-on-your-mac) |
 
 ---
 
@@ -293,11 +293,13 @@ On one machine, the middle digit *k* of every port is the floor number:
 
 | Floor | DSH Harness | DSI Web desk (build / dev) | Glass helper |
 |---|---|---|---|
-| **DSI-1** *(default)* | `3180` | `5174` / `5175` | `9515` |
-| **DSI-2** (`DSI_SLOT=2`) | `3280` | `5274` / `5275` | `19515` |
-| **DSI-3** (`DSI_SLOT=3`) | `3380` | `5374` / `5375` | `29515` |
+| **DSI-1** *(default)* | `3180` | `5174` / `5175` | `8115` |
+| **DSI-2** (`DSI_SLOT=2`) | `3280` | `5274` / `5275` | `8215` |
+| **DSI-3** (`DSI_SLOT=3`) | `3380` | `5374` / `5375` | `8315` |
 
-*(Long form of `DSI_SLOT=2` if you ever want to override individual ports: `DSI_PORT=5274 DSH_PORT=3280 GLASS_PORT=19515 npx -y @deepseek-insight/dsi@latest dsh --sync --zai` — use `DSI_PORT=5275` for `--dev`.)*
+*(Long form of `DSI_SLOT=2` if you ever want to override individual ports: `DSI_PORT=5274 DSH_PORT=3280 GLASS_PORT=8215 npx -y @deepseek-insight/dsi@latest dsh --sync --zai` — use `DSI_PORT=5275` for `--dev`.)*
+
+*In releases before 0.23.3 the brain was `9515 + 10000·(k−1)`; an install that must keep it sets `GLASS_PORT=9515` (ADR-0134).*
 
 ### Setup 3: Two DSI windows sharing one Harness
 
@@ -372,15 +374,15 @@ OrbStack forwards the VM's `:5174` back to your Mac browser, and `--wa` prints t
 Because a Linux VM has no screen, you can run a full `dsi dsh --sync` floor inside OrbStack while pointing its Glass helper (`GLASS_BRAIN_URL`) at your Mac — where Shift+Click can open a real, visible Playwright window. Multiple VM floors can even share **one** Glass helper on your Mac (one Chromium instead of *n*):
 
 ```bash
-# Inside the VM — DSH and DSI live in the VM, Glass helper lives on your Mac (:9515)
-DSI_SLOT=2 GLASS_BRAIN_URL=http://host.internal:9515/sse npx -y @deepseek-insight/dsi@latest dsh --sync
+# Inside the VM — DSH and DSI live in the VM, Glass helper lives on your Mac (:8115)
+DSI_SLOT=2 GLASS_BRAIN_URL=http://host.internal:8115/sse npx -y @deepseek-insight/dsi@latest dsh --sync
 ```
 
 ```mermaid
 sequenceDiagram
   participant M as Host Mac
   participant V as VM floor (OrbStack)
-  participant G as Glass helper (Mac 9515)
+  participant G as Glass helper (Mac 8115)
   M->>M: Run DSI with Glass helper on Mac
   V->>V: Run dsi dsh --sync with GLASS_BRAIN_URL exported
   V->>G: Agents dial the Mac Glass helper
@@ -408,14 +410,14 @@ A floor started through `dsi` automatically passes its own addresses (`DSI_UI`, 
 
 | Variable | Default | Plain meaning |
 |---|---|---|
-| `DSI_SLOT` | `1` *(range `1–9`)* | One digit that shifts the whole floor's ports (`5k74/5k75`, `3k80`, `9515 + 10000·(k-1)`). Any explicit variable below always wins |
+| `DSI_SLOT` | `1` *(range `1–9`)* | One digit that shifts the whole floor's ports (`5k74/5k75`, `3k80`, `8k15`). Any explicit variable below always wins |
 | `DSI_PORT` | `5174` *(build)* / `5175` *(`--dev`)* | Port for the DSI web desk. `--tg` and `--wa` bots follow this port automatically |
 | `DSH_PORT` | `3180` | Loopback Harness port (`127.0.0.1:<n>`). Moves the spawned Harness on `dsh --sync`, or sets the target port on `dsi web` (CLI `--port` wins) |
 | `DSH_BASE_URL` | *(from `DSH_PORT`)* | Full `http://` or `https://` URL for a Harness on another host (e.g. `http://host.internal:3180`). Beats `DSH_PORT` and `DSI_SLOT`; CLI `--dsh-url` wins |
 | `DSI_AUTH_TOKEN` | *(from `~/.dsi/settings.yaml`)* | In-memory Harness launch token for one DSI run — never writes to `~/.dsi/settings.yaml` (CLI `--token` wins) |
 | `DSH_VERSION` | *(pinned in `package.json`)* | Run a specific `@deepseek-ai/dsh` npm version on `dsh --sync` or `dsh --blueprints` (e.g. `0.3.0-rc.4`) |
-| `GLASS_PORT` | `9515` | Port for the local Glass browser MCP helper |
-| `GLASS_BRAIN_URL` | `http://127.0.0.1:<GLASS_PORT>/sse` | Full URL when the Glass helper lives on another machine (e.g. `http://host.internal:9515/sse`) |
+| `GLASS_PORT` | `8115` | Port for the local Glass browser MCP helper |
+| `GLASS_BRAIN_URL` | `http://127.0.0.1:<GLASS_PORT>/sse` | Full URL when the Glass helper lives on another machine (e.g. `http://host.internal:8115/sse`) |
 | `GLASS_CHASSIS_URL` | *(unset = this machine)* | Host companion URL where Shift+Click opens a visible browser window when DSI runs on a headless VM |
 
 </details>

@@ -58,7 +58,8 @@ describe('dsi.mjs bounce wiring (source pins)', () => {
 
   it('the bounce resolves the mode enum BEFORE killOrphans (the sweep kills the probed floor)', () => {
     const modeIdx = src.indexOf('const mode = resolveBounceMode({');
-    const sweepIdx = src.indexOf('killOrphans();', modeIdx);
+    // re-aimed 2026-12-22 (ADR-0135 D2): the sweep names where the takeover's free-wait knocks
+    const sweepIdx = src.indexOf('await killOrphans({ probeHostFor: bounceProbeHost });', modeIdx);
     expect(modeIdx).toBeGreaterThan(-1);
     expect(sweepIdx).toBeGreaterThan(modeIdx);
   });
@@ -81,7 +82,7 @@ describe('dsi.mjs bounce wiring (source pins)', () => {
   });
 
   it('freeFloorPorts still runs (build/pair floors keep the listener sweep)', () => {
-    expect(src.includes('await freeFloorPorts(floorPortSet())')).toBe(true);
+    expect(src.includes('await freeFloorPorts(floorPortSet(), bounceProbeHost)')).toBe(true);
     // default contract: the production DSI ports (DSI_FLOOR_PORTS overrides for test floors)
 	expect(src.includes('if (!raw) return [3180, 5174, 5175];')).toBe(true);
   });

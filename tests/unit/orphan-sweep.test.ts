@@ -76,18 +76,19 @@ describe('scoped orphan sweep (ADR-0082 D3)', () => {
 		// takeover is an explicit opt-in (ADR-0082 amendment 2026-11-25), never a default
 		const src = readFileSync('bin/dsi.mjs', 'utf8');
 		const fn = src.slice(src.indexOf('async function killOrphans'), src.indexOf('/** The DSI ports the bounce owns'));
-		expect(fn).toContain('async function killOrphans({ takeover = false } = {})');
+		// re-aimed 2026-12-22 (ADR-0135 D2): the takeover's free-wait names its probe host; takeover is still never a default
+		expect(fn).toContain("async function killOrphans({ takeover = false, probeHostFor = () => '127.0.0.1' } = {})");
 		expect(fn).toContain('sweepOrphans({');
 		expect(fn).not.toContain("spawnSync('pkill'");
 		expect(fn).toContain("DSI_SKIP_ORPHAN_SWEEP === '1'");
 		expect(fn).toContain('if (!takeover) return;');
-		expect(fn.indexOf('if (!takeover) return;')).toBeLessThan(fn.indexOf('await freeFloorPorts(floorPortSet())'));
+		expect(fn.indexOf('if (!takeover) return;')).toBeLessThan(fn.indexOf('await freeFloorPorts(floorPortSet(), probeHostFor)'));
 	});
 
 	it('launcher contract: STARTUP refuses a busy port and never takes one over', () => {
 		const src = readFileSync('bin/dsi.mjs', 'utf8');
 		const fn = src.slice(src.indexOf('async function preflightPort'), src.indexOf('function openBrowser('));
-		expect(fn).toContain('await killOrphans();'); // the default: true orphans only, no takeover
+		expect(fn).toContain('await killOrphans({ probeHostFor: () => host });'); // true orphans only, no takeover (re-aimed 2026-12-22, ADR-0135 D2)
 		expect(fn).not.toContain('takeover: true');
 		expect(fn).not.toContain('freeFloorPorts(');
 		expect(fn).toContain('still in use by a process the sweep does not own (pid ');
@@ -96,15 +97,15 @@ describe('scoped orphan sweep (ADR-0082 D3)', () => {
 
 	it('launcher contract: only the --sync-kills verb asks for the takeover; the bounce frees ports itself', () => {
 		const src = readFileSync('bin/dsi.mjs', 'utf8');
-		expect(src.match(/killOrphans\(\{ takeover: true \}\)/g)).toHaveLength(1);
+		expect(src.match(/killOrphans\(\{ takeover: true, probeHostFor: /g)).toHaveLength(1);
 		// RETARGET (2026-12-04, ADR-0019 thin shell W4): the slice END marker was
 		// `function dsiConfigPath()` — it moved whole to bin/lib/dsi-config.mjs, so
 		// the marker would resolve to -1 and silently slice to end-of-file. The first
 		// declaration that still follows the --sync-kills branch is stampedFloorEnv.
 		const kills = src.slice(src.indexOf("flag === '--sync-kills'"), src.indexOf('function stampedFloorEnv('));
-		expect(kills).toContain('killOrphans({ takeover: true })');
+		expect(kills).toContain('killOrphans({ takeover: true, probeHostFor:'); // re-aimed 2026-12-22 (ADR-0135 D2)
 		const bounce = src.slice(src.indexOf('const sweepAndReserve = async () => {'), src.indexOf('const bounceVerdict ='));
-		expect(bounce).toContain('await killOrphans();');
-		expect(bounce).toContain('await freeFloorPorts(floorPortSet())');
+		expect(bounce).toContain('await killOrphans({ probeHostFor: bounceProbeHost });'); // re-aimed 2026-12-22 (ADR-0135 D2)
+		expect(bounce).toContain('await freeFloorPorts(floorPortSet(), bounceProbeHost)');
 	});
 });

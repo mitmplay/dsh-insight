@@ -359,11 +359,11 @@ const browser = context.browser();
 	if (options.spawnMcp ?? true) {
 		if (process.env.DSI_MCP_IN_PROCESS === '1') {
 			// BUGFIX 2026-10-25 (operator report: brain tabs land in a glass the
-			// operator is not watching): the stable brain port (9515) is the DSH
+			// operator is not watching): the stable brain port (8115) is the DSH
 			// preset's FIXED URL — a second glass used to scan to 9516 and the
 			// agent kept driving the OLD glass. The brain is a FLOOR SINGLETON
 			// (ADR-0030): a new glass RE-HOMES it — the previous holder's brain
-			// is released (honestly surfaced as down) and 9515 binds HERE.
+			// is released (honestly surfaced as down) and 8115 binds HERE.
 			evictBrainPort(brainPort, id);
 			// D7 dev shape: the brain runs IN this process (createConnection
 			// + sibling SSE listener, the README programmatic pattern)

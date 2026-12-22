@@ -13,7 +13,7 @@ export const GET = (ctx: { params: { id: string } }): Response => {
 		const info = browserRegistry.list().find((s) => s.id === ctx.params.id);
 		if (!info) return json({ error: 'NO_SESSION' }, { status: 404 });
 		if (info.mcp === 'in-process') {
-			// the brain's ACTUAL bound port (stable 9515; scan fallback reports its own)
+			// the brain's ACTUAL bound port (stable 8115; scan fallback reports its own)
 			return json({ mode: 'in-process', url: browserRegistry.mcpBrainUrl(ctx.params.id), health: info.mcpHealth });
 		}
 		if (info.mcp === 'child') {

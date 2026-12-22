@@ -1,3 +1,20 @@
+## 0.23.3
+
+Bumped from 0.23.2 — the Glass helper takes the floor's middle digit (8k15); the bot-door gate asks the page instead of probing an empty chair.
+
+### Breaking
+- **The Glass helper's port follows the floor digit: 8k15** (`724b8fd7`, ADR-0134 D1–D3). DSI-1 8115, DSI-2 8215, … DSI-9 8915 (each slot's brain scans +60). The bare `dsh web` preset literal and every fallback move with it to 8115. Before: `9515 + 10000·(k−1)`, which overflowed 65535 at slot 6. **Migrate** an install that must keep the old brain with `GLASS_PORT=9515` (a typed port always wins). The CDP band 9400..9499 and the unit-test band 19515 do not move.
+
+### Bug fixes
+- **The bot door's gate asks the page (`c3c1e0f4`, ADR-0135)** — `pnpm dsi … --tg` no longer prints "did not answer in time" beside a page that answers (the launcher's bind probe was blind to the `0.0.0.0` desk); the WhatsApp door's pass no longer rides on Telegram's probe. The readiness probe is a TCP connect to `probeHost(HOST)` in `bin/lib/port-probe.mjs` — one shared wait per `host:port`, the same predicate for the browser-open gate, the busy-port preflight and the takeover; USAGE names what `pnpm dsi` binds. RCA: `dev/kb/rca/2026-12/2026-12-22 - The Door That Asked the Empty Chair` (`0038559a`); Live-Verify H1 passed in lane `*:5202` (`5012a0d9`).
+
+### Dependencies
+- container-base root range `^0.3.4` → `^0.3.6` (`32c19243`) — the package itself is unchanged and is not republished; the package-entry test now derives the root range from the manifest.
+
+### Docs
+- ADR-0134 The Brain Slot accepted, Live-Verify H1 passed with `DSI_SLOT=2` (`1f60bf52`, `d075c7c6`); ADR-0093/0107 amendments (`5012a0d9`).
+- KB: DSH `0.3.0-alpha.1 → 0.3.0-rc.4` release impact note and the slot-contract KB (`f9987e43`); notebook ADR-0133 Amendment 4 (`b1328bac`); `flux-render` skill (`7ea420fb`); dsi-preset prompt database refresh (`fbf44d34`).
+
 ## 0.23.2
 
 Bumped from 0.23.1 — the notebook cadence survives a failed turn and a mid-flight re-arm; the Live-Verify gate learns which code a process runs.

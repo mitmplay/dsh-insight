@@ -313,6 +313,54 @@ describe('dsi.mjs — The Blueprint Shelf wiring (ADR-0111)', () => {
 		for (const shared of ["from './dsi-config.mjs'", "from './mirror-skills.mjs'", "from './plugin-chain.mjs'", "from './ov-plugin.mjs"]) expect(shelf).toContain(shared);
 		expect(shelf).not.toMatch(/node_modules|from 'yaml'|from 'zod'/); // node built-ins and the repo's own bin/lib only
 	});
+
+	// ADR-0135 (2026-12-22): the readiness probe moved to ./lib/port-probe.mjs —
+	// a CONNECT to the address the page serves, never a bind beside it.
+	const usage = cli.slice(cli.indexOf('const USAGE = ['), cli.indexOf('\n];', cli.indexOf('const USAGE = [')));
+	// every name(...) call with one level of balanced parentheses, args only
+	const callsOf = (name: string) => [...cli.matchAll(new RegExp(name + '\\(((?:[^()]|\\([^()]*\\))*)\\)', 'g'))].map((m) => m[1] ?? '');
+
+	it('the launcher asks the page through the port-probe module and owns no socket probe (ADR-0135 D1/D6)', () => {
+		expect(cli).toContain("from './lib/port-probe.mjs'");
+		expect(cli).not.toMatch(/net\.createServer\(/);
+		expect(cli).not.toContain("from 'node:net'");
+		expect(cli).not.toMatch(/function portInUse\(/);
+		expect(cli).not.toMatch(/function waitPortListening\(/);
+	});
+
+	it('runSyncedPair derives the probe host from HOST once and hands it to every page probe (ADR-0135 D2)', () => {
+		const pair = cli.slice(cli.indexOf('async function runSyncedPair('), cli.indexOf('async function killOrphans('));
+		expect(pair).toContain('const uiProbeHost = probeHost(process.env.HOST);');
+		expect(pair).toContain("await preflightPort(uiPort, 'DSI page', undefined, uiProbeHost);");
+		expect(pair).toContain("startDoorGated('telegram', uiPort, (up) => startTelegramBot({ uiPort, pageUp: up, only: opts.telegramOnly }), { probeHost: uiProbeHost });");
+		expect(pair).toContain("startDoorGated('whatsapp', uiPort, (up) => startWhatsAppBots({ uiPort, pageUp: up, only: opts.whatsappOnly }), { probeHost: uiProbeHost });");
+	});
+
+	it('the browser-open gate asks the host port on loopback, same budgets (ADR-0135 D5)', () => {
+		expect(cli).toMatch(/waitPortListening\('127\.0\.0\.1', hostPort, firstRun \? 300000 : 30000\)/);
+		expect(cli).toContain("await preflightPort(hostPort, 'dsh host', undefined, '127.0.0.1');");
+	});
+
+	it('the dsi web branch derives the probe host the same way (ADR-0135 D2)', () => {
+		const web = cli.slice(cli.indexOf("if (command === 'web')"));
+		expect(web).toContain('const uiProbeHost = probeHost(process.env.HOST);');
+		expect(web).toContain("await preflightPort(uiPort, 'DSI page', 'use DSI_SLOT=2 or DSI_PORT=<n> to run beside another floor', uiProbeHost);");
+		const doors = [...web.matchAll(/startDoorGated\('(telegram|whatsapp)', [^\n]*/g)].map((m) => m[0]);
+		expect(doors).toHaveLength(2);
+		for (const line of doors) expect(line).toContain('probeHost: uiProbeHost');
+	});
+
+	it('every portInUse call passes an explicit host — the no-default rule (ADR-0135 D2)', () => {
+		const args = callsOf('portInUse');
+		expect(args.length).toBe(3); // preflight ×2 (busy check, free check) + the takeover's portFree
+		for (const a of args) expect(a, a).toMatch(/^\S[^,]*,\s*port$/);
+	});
+
+	it('USAGE says what pnpm dsi binds and how to get loopback back (ADR-0135 D7)', () => {
+		expect(usage).toContain('pnpm dsi');
+		expect(usage).toContain('HOST=0.0.0.0');
+		expect(usage).toContain('HOST=127.0.0.1 pnpm dsi … restores loopback');
+	});
 });
 describe('dsi.mjs — dsitoken bootstrap wiring (ADR-0116 D3/D4)', () => {
 	it('runSyncedPair calls ensureDsiConfig() then ensureDsiToken() before host spawn', () => {

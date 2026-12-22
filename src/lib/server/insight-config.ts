@@ -572,7 +572,7 @@ export function readTerminalConfig(configPath?: string): TerminalConfig {
 export interface BrowserConfig {
 	enabled: boolean;
 	headless: boolean;
-	/** The in-process brain's stable listener port (9515 base; scan +60). */
+	/** The in-process brain's stable listener port (8115 base, 8k15 per slot; scan +60, ADR-0134 D1). */
 	brainPort: number;
 	/** The @playwright/mcp version pin — never float it (ADR-0029 D7 ledger). */
 	mcpPin: string;
@@ -601,7 +601,7 @@ export interface BrowserConfig {
 export const DEFAULT_BROWSER_CONFIG: BrowserConfig = {
 	enabled: true,
 	headless: true,
-	brainPort: 9515,
+	brainPort: 8115,
 	mcpPin: '0.0.83',
 	profileRoot: join(homedir(), '.dsi', 'browser-profiles'),
 	maxSessions: 4,

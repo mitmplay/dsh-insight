@@ -16,7 +16,7 @@ export const PLAYWRIGHT_MCP_PIN = '0.0.83';
 /** The in-process brain's STABLE listener port — the static preset entry
  *  (dsh-app-dev-preset's mcp-client instance) points here, so the URL never
  *  moves. One brain at a time (the browser panel is a floor singleton). */
-export const MCP_BRAIN_PORT = Number(process.env.GLASS_PORT ?? 9515);
+export const MCP_BRAIN_PORT = Number(process.env.GLASS_PORT ?? 8115);
 
 /** The reaper's ONLY test — pure: a session is reaper-eligible when nobody
  *  watches its stream AND its last MCP tool traffic is older than idleMs.
@@ -32,7 +32,7 @@ export function reaperEligible(
 
 /** Brain re-homing (BUGFIX 2026-10-25): release the stable brain port
  *  from any OTHER live session so the NEWEST glass binds it. The DSH
- *  preset's brain URL is static (9515) — without this, the agent keeps
+ *  preset's brain URL is static (8115, ADR-0134 D1) — without this, the agent keeps
  *  driving an older glass while the operator watches the new one. The
  *  evicted glass mirrors fine; its status strip honestly reports the
  *  brain down (ADR-0029 D7: the mirror never depends on the brain). */
@@ -143,7 +143,7 @@ export async function startInProcessMcp(browserPort: number, brainPort: number, 
 			if (!res.writableEnded) res.end();
 		}
 	});
-	// ALL brain ports live in ONE range (9515..9575): the stable primary is
+	// ALL brain ports live in ONE per-slot range (8k15..8k75, ADR-0134 D1): the stable primary is
 	// the singleton floor brain; additional concurrent brains scan upward.
 	// Never the debug-port neighborhood — a live floor's brains would
 	// collide with unit tests and other sessions binding +100.
@@ -182,7 +182,7 @@ const listen = (server: import('node:http').Server, port: number): Promise<numbe
 		server.listen(port, '127.0.0.1');
 	});
 
-/** The brain's live SSE URL — the ACTUAL bound port (stable 9515 in the
+/** The brain's live SSE URL — the ACTUAL bound port (stable 8115 in the
  *  common case, session-relative in the rare fallback). */
 export function mcpBrainUrl(id: string): string {
 	const e = peekEntry(id);

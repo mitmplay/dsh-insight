@@ -43,7 +43,19 @@ describe('container-base package entry (W1)', () => {
 		const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as {
 			dependencies: Record<string, string>;
 		};
-		// pinned to the current manifest (version-range dep since 0.3.0; bumped 0.3.2)
-		expect(pkg.dependencies['@deepseek-insight/container-base']).toBe('^0.3.4');
+		// the root range must cover the manifest version, or the bare specifier
+		// resolves to an OLDER published build and the probe above goes stale
+		// (2026-12-21: manifest 0.3.6, root still ^0.3.4 -> import answered 0.3.4)
+		const manifest = JSON.parse(
+			readFileSync(path.join(ROOT, 'packages/container-base/package.json'), 'utf8')
+		) as { version: string };
+		const range = pkg.dependencies['@deepseek-insight/container-base'];
+		expect(range).toMatch(/^\^\d+\.\d+\.\d+$/);
+		const [maj, min, patch] = manifest.version.split('.').map(Number);
+		const [, rMajor, rMinor, rPatch] = range.match(/^\^(\d+)\.(\d+)\.(\d+)$/) ?? [];
+		// a caret range covers the manifest only while major+minor match and
+		// the range floor is not above the manifest patch
+		expect([+rMajor, +rMinor]).toEqual([maj, min]);
+		expect(Number(rPatch)).toBeLessThanOrEqual(patch);
 	});
 });

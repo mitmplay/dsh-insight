@@ -1,6 +1,6 @@
 // DSI_SLOT (ADR-0094 D1): ONE number for the all-in-one machine.
 // A floor is three ports that usually share one slot digit (ADR-0089 D1:
-// UI 5k74/5k75, host 3k80, brain 9515 + 10000·(k-1)). Typing three numbers
+// UI 5k74/5k75, host 3k80, brain 8k15 (ADR-0134 D1)). Typing three numbers
 // that must agree is a typo waiting to happen — DSI_SLOT=k fills the three
 // defaults. Every explicit knob still wins: a shared host or a brain on
 // another machine is a LEGAL break of the slot pattern (ADR-0089 D2), so
@@ -15,7 +15,7 @@ export function slotPorts(slot) {
 		uiBuild: `5${slot}74`,
 		uiDev: `5${slot}75`,
 		host: `3${slot}80`,
-		glass: String(9515 + 10000 * (slot - 1))
+		glass: '8' + slot + '15'
 	};
 }
 
@@ -38,7 +38,7 @@ export function parseSlot(raw) {
  */
 export function resolveSlotPorts({ slot, mode, env }) {
 	const p = slot === null ? null : slotPorts(slot);
-	const defaults = p ?? { uiBuild: '5174', uiDev: '5175', host: '3180', glass: '9515' };
+	const defaults = p ?? { uiBuild: '5174', uiDev: '5175', host: '3180', glass: '8115' };
 	const ui = env.DSI_PORT ?? (mode === 'build' ? defaults.uiBuild : defaults.uiDev);
 	const host = env.DSH_PORT ?? defaults.host;
 	const glass = env.GLASS_PORT ?? defaults.glass;
@@ -59,7 +59,7 @@ export function applySlotSugar(mode, { env = process.env, log = (line) => consol
 	const slot = parseSlot(env.DSI_SLOT);
 	if (slot === null) return true;
 	if (Number.isNaN(slot)) {
-		log(`dsi: DSI_SLOT=${env.DSI_SLOT} — a floor is one digit 1–9 (the hundreds digit of its ports, ADR-0089 D1)`);
+		log(`dsi: DSI_SLOT=${env.DSI_SLOT} — a floor is one digit 1–9 (the middle digit of every one of its ports, brain included, ADR-0089 D1 as amended by ADR-0134)`);
 		return false;
 	}
 	const ports = resolveSlotPorts({ slot, mode, env });
@@ -68,4 +68,3 @@ export function applySlotSugar(mode, { env = process.env, log = (line) => consol
 	if (env.GLASS_PORT === undefined) env.GLASS_PORT = ports.glass;
 	return true;
 }
-

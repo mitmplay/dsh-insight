@@ -326,7 +326,8 @@ describe('launcher wiring — --tg / --tg=<name> in both branches (ADR-0093 D7, 
 	it('runSyncedPair starts the bot(s) only after the UI port answers AND the host lists the blueprints (ADR-0093 D7, ADR-0111 D5), passing the name', () => {
 		const pair = src.slice(src.indexOf('async function runSyncedPair'), src.indexOf('async function killOrphans'));
 		// the page wait and the blueprint check both live inside startDoorGated (pinned in dsi-cli.test.ts)
-		expect(pair).toMatch(/startDoorGated\('telegram', uiPort, \(up\) => startTelegramBot\(\{ uiPort, pageUp: up, only: opts\.telegramOnly \}\)\)/);
+		// re-aimed 2026-12-22 (ADR-0135 D2): the gate now carries the page's probe host
+	expect(pair).toMatch(/startDoorGated\('telegram', uiPort, \(up\) => startTelegramBot\(\{ uiPort, pageUp: up, only: opts\.telegramOnly \}\), \{ probeHost: uiProbeHost \}\)/);
 		expect(pair).not.toMatch(/\.then\(\(up\) => startTelegramBot\(/); // never ungated
 		expect(pair).toContain('if (opts.telegram === true)');
 	});

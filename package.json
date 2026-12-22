@@ -1,6 +1,6 @@
 {
 	"name": "@deepseek-insight/dsi",
-	"version": "0.23.2",
+	"version": "0.23.3",
 	"description": "See your multiple agents run on the floor (agent, sub-agent, etc), each conversation on the floor are updated instantly.",
 	"keywords": [
 		"Deepseek",
@@ -86,7 +86,7 @@
 	},
 	"dependencies": {
 		"@deepseek-insight/chat-bridge": "workspace:^",
-		"@deepseek-insight/container-base": "^0.3.4",
+		"@deepseek-insight/container-base": "^0.3.6",
 		"@git-diff-view/svelte": "^0.1.7",
 		"@modelcontextprotocol/sdk": "1.25.2",
 		"@playwright/mcp": "0.0.83",

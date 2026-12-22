@@ -33,7 +33,7 @@
 // if both are set.
 
 import { spawn, spawnSync } from 'node:child_process';
-import net from 'node:net';
+import { portInUse, probeHost, waitPortListening } from './lib/port-probe.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -89,7 +89,7 @@ const USAGE = [
 	'      npx @deepseek-insight/dsi@latest dsh --sync',
 	'',
 	'      DSI_SLOT=<k>  one digit for the whole floor (ADR-0094 D1): fills',
-	'              DSI_PORT=5k74/5k75, DSH_PORT=3k80, GLASS_PORT=9515+10000·(k-1).',
+	'              DSI_PORT=5k74/5k75, DSH_PORT=3k80, GLASS_PORT=8k15.',
 	'              Any port you set yourself wins — a shared host or a brain',
 	'              on another machine is a legal break of the pattern.',
 	'',
@@ -140,7 +140,7 @@ const USAGE = [
 	'  must keep running (another conversation floor), forward',
 	'  --port <n> (or DSH_PORT=<n>; the flag wins) — it goes to `dsh web`',
 	'  and DSI follows it automatically. GLASS_PORT=<n> moves the brain',
-	'  (the glass browser MCP, default 9515). A pre-set GLASS_BRAIN_URL',
+	'  (the glass browser MCP, default 8115). A pre-set GLASS_BRAIN_URL',
 	'  overrides the computed brain address byte-for-byte. On a VM floor,',
 	'  stamp GLASS_CHASSIS_URL=http://<host>:<port> (run `node bin/dsi-chassis.mjs --bind <host>`',
 	'  there) and Shift+click births the visible glass window on THAT',
@@ -151,7 +151,9 @@ const USAGE = [
 	'      dsi web [--port <n> | --dsh-url <url>] [--token <token>] [--dev] [--tg[=<name>]] [--wa[=<name>]]',
 	'                   attach the DSI Face to an existing DSH host over HTTP',
 	'                   (in-memory token; never touches ~/.dsh; DSI_PORT default',
-	'                   5174 / 5175 with --dev, HOST default 127.0.0.1)',
+	'                   5174 / 5175 with --dev, HOST default 127.0.0.1 — the root',
+	'                   script pnpm dsi sets HOST=0.0.0.0 (LAN-reachable);',
+	'                   HOST=127.0.0.1 pnpm dsi … restores loopback)',
 	'      dsi dsh --blueprints [--zai] [--ov]',
 	'                   one-shot Brain provisioning on the DSH machine: installs',
 	'                   bot blueprints, sealed skills, and optional --zai/--ov',
@@ -346,14 +348,17 @@ if (command === 'dsh') {
 		// vite process never dies and the sweep is SKIPPED. Pair/build floors,
 		// a missing verb, or an unreachable route take the sweep below.
 		const sweepAndReserve = async () => {
-			await killOrphans();
+			// ADR-0135 D2/D4: the bounce frees the floor's own ports — the page
+			// where HOST serves it, the host port (3180 in floorPortSet) on loopback.
+			const bounceProbeHost = (port) => floorProbeHost(port, 3180, probeHost(process.env.HOST));
+			await killOrphans({ probeHostFor: bounceProbeHost });
 			// The pkill sweep cannot see every floor shape (RCA 2026-09-27: the
 			// npx shims — 'npm exec @deepseek-ai/dsh…' and '.bin/dsh web' — are
 			// invisible to pkill -f on macOS, so the dsh host survived holding
 			// 3080 and preflightPort exited 64, killing the detached chain
 			// silently). The bounce chain owns the DSI ports by contract, so
 			// free them by listener, not by name.
-			await freeFloorPorts(floorPortSet());
+			await freeFloorPorts(floorPortSet(), bounceProbeHost);
 			// Restore the SAME UI mode the floor was serving. The bounce's
 			// boolean signal normalizes to 'pair'/'build' inside runSyncedPair;
 			// 3.5 teaches the bounce the full enum via DSI_DEV_MODE.
@@ -389,7 +394,7 @@ if (command === 'dsh') {
 			await sweepAndReserve();
 		}
 	} else if (flag === '--sync-kills') {
-		await killOrphans({ takeover: true }); // the explicit kill verb consents to freeing the floor ports
+		await killOrphans({ takeover: true, probeHostFor: (port) => floorProbeHost(port, 3180, probeHost(process.env.HOST)) }); // the explicit kill verb consents to freeing the floor ports
 		process.exit(0);
 	} else if (flag === '--blueprints') {
 		// ADR-0119 D3: one-shot Brain provisioning on the DSH machine — installs
@@ -435,7 +440,7 @@ if (command === 'dsh') {
 /** The Stamped Floor (ADR 2026-11-05, D1): every floor announces its own
  *  addresses into the env it gives its children — the UI base (the Floor
  *  Seam D1a seam, finally with a writer) and the brain URL (the preset's
- *  !!js expression reads GLASS_BRAIN_URL with a 9515 bare-boot fallback).
+ *  !!js expression reads GLASS_BRAIN_URL with a 8115 bare-boot fallback).
  *  The launcher is the only party that knows both ports at spawn time.
  *  D2 (ADR 2026-11-08): an operator pre-set GLASS_BRAIN_URL passes through
  *  byte-for-byte — no validation, no trim; the computed URL is only the
@@ -448,7 +453,7 @@ if (command === 'dsh') {
 function stampedFloorEnv(uiPort) {
 	const env = {
 		DSI_UI: 'http://127.0.0.1:' + uiPort,
-		GLASS_BRAIN_URL: process.env.GLASS_BRAIN_URL ?? 'http://127.0.0.1:' + (process.env.GLASS_PORT ?? 9515) + '/sse'
+		GLASS_BRAIN_URL: process.env.GLASS_BRAIN_URL ?? 'http://127.0.0.1:' + (process.env.GLASS_PORT ?? 8115) + '/sse'
 	};
 	// Unset means NOTHING is stamped (D5): byte-for-byte today's env shape.
 	if (process.env.GLASS_CHASSIS_URL !== undefined) {
@@ -457,31 +462,9 @@ function stampedFloorEnv(uiPort) {
 	return env;
 }
 
-/** True when something is already listening on 127.0.0.1:port. Probed with
- *  Node's own net stack — no lsof/ss/netstat needed, so it behaves the same
- *  on macOS and Linux. Returns false on any other probe error (the host's
- *  own boot error is the honest reporter in that case). */
-function portInUse(port) {
-	return new Promise((resolve) => {
-		const probe = net.createServer();
-		probe.once('error', (error) => resolve(error.code === 'EADDRINUSE'));
-		probe.once('listening', () => probe.close(() => resolve(false)));
-		probe.listen(port, '127.0.0.1');
-	});
-}
-
-/** Poll until something LISTENS on 127.0.0.1:port — the same net probe as
- *  portInUse, inverted. The browser-open gate (bug 2026-10-17): the page
- *  used to open on a fixed 2s timer, landing on a host that had not bound
- *  yet (boot variance, or a first-run pin still downloading). Returns
- *  false on budget exhaustion; the caller opens anyway, best-effort. */
-async function waitPortListening(port, budgetMs) {
-	for (let waited = 0; waited < budgetMs; waited += 500) {
-		if (await portInUse(port)) return true;
-		await new Promise((resolve) => setTimeout(resolve, 500));
-	}
-	return portInUse(port);
-}
+// The port probe (ADR-0135 D6) lives in ./lib/port-probe.mjs: probeHost, the
+// connect probe and the one shared wait per host:port. The launcher asks the
+// page there and owns no socket probe of its own.
 
 /** The dsh host hard-fails on a busy 3080 with a long Cordis stack; catch
  *  it before the pair spawns. First sweep the TRUE orphans (by pid, under a
@@ -491,12 +474,12 @@ async function waitPortListening(port, budgetMs) {
  *  bounce chain and the --sync-kills verb only. Until that amendment this
  *  preflight reached the takeover through killOrphans and SIGTERMed
  *  whatever listened on 3080/5174/5175, a live foreign floor included. */
-async function preflightPort(port, label, hint = undefined) {
-	if (!(await portInUse(port))) return;
+async function preflightPort(port, label, hint = undefined, host = '127.0.0.1') {
+	if (!(await portInUse(host, port))) return;
 	console.log(`dsi dsh: port ${port} (${label}) is busy — sweeping orphaned dsh/dsi processes`);
-	await killOrphans();
+	await killOrphans({ probeHostFor: () => host });
 	for (let waited = 0; waited < 5000; waited += 250) {
-		if (!(await portInUse(port))) {
+		if (!(await portInUse(host, port))) {
 			console.log(`dsi dsh: port ${port} is free — continuing`);
 			return;
 		}
@@ -532,8 +515,11 @@ function openBrowser(url, delayMs = 2000) {
  *  serving. `local-chat` is reported and never gates. */
 let doorRefused = false;
 function startDoorGated(door, uiPort, start, gateOpts = {}) {
-	const { dshBase, failFastOnAuth = false, prefix = 'dsi dsh' } = gateOpts;
-	void waitPortListening(Number(uiPort), 60_000).then(async (up) => {
+	// ADR-0135 D2: the page is asked on the address it was told to serve —
+	// probeHost(HOST), passed by every caller; loopback is the npx/no-HOST
+	// shape, which binds 127.0.0.1.
+	const { dshBase, failFastOnAuth = false, prefix = 'dsi dsh', probeHost: probeAddress = '127.0.0.1' } = gateOpts;
+	void waitPortListening(probeAddress, Number(uiPort), 60_000).then(async (up) => {
 		const verdict = await waitForBlueprints(uiPort, { failFastOnAuth });
 		if (!verdict.ok) {
 			doorRefused = true;
@@ -601,6 +587,11 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 	// passes 5175 explicitly), giving the two-port dev shape. in-process is
 	// also a vite floor: same 5175.
 	const uiPort = process.env.DSI_PORT ?? (mode === 'build' ? '5174' : '5175');
+	// ADR-0135 D2: the probe address for the page — derived ONCE from the same
+	// HOST startDsiDevServer/startDsiServer hand the child (pnpm dsi sets
+	// HOST=0.0.0.0; a wildcard is knocked on loopback). The host port is always
+	// probed on 127.0.0.1 (D5): the launcher forwards --port, never a bind address.
+	const uiProbeHost = probeHost(process.env.HOST);
 	// The host half takes --port <n> when forwarded (a 3080 held by a
 	// dsh web this CLI does not own — e.g. another live conversation
 	// floor — is exactly the case the preflight must not kill). The
@@ -636,10 +627,10 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 		: extraArgs;
 	const dshBase = hostPort === 3180 ? undefined : `http://127.0.0.1:${hostPort}`;
 	if (inProcess) {
-		await preflightPort(uiPort, 'DSI page');
+		await preflightPort(uiPort, 'DSI page', undefined, uiProbeHost);
 	} else {
-		await preflightPort(hostPort, 'dsh host');
-		await preflightPort(uiPort, 'DSI page');
+		await preflightPort(hostPort, 'dsh host', undefined, '127.0.0.1');
+		await preflightPort(uiPort, 'DSI page', undefined, uiProbeHost);
 	}
 	// ADR-0121 D2: self-identify DSI version and target addresses on startup.
 	console.log(`dsi dsh v${dsiVersion()}: serving http://localhost:${uiPort} → DSH host http://127.0.0.1:${hostPort} (mode: ${mode})`);
@@ -659,19 +650,19 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 	// than — a first-run pin still downloading worst of all. Budget: 30s for a
 	// cached pin, 5 minutes while a new pin downloads. On exhaustion it still
 	// opens (best-effort, the old behavior) and says so.
-	void waitPortListening(hostPort, firstRun ? 300000 : 30000).then((up) => {
+	void waitPortListening('127.0.0.1', hostPort, firstRun ? 300000 : 30000).then((up) => {
 		if (!up) console.log(`dsi dsh: host port ${hostPort} not listening after the wait — opening the page anyway; refresh once the host prints its URL`);
 		openBrowser(`http://localhost:${uiPort}/`, 0);
 	});
 	// ADR-0093 D7 (--tg): the bot dials the page, so it starts only after the
 	// page answers — the stamp names this floor (5174 build / 5175 dev → slot 1).
 	if (opts.telegram === true) {
-		startDoorGated('telegram', uiPort, (up) => startTelegramBot({ uiPort, pageUp: up, only: opts.telegramOnly }));
+		startDoorGated('telegram', uiPort, (up) => startTelegramBot({ uiPort, pageUp: up, only: opts.telegramOnly }), { probeHost: uiProbeHost });
 	}
 	// ADR-0107 D2/D3: the WhatsApp face follows the page the same way — after
 	// the Telegram door, so a pairing QR is the last thing printed.
 	if (opts.whatsapp === true) {
-		startDoorGated('whatsapp', uiPort, (up) => startWhatsAppBots({ uiPort, pageUp: up, only: opts.whatsappOnly }));
+		startDoorGated('whatsapp', uiPort, (up) => startWhatsAppBots({ uiPort, pageUp: up, only: opts.whatsappOnly }), { probeHost: uiProbeHost });
 	}
 	// ADR-0082 D1 (The Loud Floor): every child exit SPEAKS — role, pid,
 	// exit code or signal — before the sibling dies; our own signal forward
@@ -689,8 +680,10 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
  *  is named, so the parent check above says nothing about it. Only the
  *  --sync-kills verb asks for the takeover; the bounce chain calls
  *  freeFloorPorts itself.
- *  @param {{ takeover?: boolean }} [opts] */
-async function killOrphans({ takeover = false } = {}) {
+ *  probeHostFor (ADR-0135 D2/D4): where the takeover's free-wait knocks for
+ *  a floor port — the page on probeHost(HOST), the host port on loopback.
+ *  @param {{ takeover?: boolean, probeHostFor?: (port: number) => string }} [opts] */
+async function killOrphans({ takeover = false, probeHostFor = () => '127.0.0.1' } = {}) {
 	// Test-floor isolation (Port Ledger 34xx/51xx): a scratch floor's bounce
 	// must never pkill the production floor's shapes.
 	if (process.env.DSI_SKIP_ORPHAN_SWEEP === '1') {
@@ -713,7 +706,15 @@ async function killOrphans({ takeover = false } = {}) {
 		: 'dsi dsh: orphan sweep done — nothing to sweep');
 	if (!takeover) return;
 	// Port holders, by consent only (a survivor still exits 64, named).
-	await freeFloorPorts(floorPortSet());
+	await freeFloorPorts(floorPortSet(), probeHostFor);
+}
+
+/** ADR-0135 D2/D4: where the takeover's "is it free?" knocks for a floor
+ *  port — the page on the address HOST serves it, the dsh host port always
+ *  on loopback (the launcher forwards --port, never a bind address, D5).
+ *  @param {number} port @param {number} hostPort @param {string} uiProbeHost */
+function floorProbeHost(port, hostPort, uiProbeHost) {
+	return Number(port) === Number(hostPort) ? '127.0.0.1' : uiProbeHost;
 }
 
 /** The DSI ports the bounce owns. DSI_FLOOR_PORTS overrides for isolated
@@ -750,13 +751,13 @@ function listeningPids(port) {
  *  budget exits 64 naming the port and the holder. Only the bounce uses
  *  this — the click is the consent (ADR D1); a manual --sync preflight
  *  still REFUSES a busy port it does not own. */
-async function freeFloorPorts(ports) {
+async function freeFloorPorts(ports, probeHostFor = () => '127.0.0.1') {
 	const result = await takeoverFloorPorts(ports, {
 		listListeners: listeningPids,
 		terminate: (pid) => {
 			try { process.kill(pid, 'SIGTERM'); } catch { /* already gone — the wait decides */ }
 		},
-		portFree: (port) => portInUse(port).then((busy) => !busy),
+		portFree: (port) => portInUse(probeHostFor(port), port).then((busy) => !busy),
 		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 		now: () => Date.now(),
 		log: (line) => console.log(line)
@@ -954,7 +955,8 @@ if (command === 'web') {
 		}
 		const uiPort = process.env.DSI_PORT ?? (withDev ? '5175' : '5174');
 		const host = process.env.HOST ?? '127.0.0.1';
-		await preflightPort(uiPort, 'DSI page', 'use DSI_SLOT=2 or DSI_PORT=<n> to run beside another floor');
+		const uiProbeHost = probeHost(process.env.HOST); // ADR-0135 D2: ask the page where it serves
+		await preflightPort(uiPort, 'DSI page', 'use DSI_SLOT=2 or DSI_PORT=<n> to run beside another floor', uiProbeHost);
 		if (tg.flag) ensureTelegramBot();
 		if (wa.flag) ensureWhatsAppBot();
 		ensureDsiConfig();
@@ -964,9 +966,9 @@ if (command === 'web') {
 		const serverOpts = { authToken: target.authToken, hostOwnership: 'attached' };
 		const child = withDev ? startDsiDevServer(uiPort, target.baseUrl, 'pair', [], serverOpts) : startDsiServer(uiPort, target.baseUrl, serverOpts);
 		// ADR-0093 D7 (--tg) / ADR-0119 D5: gated door follows the page, failing fast on HTTP 401.
-		if (tg.flag) startDoorGated('telegram', uiPort, (up) => startTelegramBot({ uiPort, pageUp: up, only: tg.only }), { dshBase: target.baseUrl, failFastOnAuth: true, prefix: 'dsi web' });
+		if (tg.flag) startDoorGated('telegram', uiPort, (up) => startTelegramBot({ uiPort, pageUp: up, only: tg.only }), { dshBase: target.baseUrl, failFastOnAuth: true, prefix: 'dsi web', probeHost: uiProbeHost });
 		// ADR-0107 D2/D3 / ADR-0119 D5: WhatsApp face follows the page the same way.
-		if (wa.flag) startDoorGated('whatsapp', uiPort, (up) => startWhatsAppBots({ uiPort, pageUp: up, only: wa.only }), { dshBase: target.baseUrl, failFastOnAuth: true, prefix: 'dsi web' });
+		if (wa.flag) startDoorGated('whatsapp', uiPort, (up) => startWhatsAppBots({ uiPort, pageUp: up, only: wa.only }), { dshBase: target.baseUrl, failFastOnAuth: true, prefix: 'dsi web', probeHost: uiProbeHost });
 		// Same browser-follows-the-UI contract as the pair (runSyncedPair): open
 		// the default browser at localhost when bound to loopback (ADR-0121 D3).
 		openBrowser(browserOpenUrl(host, uiPort));

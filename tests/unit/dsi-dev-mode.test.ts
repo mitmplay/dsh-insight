@@ -131,7 +131,8 @@ describe('dsi.mjs source contract (wiring pins)', () => {
 
   it('in-process skips the 3080 preflight (host port not this CLI\'s business)', () => {
     expect(src.includes("if (inProcess) {")).toBe(true);
-    expect(src.includes("await preflightPort(uiPort, 'DSI page')")).toBe(true);
+    // re-aimed 2026-12-22 (ADR-0135 D2): the preflight now names the page's probe host
+    expect(src.includes("await preflightPort(uiPort, 'DSI page', undefined, uiProbeHost)")).toBe(true);
   });
 
   it('dev server env carries devModeEnv(mode) with the playwrightMcp opt', () => {

@@ -220,7 +220,7 @@
 - insert:
   # ── The Glass Browser (ADR-0029 W3): the agent's browser hands ───────────
   # MCP client against DSI's in-process glass-browser brain (stable listener
-  # :9515; the brain lives while a browser panel is open — the client's
+  # :8115; the brain lives while a browser panel is open — the client's
   # reconnect policy covers the down windows). Tools surface as
   # mcp__glass-browser__browser_* (navigate, click, snapshot, …).
   - id: preset-app-dev-glass-browser-mcp
@@ -230,6 +230,6 @@
       serverName: glass-browser
       # The Stamped Floor (ADR 2026-11-05 D2; renamed 2026-11-08): the floor
       # stamps its own brain URL into GLASS_BRAIN_URL at spawn; a bare
-      # `dsh web` boot (no stamp) keeps the historical 9515. Same !!js-env
+      # `dsh web` boot (no stamp) keeps 8115, ADR-0134 D2. Same !!js-env
       # idiom as dsh-sdk-minimal.
-      url: !!js process.env.GLASS_BRAIN_URL ?? 'http://127.0.0.1:9515/sse'
+      url: !!js process.env.GLASS_BRAIN_URL ?? 'http://127.0.0.1:8115/sse'
