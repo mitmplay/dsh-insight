@@ -9,8 +9,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import path from 'node:path';
+import { harnessJoin } from '@deepseek-insight/chat-bridge/home.js';
 
 import { dshWebVersion } from './host-launch.mjs';
 
@@ -39,9 +38,8 @@ export const OV_PLUGIN = '@openviking/dsh-memory-plugin';
  *  missing pnpm — dsh exits 127 for it) propagates. */
 export function runOvPlugin() {
 	const profile = process.env.DSH_PROFILE ?? 'web';
-	const manifestPath = path.join(
-		homedir(), '.dsh', 'profiles', profile, 'package.json'
-	);
+	// ADR-0141 D2 — the profile manifest lives under the slot's ~/.dsh-k.
+	const manifestPath = harnessJoin('profiles', profile, 'package.json');
 	if (existsSync(manifestPath)) {
 		try {
 			const manifest = /** @type {unknown} */ (JSON.parse(readFileSync(manifestPath, 'utf-8')));

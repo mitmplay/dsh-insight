@@ -57,16 +57,16 @@ DSI has three commands — one for running everything on one computer, one for c
 
 | Command / Flag | What it does |
 |---|---|
-| `dsh --sync` | **All-in-one (same machine):** starts both the Harness engine (`dsh web`) and the DSI web desk together, keeps the login token synced automatically, and installs the bot blueprints. One Ctrl-C stops both |
+| `dsh --sync` | **All-in-one (same machine):** starts both the Harness engine (`dsh web`) and the DSI web desk together, keeps the login token synced automatically, and installs the bot blueprints. One Ctrl-C stops both — the teardown signals the Harness's **whole process chain** (the `npx` layer a first run adds, included), then verifies the host port is free before exiting; anything left over is one loud line naming its pid |
 | `web` | **Web desk only (connect to a running Harness):** starts DSI (plus optional `--tg`/`--wa`) and connects over HTTP to a Harness already running in another window or inside a VM. Never edits `~/.dsh` or overwrites another floor's saved login token |
-| `dsh --blueprints [--zai] [--ov]` | **One-time Harness prep (on a standalone or VM Harness machine):** installs the sealed bot blueprints (and optional `--zai` / `--ov`) into `~/.dsh` and exits — starts no web server and downloads no browser |
+| `dsh --blueprints [--zai] [--ov]` | **One-time Harness prep (on a standalone or VM Harness machine):** installs the sealed bot blueprints (and optional `--zai` / `--ov`) into `~/.dsh` — or into the slot's `~/.dsh-k` when `DSI_SLOT=k` is set, exactly like `--sync` — and exits; starts no web server and downloads no browser |
 | `--port <n>` | Picks the Harness port on `127.0.0.1` — moves the spawned Harness on `dsh --sync`, or tells `web` which port to connect to |
 | `--dsh-url <url>` | On `web`, connects to any Harness URL (e.g. `http://127.0.0.1:3080/?token=<TOK>` or `http://host.internal:3180/?token=<TOK>`). If `?token=` is in the URL, DSI extracts it automatically |
 | `--token <token>` | Passes the Harness launch token. On `web`, keeps it in memory for this run only (never overwrites `~/.dsi/settings.yaml`). On `dsh --token`, saves it into `~/.dsi/settings.yaml` |
 | `--zai` | **Optional (on the Harness machine: `dsh --sync` or `dsh --blueprints`).** Adds the GLM (Z.AI) provider to `~/.dsh`. Refused on `dsi web` so an attached desk never accidentally edits the wrong machine's `~/.dsh`. **No GLM account? Leave it off** |
 | `--tg[=<name>]` | **Optional (one-time setup).** Installs `@deepseek-insight/telegram-bot` (matching this DSI release) and starts your declared Telegram bots once the desk is up — or just `<name>` |
 | `--wa[=<name>]` | **Optional (one-time QR scan).** Installs `@deepseek-insight/whatsapp-bot` (matching this DSI release) and starts your declared WhatsApp bots once the desk is up — or just `<name>`. Unpaired bots open the live `/pair?bot=<name>` QR screen (or print a copy-paste URL on SSH/OrbStack VMs) |
-| `DSI_SLOT=2` *(env)* | Adds a second floor on the same machine with one digit — picks non-colliding ports for the web desk, Harness, Glass helper, and bots automatically |
+| `DSI_SLOT=2` *(env)* | Adds a second floor on the same machine with one digit — picks non-colliding ports for the web desk, Harness, Glass helper, and bots automatically, and gives the floor its own homes (`~/.dsi-2`, `~/.dsh-2`). **One Vite dev floor per checkout** (both `dsh --sync` and `web`): a `--dev` boot is refused, exit 64 naming the holder, when another `--dev` floor already runs from the same folder; a built floor (`dsh --sync` without `--dev`) is always admitted beside it (ADR-0141 D4) |
 
 </details>
 
@@ -295,11 +295,13 @@ On one machine, the middle digit *k* of every port is the floor number — and, 
 
 | Floor | DSH Harness | DSI Web desk (build / dev) | Glass helper | Home |
 |---|---|---|---|---|
-| **DSI-1** *(default)* | `3180` | `5174` / `5175` | `8115` | `~/.dsi` |
-| **DSI-2** (`DSI_SLOT=2`) | `3280` | `5274` / `5275` | `8215` | `~/.dsi-2` |
-| **DSI-3** (`DSI_SLOT=3`) | `3380` | `5374` / `5375` | `8315` | `~/.dsi-3` |
+| **DSI-1** *(default)* | `3180` | `5174` / `5175` | `8115` | `~/.dsi` · Harness `~/.dsh` |
+| **DSI-2** (`DSI_SLOT=2`) | `3280` | `5274` / `5275` | `8215` | `~/.dsi-2` · Harness `~/.dsh-2` |
+| **DSI-3** (`DSI_SLOT=3`) | `3380` | `5374` / `5375` | `8315` | `~/.dsi-3` · Harness `~/.dsh-3` |
 
 A new floor's home starts **empty** — nothing migrates: its first `--wa` pairs fresh (`dsi: floor 2 has its own home ~/.dsi-2 — empty on first run`), and the heavy read-only assets (`models/`, `bundles/`) are looked up in `~/.dsi-k` first and fall back to the shared `~/.dsi`.
+
+The **Harness** follows the digit too (ADR-0141): floor *k* keeps its sessions, profile, plugins and keys under `~/.dsh-k` (`DSH_HOME`, set by the slot sugar; a typed value wins), so two floors never list one conversation store. That home is a **greenfield boot** — no key is copied from `~/.dsh`: supply one with `ZAI_API_KEY=…`, a `.env` in `~/.dsh-k`, or the settings page (`dsi: floor 2 has its own harness home ~/.dsh-2 — greenfield boot, nothing copied`). A built floor also needs `build/` in the checkout (`pnpm build first`, exit 64 when missing); `--dev` on slot ≥ 2 is admitted only while no other `--dev` floor holds that checkout — in practice when slot 1 there runs the built page.
 
 *(Long form of `DSI_SLOT=2` if you ever want to override individual ports: `DSI_PORT=5274 DSH_PORT=3280 GLASS_PORT=8215 npx -y @deepseek-insight/dsi@latest dsh --sync --zai` — use `DSI_PORT=5275` for `--dev`.)*
 
@@ -316,6 +318,8 @@ DSI_SLOT=3 DSH_PORT=3180 npx -y @deepseek-insight/dsi@latest web --wa   # desk 3
 ```
 
 Each desk reads the shared Harness's login token, talks to `:3180` over HTTP without touching `~/.dsh`, never restarts DSI-1, and — a desk on slot *k* reads its own `~/.dsi-k` (ADR-0136): its bots, pairings and logs are that floor's alone. The Harness holds **one door per floor** (ADR-0137 The Multi-Door): `--tg`/`--wa` or `dsi dsh --blueprints` on the Harness machine writes a row for every `~/.dsi-k` it finds, so a session on desk *k* reaches floor *k*'s bots by default and `--slot j` names another floor on purpose (ADR-0138 The Face Picker). **The real Chrome is carried by floor 1's door only (ADR-0137 D3)** — `dsi-k` doors serve the bots, and `browse` on them answers with the door that carries Chrome. *(A session on desk *k* manages floor *k*'s bots by default; to name another floor on purpose, pass `slot: 2` / `--slot 2`.)*
+
+A slot-*k* `web` desk does not take the slot's `~/.dsh-k`: the Harness it attaches to is not its own, so the digit fills only its ports and `~/.dsi-k` — its disk-side reads the `DSH_HOME` it is handed (default `~/.dsh`), and the startup line names that home (ADR-0141 D1, verb-scoped).
 
 ### Setup 4: DSH in an OrbStack VM, DSI and WhatsApp on your Mac
 
@@ -418,6 +422,7 @@ A floor started through `dsi` automatically passes its own addresses (`DSI_UI`, 
 |---|---|---|
 | `DSI_SLOT` | `1` *(range `1–9`)* | One digit that shifts the whole floor's ports (`5k74/5k75`, `3k80`, `8k15`) **and its home** (`~/.dsi-k`). Any explicit variable below always wins |
 | `DSI_HOME` | `~/.dsi` *(bare)* / `~/.dsi-k` | The floor's home: settings.yaml, `dsitoken`, pairings, chat maps, logs, sqlite. Set by the slot sugar and stamped into every child; a typed value wins (ADR-0136) |
+| `DSH_HOME` | `~/.dsh` *(bare)* / `~/.dsh-k` | The floor's **harness home** — sessions, profile, plugins, keys. Set by the slot sugar and stamped into the Harness child; typed wins. Every DSI-side `~/.dsh` path reads it through the one resolver (ADR-0141 D1/D2) |
 | `DSI_PORT` | `5174` *(build)* / `5175` *(`--dev`)* | Port for the DSI web desk. `--tg` and `--wa` bots follow this port automatically |
 | `DSH_PORT` | `3180` | Loopback Harness port (`127.0.0.1:<n>`). Moves the spawned Harness on `dsh --sync`, or sets the target port on `dsi web` (CLI `--port` wins) |
 | `DSH_BASE_URL` | *(from `DSH_PORT`)* | Full `http://` or `https://` URL for a Harness on another host (e.g. `http://host.internal:3180`). Beats `DSH_PORT` and `DSI_SLOT`; CLI `--dsh-url` wins |

@@ -162,9 +162,11 @@ describe('dsi.mjs source contract (wiring pins)', () => {
     const teardownSrc = readFileSync('bin/lib/floor-teardown.mjs', 'utf8');
     expect(teardownSrc.includes('host?.kill?.(signal)')).toBe(true);
     expect(teardownSrc.includes('ui?.kill?.(signal)')).toBe(true);
-    // ADR-0111 D5: the exit seam carries the refused-door exit code (70); the
-    // wiring call itself is unchanged in shape.
-    expect(src.includes('wireFloorTeardown({ host, ui, exitProcess: (code) => process.exit(doorRefused ? 70 : code) })')).toBe(true);
+		// ADR-0111 D5: the exit seam carries the refused-door exit code (70). Wave 6.2
+		// (ADR-0082 D3) added the chain edges as a fourth property — `host ? {...}`
+		// keeps a null host (in-process) out of the walk.
+		expect(src.includes('exitProcess: (code) => process.exit(doorRefused ? 70 : code),')).toBe(true);
+		expect(src.includes('chain: host ? {')).toBe(true);
   });
 
   it('usage documents --dev in-process', () => {

@@ -45,7 +45,7 @@
             config:
               includeDefaultRoots: false
               customSkillDirs:
-                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:os').homedir(), '.dsi', 'skills', 'bot-ops')
+                - !!js process.getBuiltinModule('node:path').join(process.env.DSI_HOME ?? process.getBuiltinModule('node:os').homedir(), '.dsi', 'skills', 'bot-ops')
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
             config:
@@ -60,7 +60,7 @@
             config:
               me: whezagl-bot
               myUsername: whezagl_bot
-              dsiHome: !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:os').homedir(), '.dsi')
+              dsiHome: !!js process.getBuiltinModule('node:path').join(process.env.DSI_HOME ?? process.getBuiltinModule('node:os').homedir(), '.dsi')
               peers:
                 - name: relaywizard-bot
                   username: Relaywizard_bot
@@ -117,7 +117,7 @@
             config:
               includeDefaultRoots: false
               customSkillDirs:
-                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:os').homedir(), '.dsi', 'skills', 'bot-coder')
+                - !!js process.getBuiltinModule('node:path').join(process.env.DSI_HOME ?? process.getBuiltinModule('node:os').homedir(), '.dsi', 'skills', 'bot-coder')
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
             config:
@@ -176,7 +176,7 @@
             config:
               includeDefaultRoots: false
               customSkillDirs:
-                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:os').homedir(), '.dsi', 'skills', 'bot-std')
+                - !!js process.getBuiltinModule('node:path').join(process.env.DSI_HOME ?? process.getBuiltinModule('node:os').homedir(), '.dsi', 'skills', 'bot-std')
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
             config:

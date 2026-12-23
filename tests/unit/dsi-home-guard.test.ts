@@ -62,9 +62,12 @@ const HOMEDIR_DEFAULT_ALLOW = new Set(['packages/chat-bridge/src/home.ts']);
  *  - `bin/dsi.mjs`, `bin/lib/slot-sugar.mjs`, `src/lib/server/mcp/dsi-face-server.ts`,
  *    `packages/chat-bridge/src/floor-plan.ts`: `~/.dsi` appears only inside operator-facing
  *    strings (usage text, tool descriptions, `info()` lines, a `mountedFrom` label). Not builders.
- *  - `template/bot-presets/cordis.patch.yml`: four `!!js` expressions that DO build the home —
- *    a REAL stray, recorded as a follow-up in ADR-0139's wave note (Brain-side skill shelf);
- *    allowed here so the guard is honest about what it sees rather than red on a known, filed gap.
+ *  - `template/bot-presets/cordis.patch.yml`: since ADR-0141 D6 its four `!!js` expressions read
+ *    `process.env.DSI_HOME ?? join(homedir(), '.dsi', …)` — the same LAST-fallback-after-DSI_HOME
+ *    class as `scripts/init-config.mjs`, so the ADR-0139 REAL-stray follow-up is closed. It stays
+ *    allowed because the matcher still sees the fallback spelling plus three `description:` prose
+ *    strings that say `~/.dsi/skills/…` (observed 2026-12-23: 7 hits on removal — Task 2.6 of
+ *    ADR-0141 expected 0; filed as a spec deviation for the planner).
  */
 const ALLOW = new Set([
 	'src/lib/server/settings-home.ts',
@@ -75,7 +78,7 @@ const ALLOW = new Set([
 	'bin/lib/slot-sugar.mjs',
 	'src/lib/server/mcp/dsi-face-server.ts',
 	'packages/chat-bridge/src/floor-plan.ts',
-	'template/bot-presets/cordis.patch.yml' // REAL stray — follow-up, see ADR-0139 wave note
+	'template/bot-presets/cordis.patch.yml' // DSI_HOME ?? homedir() fallback in !!js (ADR-0141 D6) + prose descriptions — see header
 ]);
 
 function* walk(dir: string): Generator<string> {

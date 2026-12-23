@@ -14,7 +14,6 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { isValidTagWord } from '$lib/server/prompts/tags.js';
@@ -66,6 +65,7 @@ import {
 	type SidebarPlacement
 } from '$lib/config';
 
+import { harnessJoin } from '@deepseek-insight/chat-bridge/home.js';
 import { dsiHome, settingsHomeDir } from './settings-home.js';
 
 /** `~/.dsi/settings.yaml` — DSI's config home (DSH naming parity). */
@@ -271,7 +271,11 @@ export interface DshSessionsRootConfig {
 	sessionsRoot: string;
 }
 
-export const DEFAULT_DSH_SESSIONS_ROOT = join(homedir(), '.dsh', 'sessions');
+// ADR-0141 D2: the harness sessions root follows DSH_HOME — per call, never a
+// module constant frozen at import (ADR-0140 D3).
+export function defaultDshSessionsRoot(): string {
+	return harnessJoin('sessions');
+}
 
 /**
  * Read the harness sessions root (The Session Full Path, ADR D3):
@@ -287,7 +291,7 @@ export function readDshSessionsRootConfig(configPath?: string): DshSessionsRootC
 	const section = isConfigRecord(rec) ? rec : {};
 	const value = section.sessionsRoot;
 	if (typeof value === 'string' && value.length > 0) return { sessionsRoot: value };
-	return { sessionsRoot: DEFAULT_DSH_SESSIONS_ROOT };
+	return { sessionsRoot: defaultDshSessionsRoot() };
 }
 
 // ── server (ring buffer) ────────────────────────────────────────────────────

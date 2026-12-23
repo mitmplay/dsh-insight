@@ -50,15 +50,15 @@ import { addZaiProvider as addZaiPatch, zaiPatchPath } from './lib/zai-patch.mjs
 // operator's OWN desk session answers /dsi-telegram and /dsi-whatsapp.
 import { addFaceDoorRows, planFaceDoor, slotsPresent } from './lib/face-door-patch.mjs';
 // ADR-0136 D2/D4: the one resolver of the floor's home — stamped into every child beside DSI_UI.
-import { dsiHome } from '@deepseek-insight/chat-bridge/home.js';
+import { dsiHome, harnessHome } from '@deepseek-insight/chat-bridge/home.js';
 import { ensureGlassBrowser } from './lib/glass-browser-bootstrap.mjs';
-import { acquireFloorLock, releaseFloorLock } from './lib/floor-lock.mjs';
+import { acquireFloorLock, decideDevAdmission, findLiveDevHolder, lockPathForSlot, releaseFloorLock } from './lib/floor-lock.mjs';
 import { wireFloorTeardown } from './lib/floor-teardown.mjs';
-import { sweepOrphans } from './lib/floor-sweep.mjs';
+import { parseProcs, sweepOrphans } from './lib/floor-sweep.mjs';
 import { ensureTelegramBot, startTelegramBot, parseTg } from './lib/telegram-door.mjs';
 // ADR-0107: the WhatsApp face of the same door — --wa[=<name>].
 import { ensureWhatsAppBot, startWhatsAppBots, parseWa } from './lib/whatsapp-door.mjs';
-import { applySlotSugar } from './lib/slot-sugar.mjs';
+import { applySlotHomes, applySlotSugar, parseSlot, slotPorts } from './lib/slot-sugar.mjs';
 import { isDevFloorAlive, devFloorPid, floorCommand, readFloorEnv } from './lib/dev-floor-procs.mjs';
 import { dsiConfigPath, dsiTemplatePath, ensureDsiConfig, ensureDsiToken, setDshAuthToken } from './lib/dsi-config.mjs';
 import { runOvPlugin } from './lib/ov-plugin.mjs';
@@ -222,6 +222,15 @@ const ORPHAN_PATTERNS = [
 
 if (command === 'dsh') {
 	const flag = process.argv[3];
+	// ADR-0141 D1/D2 (live gate 2026-12-23, FAIL-1): the homes from the slot come
+	// FIRST — before any writer of ~/.dsh (--zai, --ov, the Face-door rows, the
+	// blueprints), any sweep and any port set. Until this line the --sync branch
+	// ran addZaiProvider/runOvPlugin above the sugar and read floor 1's profile
+	// under DSI_SLOT=2. Mode-independent (the ports are the second half, applied
+	// where each verb knows its mode); an inherited home naming another floor is
+	// refused here, once, for every dsh verb. `web` is not this command: it
+	// attaches, and sugars itself with harnessHomeFromSlot: false (Wave 5.2).
+	if (!applySlotHomes()) process.exit(64);
 	if (flag === '--token') {
 		const token = process.argv[4];
 		if (token === undefined || token === '') {
@@ -347,6 +356,10 @@ if (command === 'dsh') {
 		// records the mode records the inspector flags — re-forward them so
 		// the bounce boot comes back debuggable when it left that way.
 		const bounceExecArgv = parseInspectArgsFromEnv(floorEnvDump);
+		// ADR-0141 D1: the bounce re-serves THIS slot, so its ports come from the
+		// digit BEFORE the sweep reads them — floorPortSet() below is slot-aware,
+		// and a DSI_SLOT=2 bounce must never free 3180/5174/5175 (floor 1's).
+		if (!applySlotSugar(mode)) process.exit(64);
 		// ADR-0025 D1/D3 — the bounce fork: an in-process floor with a live
 		// bounce verb bounces AT THE HOST via the running floor's route; the
 		// vite process never dies and the sweep is SKIPPED. Pair/build floors,
@@ -421,6 +434,10 @@ if (command === 'dsh') {
 		}
 		applyDshPathSugar();
 		applyDshVersionSugar();
+		// The homes were sugared at the top of the dsh command; the one-shot verb
+		// takes the full sugar too, BEFORE its writers (live gate FAIL-1: this
+		// branch never sugared — idempotent; the ports it fills are never read).
+		if (!applySlotSugar('build')) process.exit(64);
 		if (withZai) addZaiProvider();
 		if (withOv) runOvPlugin();
 		// ADR-0129 D3: the one-shot verb writes the desk row unconditionally —
@@ -460,7 +477,10 @@ function stampedFloorEnv(uiPort) {
 		GLASS_BRAIN_URL: process.env.GLASS_BRAIN_URL ?? 'http://127.0.0.1:' + (process.env.GLASS_PORT ?? 8115) + '/sse',
 		// DSI_HOME (ADR-0136 D4): the floor's home, stamped beside the two — the slot sugar has
 		// filled it by now; the one resolver is the fallback when it has not.
-		DSI_HOME: process.env.DSI_HOME ?? dsiHome()
+		// DSH_HOME (ADR-0141 D1): the floor's HARNESS home, the same way — the
+		// Harness reads it natively, so this is the whole switch for the brain.
+		DSI_HOME: process.env.DSI_HOME ?? dsiHome(),
+		DSH_HOME: process.env.DSH_HOME ?? harnessHome()
 	};
 	// Unset means NOTHING is stamped (D5): byte-for-byte today's env shape.
 	if (process.env.GLASS_CHASSIS_URL !== undefined) {
@@ -573,21 +593,39 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 	// child spawns so the first token announce lands, not "token capture failed".
 	ensureDsiConfig();
 	ensureDsiToken();
+	// ADR-0141 D4 — the dev admission, per checkout, BEFORE any write or spawn: a
+	// Vite floor (pair / in-process) is admitted only when no live `mode: dev`
+	// holder exists in this checkout. A built floor never asks. DSI_ALLOW_SHARED_CHECKOUT
+	// does NOT bypass this (it stays the same-slot repeat bypass, ADR-0082 D2).
+	const slot = parseSlot(process.env.DSI_SLOT) ?? null;
+	const admission = decideDevAdmission({ requested: mode === 'build' ? 'build' : 'dev', holder: findLiveDevHolder(packageRoot) });
+	if (!admission.ok) {
+		console.error(admission.line);
+		process.exit(64);
+	}
 	// ADR-0111 D2: every start ensures the blueprints — the skills mirror ran
 	// just before this call (bin/dsi.mjs, the dsh branch), the seal and the
 	// installs land here, BEFORE the host child spawns (the host reads the
 	// profile at boot). With or without a bot flag. Never throws.
 	ensureBlueprints({ templateRoot: path.resolve(dsiTemplatePath(), '..'), webVersion: dshWebVersion() });
-	// ADR-0082 D2 (The Loud Floor): ONE floor per checkout. The pid+boottime
-	// lockfile lives at the checkout root, so each worktree lane (ADR-0072)
-	// locks itself independently. Refused = exit 64 naming the holder pid;
-	// stale locks break with a receipt inside the helper; the env bypass
-	// warns and proceeds. Release rides every exit path below.
-	const floorLockPath = path.join(packageRoot, '.dsi-floor.lock');
-	const lock = acquireFloorLock(floorLockPath);
+	// ADR-0082 D2 (The Loud Floor), as narrowed by ADR-0141 D4: ONE VITE DEV FLOOR
+	// per checkout, one lock file PER SLOT at the checkout root (`.dsi-floor.lock`
+	// for slot 1/bare, `.dsi-floor-<k>.lock` else), each recording its mode — so
+	// each worktree lane (ADR-0072) and each built slot locks itself
+	// independently. Refused = exit 64 naming the holder pid; stale locks break
+	// with a receipt inside the helper; the env bypass warns and proceeds.
+	// Release rides every exit path below with the SAME per-slot path.
+	const floorLockPath = lockPathForSlot(packageRoot, slot);
+	const lock = acquireFloorLock(floorLockPath, { mode: mode === 'build' ? 'build' : 'dev' });
 	if (!lock.ok) process.exit(64);
 	const releaseLock = () => releaseFloorLock(floorLockPath);
 	process.on('exit', releaseLock);
+	// ADR-0141 D5 — a built floor serves build/; refuse loud when it is missing
+	// (admission → lock → preflight, the ADR-0141 §6 flow).
+	if (mode === 'build' && !existsSync(path.join(packageRoot, 'build'))) {
+		console.error('dsi: no build/ in this checkout — run `pnpm build` first (built floors serve build/; --dev is admitted only when no dev floor holds this checkout, ADR-0141 D5)');
+		process.exit(64);
+	}
 	// UI port: the built server takes 5174 — the same port `dsi web` uses,
 	// so plain `dsi dsh --sync` listens on ONE port. --dev's Vite dev server
 	// takes 5175 instead (vite.config.ts pins 5174 strictPort, so pair mode
@@ -640,7 +678,7 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 		await preflightPort(uiPort, 'DSI page', undefined, uiProbeHost);
 	}
 	// ADR-0121 D2: self-identify DSI version and target addresses on startup.
-	console.log(`dsi dsh v${dsiVersion()}: serving http://localhost:${uiPort} → DSH host http://127.0.0.1:${hostPort} (mode: ${mode})`);
+	console.log(`dsi dsh v${dsiVersion()}: serving http://localhost:${uiPort} → DSH host http://127.0.0.1:${hostPort} (mode: ${mode}), harness home ${process.env.DSH_HOME}`);
 	// IN-PROCESS: no sync script, no host child — the vite plugin owns the
 	// host lifecycle (vite close hook stops it; one Ctrl-C, no orphan).
 	const host = inProcess ? null : spawn('/bin/sh', [script, ...hostSpawnArgs], {
@@ -674,7 +712,29 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 	// ADR-0082 D1 (The Loud Floor): every child exit SPEAKS — role, pid,
 	// exit code or signal — before the sibling dies; our own signal forward
 	// speaks too. The lock releases via the process 'exit' handler above.
-	wireFloorTeardown({ host, ui, exitProcess: (code) => process.exit(doorRefused ? 70 : code) });
+	wireFloorTeardown({
+		host,
+		ui,
+		exitProcess: (code) => process.exit(doorRefused ? 70 : code),
+		// ADR-0082 D3 (live gate 2026-12-23 FAIL-2): the host by OWNERSHIP — the
+		// spawned script's whole descendant chain (sh → npx → npm exec → sh → node
+		// on a first run), signalled by pid, then the host PORT verified free before
+		// this process exits; a survivor or a foreign holder is one loud line.
+		// IN-PROCESS: no host child — nothing to walk.
+		chain: host ? {
+			hostPort,
+			listProcs: () => {
+				try {
+					return parseProcs(spawnSync('ps', ['-eo', 'pid=,ppid=,command='], { stdio: 'pipe', encoding: 'utf8', timeout: 5000 }).stdout || '');
+				} catch {
+					return [];
+				}
+			},
+			terminate: (pid, signal) => { try { process.kill(pid, signal); } catch { /* already gone — the port wait decides */ } },
+			listListeners: listeningPids,
+			portFree: (port) => portInUse('127.0.0.1', port).then((busy) => !busy)
+		} : undefined
+	});
 }
 
 /** Kill orphaned dsh/dsi leftovers — ADR-0082 D3: only TRUE orphans (the
@@ -729,6 +789,14 @@ function floorProbeHost(port, hostPort, uiProbeHost) {
  *  touches the production ports. */
 function floorPortSet() {
 	const raw = process.env.DSI_FLOOR_PORTS;
+	// ADR-0141 D1: a slotted bounce owns the SLOT's ports (3k80, 5k74, 5k75),
+	// never floor 1's — read after the sugar filled DSH_PORT/DSI_PORT. An
+	// explicit DSI_FLOOR_PORTS still wins (the isolated test floors).
+	const slot = parseSlot(process.env.DSI_SLOT);
+	if (!raw && slot !== null && !Number.isNaN(slot)) {
+		const p = slotPorts(slot);
+		return [Number(process.env.DSH_PORT ?? p.host), Number(process.env.DSI_PORT ?? p.uiBuild), Number(p.uiDev)];
+	}
 	if (!raw) return [3180, 5174, 5175];
 	const ports = raw.split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0);
 	return ports.length ? ports : [3180, 5174, 5175];
@@ -956,7 +1024,23 @@ if (command === 'web') {
 			console.error(USAGE);
 			process.exit(64);
 		}
-		if (!applySlotSugar(withDev ? 'pair' : 'build')) process.exit(64);
+		// Wave 5 (ADR-0141 D1, verb-scoped): `web` ATTACHES to a Harness whose home this
+		// desk cannot know — so the slot fills ports + DSI_HOME only; DSH_HOME stays
+		// whatever the env carries (typed or inherited = the host's home, default ~/.dsh
+		// via harnessHome()). Only --sync spawns the Harness and lets the digit decide.
+		if (!applySlotSugar(withDev ? 'pair' : 'build', { harnessHomeFromSlot: false })) process.exit(64);
+		// ADR-0141 D4/D5 — the same admission, lock and preflight as the pair (one
+		// Vite dev floor per checkout, both verbs). Attach semantics below are untouched.
+		const slot = parseSlot(process.env.DSI_SLOT) ?? null;
+		const admission = decideDevAdmission({ requested: withDev ? 'dev' : 'build', holder: findLiveDevHolder(packageRoot) });
+		if (!admission.ok) {
+			console.error(admission.line);
+			process.exit(64);
+		}
+		const floorLockPath = lockPathForSlot(packageRoot, slot);
+		const lock = acquireFloorLock(floorLockPath, { mode: withDev ? 'dev' : 'build' });
+		if (!lock.ok) process.exit(64);
+		process.on('exit', () => releaseFloorLock(floorLockPath));
 		const target = resolveHostTarget({ args: targetArgs, env: process.env });
 		if (!target.ok) {
 			console.error(`dsi web: ${target.error}`);
@@ -972,7 +1056,14 @@ if (command === 'web') {
 		ensureDsiToken();
 		runSkillsMirror();
 		console.log(`dsi web v${dsiVersion()}: serving http://${host}:${uiPort} → DSH host ${target.baseUrl} (auth: ${target.authSource})`);
+		console.log(`dsi web: attached — harness home ${process.env.DSH_HOME ?? harnessHome()} (the host's, read by this desk's disk-side; the slot never fills it for web, ADR-0141 D1)`);
 		const serverOpts = { authToken: target.authToken, hostOwnership: 'attached' };
+		// ADR-0141 D5 — a built floor serves build/; refuse loud when it is missing
+		// (after the target and port refusals, right before the server starts).
+		if (!withDev && !existsSync(path.join(packageRoot, 'build'))) {
+			console.error('dsi: no build/ in this checkout — run `pnpm build` first (built floors serve build/; --dev is admitted only when no dev floor holds this checkout, ADR-0141 D5)');
+			process.exit(64);
+		}
 		const child = withDev ? startDsiDevServer(uiPort, target.baseUrl, 'pair', [], serverOpts) : startDsiServer(uiPort, target.baseUrl, serverOpts);
 		// ADR-0093 D7 (--tg) / ADR-0119 D5: gated door follows the page, failing fast on HTTP 401.
 		if (tg.flag) startDoorGated('telegram', uiPort, (up) => startTelegramBot({ uiPort, pageUp: up, only: tg.only }), { dshBase: target.baseUrl, failFastOnAuth: true, prefix: 'dsi web', probeHost: uiProbeHost });

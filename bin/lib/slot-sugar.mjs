@@ -1,6 +1,8 @@
 // DSI_SLOT (ADR-0094 D1): ONE number for the all-in-one machine.
-// A floor is three ports — and its home — that share one slot digit (ADR-0089 D1;
-// ADR-0136 D1: the `~/.dsi-k` home, exposed as DSI_HOME and filled here too).
+// A floor is three ports — and its TWO homes — that share one slot digit
+// (ADR-0089 D1; ADR-0136 D1: the `~/.dsi-k` desk home, exposed as DSI_HOME and
+// filled here too; ADR-0141 D1: the `~/.dsh-k` harness home, exposed as DSH_HOME
+// and filled here too — the sugar is the ONLY writer of both home stamps).
 // A floor is three ports that usually share one slot digit (ADR-0089 D1:
 // UI 5k74/5k75, host 3k80, brain 8k15 (ADR-0134 D1)). Typing three numbers
 // that must agree is a typo waiting to happen — DSI_SLOT=k fills the three
@@ -21,6 +23,16 @@ import { homedir } from 'node:os';
  */
 export function homeFor(slot) {
 	return join(homedir(), slot === null || slot === 1 ? '.dsi' : `.dsi-${slot}`);
+}
+
+/**
+ * The floor's HARNESS home folder (ADR-0141 D1), mirroring homeFor: `~/.dsh` for
+ * the bare boot (slot null or 1 — never `~/.dsh-1`), `~/.dsh-k` for slot k.
+ * @param {number | null} slot
+ * @returns {string}
+ */
+export function harnessHomeFor(slot) {
+	return join(homedir(), slot === null || slot === 1 ? '.dsh' : `.dsh-${slot}`);
 }
 
 /**
@@ -93,23 +105,70 @@ export function resolveTypedHome(typed) {
 	return isAbsolute(t) ? resolve(t) : resolve(homedir(), t);
 }
 
-/** Kept for the resolver's callers: the slot's home. */
+/**
+ * The slot's harness-home stamp: a typed DSH_HOME wins, else the slot's home
+ * (ADR-0141 D1) — the same shape as resolveSlotHome.
+ * @param {{ slot: number | null, env: Record<string, string | undefined> }} input
+ * @returns {{ home: string }}
+ */
+export function resolveSlotHarnessHome({ slot, env }) {
+	return { home: env.DSH_HOME ?? harnessHomeFor(slot) };
+}
 
 /**
  * Apply the sugar to a real env: fill DSI_PORT / DSH_PORT / GLASS_PORT from
- * DSI_SLOT, never overwriting — and DSI_HOME from the slot for every boot
- * (ADR-0136 D1). Returns false (and says why) on a bad slot; a bad slot fills
- * nothing, not even the home.
+ * DSI_SLOT, never overwriting — and BOTH homes from the slot for every boot:
+ * DSI_HOME (ADR-0136 D1) and DSH_HOME (ADR-0141 D1). Returns false (and says
+ * why) on a bad slot; a bad slot fills nothing, not even a home.
  * A floor k ≥ 2 whose home did not exist before this run gets one line saying
  * so (ADR-0136 D5 — nothing migrates, the floor starts EMPTY): the operator
- * must know `--wa` will pair fresh, not find yesterday's bots (Task 2.6).
- * With DSI_SLOT set, an inherited DSI_HOME that names another floor's home is
- * refused (one line, false, nothing written — ADR-0140 D5).
+ * must know `--wa` will pair fresh, not find yesterday's bots (Task 2.6). The
+ * harness home gets its own greenfield line the same way (ADR-0141 D3 — no key
+ * is ever copied).
+ * With DSI_SLOT set, an inherited DSI_HOME — or DSH_HOME — that names another
+ * floor's home is refused (one line, false, nothing written — ADR-0140 D5,
+ * ADR-0141 D1).
+ * `harnessHomeFromSlot` (default true) scopes the DSH_HOME half of that to the
+ * verb that SPAWNS the Harness. `--sync` spawns it, so the slot decides its home
+ * (ADR-0141 D1). `web` attaches to a Harness whose home the desk cannot know —
+ * there the flag is false: the DSH_HOME disagreement refusal is skipped (a typed
+ * or inherited DSH_HOME is the operator's statement of the HOST's home and always
+ * wins) and DSH_HOME is never filled from the slot — it stays whatever the env
+ * carries, unset included. An attached desk's disk-side is gated by
+ * hostOwnership=attached anyway (src/lib/server/host-ownership.ts:26-32); the one
+ * ungated reader (/api/dsh/session/[id]/path) must follow the operator's DSH_HOME,
+ * never the digit. DSI_HOME, the ports and the DSI_HOME refusal are unchanged.
+ * The home half is its own step, `applySlotHomes` (live gate 2026-12-23, FAIL-1):
+ * it needs no mode, so the launcher runs it FIRST — before any writer of
+ * `~/.dsh` (`--zai`, `--ov`, the Face-door rows, the blueprints) and before any
+ * port set reads the env. Invariant: with DSI_SLOT=2 no code path touches
+ * `~/.dsh` before `DSH_HOME=~/.dsh-2` is set. `applySlotSugar` is that step
+ * plus the ports; re-running it on an already-sugared env is a no-op.
  * @param {'build' | 'pair' | 'in-process'} mode
- * @param {{ env?: Record<string, string | undefined>, log?: (line: string) => void, info?: (line: string) => void }} [opts]
+ * @param {{ env?: Record<string, string | undefined>, log?: (line: string) => void, info?: (line: string) => void, harnessHomeFromSlot?: boolean }} [opts]
  * @returns {boolean}
  */
-export function applySlotSugar(mode, { env = process.env, log = (line) => console.error(line), info = (line) => console.log(line) } = {}) {
+export function applySlotSugar(mode, opts = {}) {
+	const homes = applySlotHomes(opts);
+	if (!homes) return false;
+	const { env = process.env } = opts;
+	const slot = parseSlot(env.DSI_SLOT);
+	if (slot === null) return true; // the bare boot: homes set, ports untouched
+	const ports = resolveSlotPorts({ slot, mode, env });
+	if (env.DSI_PORT === undefined) env.DSI_PORT = ports.ui;
+	if (env.DSH_PORT === undefined) env.DSH_PORT = ports.host;
+	if (env.GLASS_PORT === undefined) env.GLASS_PORT = ports.glass;
+	return true;
+}
+
+/**
+ * The home half of the sugar (ADR-0136 D1, ADR-0141 D1/D3): the slot check, both
+ * inherited-home refusals, both home fills and the two first-boot lines. Fills
+ * no port — see applySlotSugar above for the mode-dependent half.
+ * @param {{ env?: Record<string, string | undefined>, log?: (line: string) => void, info?: (line: string) => void, harnessHomeFromSlot?: boolean }} [opts]
+ * @returns {boolean}
+ */
+export function applySlotHomes({ env = process.env, log = (line) => console.error(line), info = (line) => console.log(line), harnessHomeFromSlot = true } = {}) {
 	const slot = parseSlot(env.DSI_SLOT);
 	if (Number.isNaN(slot)) {
 		log(`dsi: DSI_SLOT=${env.DSI_SLOT} — a floor is one digit 1–9 (the middle digit of every one of its ports, brain included, ADR-0089 D1 as amended by ADR-0134)`);
@@ -127,6 +186,18 @@ export function applySlotSugar(mode, { env = process.env, log = (line) => consol
 			return false;
 		}
 	}
+	// ADR-0141 D1: the same disagreement for the harness home. The DSI_HOME refusal
+	// above already guarantees DSI_HOME agrees with the slot; an inherited DSH_HOME
+	// naming another floor's ~/.dsh would run floor k on floor 1's brain — refuse.
+	// Skipped for the attached `web` desk (harnessHomeFromSlot: false, Wave 5.1).
+	if (harnessHomeFromSlot && slot !== null && env.DSH_HOME !== undefined) {
+		const typed = env.DSH_HOME.trim();
+		const same = typed !== '' && resolveTypedHome(typed) === resolve(harnessHomeFor(slot));
+		if (!same) {
+			log(`dsi: DSI_SLOT=${slot} but DSH_HOME=${env.DSH_HOME} names another floor's home — unset it (env -u DSH_HOME …) or drop DSI_SLOT (ADR-0141 D1)`);
+			return false;
+		}
+	}
 	if (env.DSI_HOME === undefined) {
 		const home = resolveSlotHome({ slot, env }).home;
 		if (slot !== null && slot !== 1 && !existsSync(home)) {
@@ -134,10 +205,12 @@ export function applySlotSugar(mode, { env = process.env, log = (line) => consol
 		}
 		env.DSI_HOME = home;
 	}
-	if (slot === null) return true; // the bare boot: home set, ports untouched
-	const ports = resolveSlotPorts({ slot, mode, env });
-	if (env.DSI_PORT === undefined) env.DSI_PORT = ports.ui;
-	if (env.DSH_PORT === undefined) env.DSH_PORT = ports.host;
-	if (env.GLASS_PORT === undefined) env.GLASS_PORT = ports.glass;
+	if (harnessHomeFromSlot && env.DSH_HOME === undefined) {
+		const home = resolveSlotHarnessHome({ slot, env }).home;
+		if (slot !== null && slot !== 1 && !existsSync(home)) {
+			info(`dsi: floor ${slot} has its own harness home ~/.dsh-${slot} — greenfield boot, nothing copied (set ZAI_API_KEY or use the settings page, ADR-0141 D3)`);
+		}
+		env.DSH_HOME = home;
+	}
 	return true;
 }

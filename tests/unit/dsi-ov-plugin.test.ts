@@ -45,7 +45,8 @@ const installed = { dependencies: { [PLUGIN]: '^1' }, dsh: { profile: { bundles:
 function run(env: Record<string, string> = {}): { code: number | null; stdout: string; stderr: string } {
 	const r = spawnSync(process.execPath, ['--input-type=module', '-e', `import(${JSON.stringify(LIB)}).then((m) => m.runOvPlugin())`], {
 		encoding: 'utf8',
-		env: { PATH: `${join(home, 'bin')}:${process.env.PATH ?? ''}`, HOME: home, FAKE_ARGV: argvLog, ...env }
+		// ADR-0141 D2: the profile is read under the HARNESS home (DSH_HOME), not HOME
+		env: { PATH: `${join(home, 'bin')}:${process.env.PATH ?? ''}`, HOME: home, DSH_HOME: join(home, '.dsh'), FAKE_ARGV: argvLog, ...env }
 	});
 	return { code: r.status, stdout: r.stdout, stderr: r.stderr };
 }
@@ -65,6 +66,18 @@ describe('runOvPlugin — idempotent through the profile manifest', () => {
 		const r = run({ DSH_WEB_CMD: 'dsh' });
 		expect(r.code).toBe(0);
 		expect(fakeArgv()).toEqual(['plugin', '--profile', 'web', 'add', PLUGIN]);
+	});
+
+	it('ADR-0141 D2 (Task 2.3-T): the profile package.json is read under DSH_HOME — a manifest under HOME/.dsh alone is NOT found', () => {
+		manifest('web', installed); // <HOME>/.dsh/profiles/web — floor-1-style spelling
+		const miss = run({ DSH_HOME: join(home, 'dsh-k') });
+		expect(miss.stdout).not.toContain('already installed'); // not seen under another home → it installs
+		expect(fakeArgv()).not.toBeNull();
+		rmSync(argvLog, { force: true }); // the first run's argv is not this run's
+		const r = run({ DSH_HOME: join(home, '.dsh') });
+		expect(r.code).toBe(0);
+		expect(r.stdout).toContain('already installed in the web profile');
+		expect(fakeArgv()).toBeNull();
 	});
 
 	it('reads the profile DSH_PROFILE names, defaulting to web', () => {

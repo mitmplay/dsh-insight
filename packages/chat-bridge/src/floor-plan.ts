@@ -36,7 +36,7 @@ import { stripForChat } from './refusal-line.ts';
 
 import { assertSlot, peekSlotFromStamp, slotFromStamp } from './slot.ts';
 import type { BotStatus } from './status-listener.ts';
-import { dsiJoinIn } from './home.ts';
+import { dsiJoinIn, harnessJoin } from './home.ts';
 
 export type Verb = 'status' | 'probe' | 'on' | 'off' | 'pair' | 'unpair' | 'cadence' | 'ctx';
 
@@ -91,9 +91,9 @@ export const DISPATCH_PRESETS: readonly string[] = ['bot-ops'];
 /** The DSH profile `probe` reads the mounts of when `--profile` is absent. */
 export const DEFAULT_PROFILE = 'web';
 
-/** Where a DSH profile lives: `~/.dsh/profiles/<name>` — the home is the runtime's, never typed. */
+/** Where a DSH profile lives: `<harnessHome>/profiles/<name>` — the home is the runtime's, read through the one resolver (ADR-0141 D2). */
 export function profileDirFor(profileName: string): string {
-	return join(homedir(), '.dsh', 'profiles', profileName);
+	return harnessJoin('profiles', profileName);
 }
 
 /**

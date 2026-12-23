@@ -45,7 +45,7 @@ or forget where it is:
   breaks below depth 1 in this harness. The new session starts at near-zero
   context and prices its steps at ~50-60k instead of the planner's ~100k
   (measured: the 5.7M session; ~25-30% cut, growing on multi-wave runs).
-  The dispatch prompt MUST name the spec folder path; the planner-side
+  The dispatch prompt MUST name the spec folder path **and the report-back target** — the planner's session id, with "send your report to session <id> via session_send_message" (2026-12-24, the Wave-6 wake-up: a prompt that said only "Report: …" produced a finished wave whose report never reached the planner; the operator had to wake it); the planner-side
   execution todo names the HANDOFF ("task — hand dsi-task to a new session
   on {spec-folder}"), not a local skill load. The planner reads the new
   session's completion report against the Tasks DoD before marking the
@@ -67,7 +67,10 @@ or forget where it is:
   the lane closes: server killed, `git worktree remove` — port freed. Full
   rules: ADR-0072 (dev/architectural-decission/2026-11/); the port is from
   the 52xx band of the Port Ledger KB. Worktree setup happens before `schedule_create` — the no-polling
-  rule below is unchanged.
+  rule below is unchanged. **Inherited homes (2026-12-23, ADR-0141 executor finding):** a DSH
+  session's shell is floor 1's child and carries `DSI_HOME=~/.dsi` AND `DSH_HOME=~/.dsh`; a
+  lane's `pnpm test` would read the live floor's real homes. Prefix every test/build command in a
+  lane with `env -u DSI_HOME -u DSH_HOME`.
 - ⛔ **NO POLLING ROUNDS ONCE THE SCHEDULE EXISTS (2026-11-11, the
   12-round burn)**: after the `schedule_create` handoff is created, the
   planner's job is DONE for this stage — do NOT sit in goal-round

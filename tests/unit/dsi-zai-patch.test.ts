@@ -29,6 +29,54 @@ describe('zaiPatchPath (D8)', () => {
 		}
 	});
 
+	it('ADR-0141 D2 (probe P-D2): with DSH_HOME=<tmp> the patch path starts with that home and ends profiles/web/cordis.patch.yml', () => {
+		const prevPatch = process.env.DSH_PATCH_PATH;
+		const prevHome = process.env.DSH_HOME;
+		delete process.env.DSH_PATCH_PATH;
+		const home = mkdtempSync(join(tmpdir(), 'dsh-home-'));
+		try {
+			process.env.DSH_HOME = home;
+			const p = zaiPatchPath();
+			expect(p.startsWith(home)).toBe(true);
+			expect(p.endsWith(join('profiles', 'web', 'cordis.patch.yml'))).toBe(true);
+			process.env.DSH_HOME = join(home, 'k'); // a per-call read, never a frozen constant (ADR-0140 D3)
+			expect(zaiPatchPath().startsWith(join(home, 'k'))).toBe(true);
+		} finally {
+			if (prevPatch === undefined) delete process.env.DSH_PATCH_PATH; else process.env.DSH_PATCH_PATH = prevPatch;
+			if (prevHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = prevHome;
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+
+	it('DSH_PATCH_PATH still wins over the harness home', () => {
+		const prevPatch = process.env.DSH_PATCH_PATH;
+		const prevHome = process.env.DSH_HOME;
+		try {
+			process.env.DSH_HOME = '/tmp/dsh-home-of-x';
+			process.env.DSH_PATCH_PATH = '/tmp/patch-override.yml';
+			expect(zaiPatchPath()).toBe('/tmp/patch-override.yml');
+		} finally {
+			if (prevPatch === undefined) delete process.env.DSH_PATCH_PATH; else process.env.DSH_PATCH_PATH = prevPatch;
+			if (prevHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = prevHome;
+		}
+	});
+
+	it('DSH_PROFILE=spin lands the patch under that profile', () => {
+		const prevPatch = process.env.DSH_PATCH_PATH;
+		const prevHome = process.env.DSH_HOME;
+		const prevProfile = process.env.DSH_PROFILE;
+		try {
+			delete process.env.DSH_PATCH_PATH;
+			process.env.DSH_HOME = '/tmp/dsh-home-of-x';
+			process.env.DSH_PROFILE = 'spin';
+			expect(zaiPatchPath()).toBe(join('/tmp/dsh-home-of-x', 'profiles', 'spin', 'cordis.patch.yml'));
+		} finally {
+			if (prevPatch === undefined) delete process.env.DSH_PATCH_PATH; else process.env.DSH_PATCH_PATH = prevPatch;
+			if (prevHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = prevHome;
+			if (prevProfile === undefined) delete process.env.DSH_PROFILE; else process.env.DSH_PROFILE = prevProfile;
+		}
+	});
+
 	it('defaults to the active profile cordis.patch.yml', () => {
 		const prev = process.env.DSH_PATCH_PATH;
 		delete process.env.DSH_PATCH_PATH;

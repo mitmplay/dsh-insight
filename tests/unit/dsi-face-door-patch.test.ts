@@ -5,7 +5,7 @@
  * rows / comments / `insert:` block survive, parity with the shipped bundle row.
  */
 import { describe, it, expect } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Y from 'yaml';
@@ -52,6 +52,26 @@ describe('planFaceDoor (AC-1, ADR-0129 D3)', () => {
 	it('an unknown verb fails loud instead of silently writing nothing', () => {
 		expect(() => planFaceDoor({ verb: 'web', tg: true, wa: true })).toThrow(FaceDoorPatchError);
 		expect(() => planFaceDoor({ verb: 'web', tg: true, wa: true })).toThrow(/unknown verb/);
+	});
+});
+
+describe('the Face-door row lands under the harness home of the slot (ADR-0141 D2, Task 2.1-T)', () => {
+	it('addFaceDoorRows() with no target writes DSH_HOME/profiles/web/cordis.patch.yml — never <homedir>/.dsh', () => {
+		const prevHome = process.env.DSH_HOME;
+		const prevPatch = process.env.DSH_PATCH_PATH;
+		const home = mkdtempSync(join(tmpdir(), 'dsi-face-home-'));
+		try {
+			delete process.env.DSH_PATCH_PATH;
+			process.env.DSH_HOME = home;
+			const r = addFaceDoorRows();
+			expect(r.path).toBe(join(home, 'profiles', 'web', 'cordis.patch.yml'));
+			expect(existsSync(r.path)).toBe(true);
+			expect(composedEntries(r.path).some((row) => row.id === 'mcp-server-dsi')).toBe(true);
+		} finally {
+			if (prevHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = prevHome;
+			if (prevPatch === undefined) delete process.env.DSH_PATCH_PATH; else process.env.DSH_PATCH_PATH = prevPatch;
+			rmSync(home, { recursive: true, force: true });
+		}
 	});
 });
 

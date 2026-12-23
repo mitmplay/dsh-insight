@@ -1,5 +1,12 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
+## 0.12.0
+
+2026-12-24 — **The Brain Home Follows the Digit (ADR-0141).** Publish is **operator-gated**. Bumped from 0.11.0 as MINOR (new exports).
+
+- **The harness-home resolver (`src/home.ts`, `2edb0e6a`)** — `harnessHome(env = process.env, base = homedir())` (typed `DSH_HOME` wins, `~` expanded, else `join(base, '.dsh')`) and `harnessJoinIn(env, base, ...rel)` / `harnessJoin(...rel)` beside `dsiHome`; this file is the only builder of `~/.dsh` (`tests/unit/dsh-home-resolver.test.ts`, `dsh-home-guard.test.ts`).
+- **`profileDirFor` reads the resolver (`src/floor-plan.ts`, `44058c98`)** — the floor plan's harness profile path follows `DSH_HOME` instead of a hand-built `~/.dsh`.
+
 ## 0.11.0
 
 2026-12-23 — **Nine Floors, One Harness (ADR-0136/0137/0138) + The Bots Read the Stamp (ADR-0140).** Publish is **operator-gated**. Bumped from 0.10.1 as MINOR (features): new exports since `chat-bridge-v0.10.1`. Lockstep with `@deepseek-insight/dsi` 0.24.0, telegram-bot 0.13.2, whatsapp-bot 0.12.2 (both bots compile these sources in).

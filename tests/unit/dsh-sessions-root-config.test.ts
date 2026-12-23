@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
-	DEFAULT_DSH_SESSIONS_ROOT,
+	defaultDshSessionsRoot,
 	readDshSessionsRootConfig
 } from '$lib/server/insight-config.js';
 
@@ -47,7 +47,7 @@ describe('readDshSessionsRootConfig', () => {
 		expect(readDshSessionsRootConfig(path)).toEqual({
 			sessionsRoot: join(homedir(), '.dsh', 'sessions')
 		});
-		expect(DEFAULT_DSH_SESSIONS_ROOT).toBe(join(homedir(), '.dsh', 'sessions'));
+		expect(defaultDshSessionsRoot()).toBe(join(homedir(), '.dsh', 'sessions'));
 	});
 
 	it('non-string sessionsRoot is ignored → default (never guessed)', () => {

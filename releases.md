@@ -1,3 +1,25 @@
+## 0.25.0
+
+Bumped from 0.24.0 — the brain home follows the digit: every `DSI_SLOT=k` is a second machine (its own `~/.dsh-k`), bootable from one checkout beside a live dev floor.
+
+### Features
+- **The Brain Home Follows the Digit (ADR-0141 D1–D6)** — `DSH_HOME=~/.dsh-k` is filled from the slot and stamped into the spawned Harness (slot 1 keeps bare `~/.dsh`); a slot's first boot is greenfield — the Harness creates its profile, `--zai` writes GLM rows, blueprints install, nothing is copied, keys arrive by env/`.env`/settings page (`tests/unit/dsi-slot-sugar.test.ts`, `dsh-home-resolver.test.ts`).
+- **One resolver for the harness home** — `harnessHome()` / `harnessJoin()` in `packages/chat-bridge/src/home.ts`; every DSI-side `~/.dsh` path (`--zai`, blueprint shelf, Face-door row, `--ov`, sessions root, settings explorer, `floor-plan.ts`) reads through it; the blueprint shelves read `DSI_HOME` (`tests/unit/dsh-home-guard.test.ts` with planted strays, `bot-presets-shelves.test.ts`).
+- **Per-slot floor locks with mode + dynamic `--dev` admission per checkout** (ADR-0082 D2 narrowed) — `.dsi-floor-k.lock` records `dev|build`; a `--dev` boot is refused with the holder's name when a live dev floor holds the checkout, on both verbs; built floors preflight `build/` (`tests/unit/floor-lock.test.ts`, `dsi-dev-admission.test.ts`).
+- **Attached `web` desks keep the host's home** — the slot fills `DSH_HOME` only for `--sync`/`--blueprints`/`--plugin`; `web` reads the `DSH_HOME` it is handed (`dsi web: attached — harness home …`) (`tests/unit/dsi-web-attach.test.ts`).
+- **Slot homes before every writer, in every verb** — `applySlotHomes()` is the first statement of the `dsh` command; `--blueprints` honours `DSI_SLOT`; the `--plugin` bounce's port set is slot-aware (`tests/unit/dsi-sugar-order.test.ts`).
+
+### Bug fixes
+- **Pair teardown leaked the host chain** (ADR-0082 D3 amendment) — the sync script is a pipeline `sh → npx → node dsh web`; the old teardown signalled only the `sh` and the Harness survived Ctrl-C with ppid 1 (Live-Verify 2026-12-23). Now: chain snapshot → signal every pid → wait for the host port → SIGKILL survivors → a loud line for any leftover (`tests/unit/launcher-teardown.test.ts`).
+- **`--zai` / `--ov` / Face-door rows wrote floor 1's profile on a slot** — they ran before the slot sugar; fixed by the homes-first order above, proven live (`dsi zai: ~/.dsh-2/profiles/web/cordis.patch.yml updated`).
+
+### Notes
+- ADR-0141 Accepted 2026-12-24 after two live gates on floor 2; `vite build` beside a live `--dev` floor rewrites `.svelte-kit/generated/root.svelte` (observed; floor survived) — the launcher never auto-builds.
+- AGENTS.md: lane gates run under `env -u DSI_HOME -u DSH_HOME`; dispatch prompts name the report-back target.
+
+### Sub-packages
+- chat-bridge 0.11.0 → 0.12.0 — the `harnessHome`/`harnessJoin` resolver beside `dsiHome` (published separately; the installed dsi requires it through its range)
+
 ## 0.24.0
 
 Bumped from 0.23.3 — nine floors on one Mac: every `DSI_SLOT=k` gets its own home, its own door into one Harness, and bots that read the stamp they are handed.

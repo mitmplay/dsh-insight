@@ -5,7 +5,7 @@
  * `web` profile are never touched.
  */
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -33,6 +33,7 @@ function keep<T extends string>(path: T): T {
 afterEach(() => {
 	for (const root of roots) rmSync(root, { recursive: true, force: true });
 	roots = [];
+	delete process.env.DSH_HOME; // the harness-home seam (ADR-0141 D2) — set by fakeHome
 });
 
 type Skill = { name: string; source: 'package' | 'global' | 'marker'; packageDir?: string };
@@ -69,6 +70,10 @@ function fakeHome(shelf: string[] = []) {
 	const home = keep(mkdtempSync(join(tmpdir(), 'bp-home-')));
 	const agentsDir = join(home, '.agents', 'skills');
 	const sealedRoot = join(home, '.dsi', 'skills');
+	// ADR-0141 D2: the profile manifest is read through harnessJoin() — from the
+	// HARNESS home named by DSH_HOME — no longer from the DSI-side `home` argument.
+	// The fake home stands for both homes: <home>/.dsh/profiles/web is what dsh wrote.
+	process.env.DSH_HOME = join(home, '.dsh');
 	for (const name of shelf) mkdirSync(join(agentsDir, name), { recursive: true });
 	return { home, agentsDir, sealedRoot };
 }
@@ -529,6 +534,12 @@ describe('ensureBlueprints — installs only what the plan says, never throws', 
 		expect(h.report.error).toMatch(/cannot parse .*profiles\/web\/package\.json/);
 		expect(h.report.ok).toBe(false);
 		expect(h.report.seal?.failed).toEqual([]); // the seal does not depend on the profile
+	});
+
+	it('ADR-0141 D2 (Task 2.2-T): the profile manifest is read from DSH_HOME — the error path names THAT file, never <homedir>/.dsh', () => {
+		const h = runEnsure('broken');
+		expect(h.report.error?.startsWith(`cannot parse ${join(h.home, '.dsh', 'profiles', 'web', 'package.json')}: `)).toBe(true);
+		expect(h.report.error?.startsWith(join(homedir(), '.dsh'))).toBe(false);
 	});
 
 	it('reuses the shared layer instead of re-creating it', () => {

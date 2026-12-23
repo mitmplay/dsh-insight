@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dsiHome as realDsiHome } from '@deepseek-insight/chat-bridge/home.js';
+import { dsiHome as realDsiHome, harnessHome as realHarnessHome } from '@deepseek-insight/chat-bridge/home.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = readFileSync(join(here, '../../bin/dsi.mjs'), 'utf8');
@@ -26,13 +26,14 @@ function loadStampedFloorEnv(env: Record<string, string | undefined>): (uiPort: 
 	// ADR-0136 D4: the stamp now calls the one home resolver — give the extracted
 	// function the SAME binding bin/dsi.mjs imports (the shared layer's dist).
 	const dsiHome = realDsiHome;
+	const harnessHome = realHarnessHome; // ADR-0141 D1: the stamp names the harness home too
 	// eslint-disable-next-line no-eval
 	const fn = eval('(' + match[0] + ')');
 	// stampedFloorEnv reads process.env at call time — apply the fixture
 	// around each call, restoring the runner's real env after.
 	return (uiPort: string) => {
 		const saved: Record<string, string | undefined> = {};
-		for (const key of ['GLASS_BRAIN_URL', 'GLASS_PORT', 'GLASS_CHASSIS_URL', 'DSI_HOME']) {
+		for (const key of ['GLASS_BRAIN_URL', 'GLASS_PORT', 'GLASS_CHASSIS_URL', 'DSI_HOME', 'DSH_HOME']) {
 			saved[key] = process.env[key];
 			if (env[key] === undefined) delete process.env[key];
 			else process.env[key] = env[key] as string;
@@ -116,14 +117,15 @@ describe('GLASS_CHASSIS_URL stamp (ADR-0054, D1/D5 — where the window is born)
 		const fn = loadStampedFloorEnv({ GLASS_CHASSIS_URL: undefined, GLASS_BRAIN_URL: undefined, GLASS_PORT: undefined, DSI_HOME: undefined });
 		const env = fn('5174');
 		expect('GLASS_CHASSIS_URL' in env).toBe(false);
-		expect(Object.keys(env).sort()).toEqual(['DSI_HOME', 'DSI_UI', 'GLASS_BRAIN_URL']);
+		expect(Object.keys(env).sort()).toEqual(['DSH_HOME', 'DSI_HOME', 'DSI_UI', 'GLASS_BRAIN_URL']); // ADR-0141 D1: the harness home is stamped beside
 		expect(env.DSI_HOME).toBe(realDsiHome()); // the slot sugar fills it before this runs; the resolver is the fallback
 	});
 
 	it('ADR-0136 D4: a typed DSI_HOME passes through byte-for-byte, and the import is the shared layer', () => {
 		const fn = loadStampedFloorEnv({ GLASS_CHASSIS_URL: undefined, GLASS_BRAIN_URL: undefined, GLASS_PORT: undefined, DSI_HOME: '/Users/op/.dsi-2' });
 		expect(fn('5275').DSI_HOME).toBe('/Users/op/.dsi-2');
-		expect(src).toMatch(/import \{ dsiHome \} from '@deepseek-insight\/chat-bridge\/home\.js'/);
+		expect(src).toMatch(/import \{ dsiHome, harnessHome \} from '@deepseek-insight\/chat-bridge\/home\.js'/); // ADR-0141 D1
+		expect(src).toContain('DSH_HOME: process.env.DSH_HOME ?? harnessHome()');
 	});
 });
 

@@ -352,7 +352,7 @@ describe('dsi.mjs — The Blueprint Shelf wiring (ADR-0111)', () => {
 
 	it('every portInUse call passes an explicit host — the no-default rule (ADR-0135 D2)', () => {
 		const args = callsOf('portInUse');
-		expect(args.length).toBe(3); // preflight ×2 (busy check, free check) + the takeover's portFree
+			expect(args.length).toBe(4); // preflight ×2 (busy check, free check) + the takeover's portFree + the teardown's chain portFree (Wave 6.2)
 		for (const a of args) expect(a, a).toMatch(/^\S[^,]*,\s*port$/);
 	});
 

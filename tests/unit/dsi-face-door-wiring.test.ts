@@ -57,7 +57,7 @@ function run(env: Record<string, string | undefined>, args: string[] = ['dsh', '
 describe('stampedFloorEnv carries DSI_HOME beside DSI_UI (ADR-0136 D4, Task 2.4-T)', () => {
 	it('the stamp names DSI_HOME — typed value first, the one resolver as fallback; the import is the shared layer', () => {
 		const src = readSource(cli, 'utf-8');
-		expect(src).toMatch(/import \{ dsiHome \} from '@deepseek-insight\/chat-bridge\/home\.js'/);
+		expect(src).toMatch(/import \{ dsiHome, harnessHome \} from '@deepseek-insight\/chat-bridge\/home\.js'/); // ADR-0141 D1: the harness home resolver rides beside
 		const at = src.indexOf('function stampedFloorEnv(');
 		const body = src.slice(at, src.indexOf('\n}\n', at));
 		expect(body).toContain("DSI_UI: 'http://127.0.0.1:' + uiPort");

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { applySlotSugar, homeFor, parseSlot, resolveSlotHome, resolveSlotPorts, resolveTypedHome, slotPorts } from '../../bin/lib/slot-sugar.mjs';
+import { applySlotSugar, harnessHomeFor, homeFor, parseSlot, resolveSlotHarnessHome, resolveSlotHome, resolveSlotPorts, resolveTypedHome, slotPorts } from '../../bin/lib/slot-sugar.mjs';
 
 const bin = join(import.meta.dirname, '..', '..', 'bin', 'dsi.mjs');
 
@@ -50,7 +50,7 @@ describe('applySlotSugar — fills env, never overwrites, dies loud on a bad slo
 	it('DSI_SLOT=2 fills the three unset vars (build → 5274) AND the home ~/.dsi-2 (ADR-0136 D1)', () => {
 		const env: Record<string, string | undefined> = { DSI_SLOT: '2' };
 		expect(applySlotSugar('build', { env, log: () => {}, info: () => {} })).toBe(true);
-		expect(env).toEqual({ DSI_SLOT: '2', DSI_HOME: join(homedir(), '.dsi-2'), DSI_PORT: '5274', DSH_PORT: '3280', GLASS_PORT: '8215' });
+		expect(env).toEqual({ DSI_SLOT: '2', DSI_HOME: join(homedir(), '.dsi-2'), DSH_HOME: join(homedir(), '.dsh-2'), DSI_PORT: '5274', DSH_PORT: '3280', GLASS_PORT: '8215' });
 	});
 
 	it('an explicit var wins silently — a shared host is the operator intent, not a mistake', () => {
@@ -64,7 +64,7 @@ describe('applySlotSugar — fills env, never overwrites, dies loud on a bad slo
 	it('no DSI_SLOT (bare) → DSI_HOME=~/.dsi set and the ports UNTOUCHED (today\'s bare boot, byte for byte); a bad slot → one line, false, nothing written — not even the home', () => {
 		const env: Record<string, string | undefined> = {};
 		expect(applySlotSugar('build', { env, log: () => {}, info: () => {} })).toBe(true);
-		expect(env).toEqual({ DSI_HOME: join(homedir(), '.dsi') });
+		expect(env).toEqual({ DSI_HOME: join(homedir(), '.dsi'), DSH_HOME: join(homedir(), '.dsh') });
 		for (const key of ['DSI_PORT', 'DSH_PORT', 'GLASS_PORT']) expect(env[key]).toBeUndefined();
 		const lines: string[] = [];
 		const bad: Record<string, string | undefined> = { DSI_SLOT: '0' };
@@ -126,7 +126,7 @@ describe('The Home Slot — homeFor / resolveSlotHome (ADR-0136 D1, Task 2.3-T)'
 		it('(c) {DSI_HOME:/tmp/other-floor} with NO slot → true, typed wins, ports untouched (the bare boot is unchanged)', () => {
 			const env: Record<string, string | undefined> = { DSI_HOME: '/tmp/other-floor' };
 			expect(applySlotSugar('build', { env, log: () => {}, info: () => {} })).toBe(true);
-			expect(env).toEqual({ DSI_HOME: '/tmp/other-floor' });
+			expect(env).toEqual({ DSI_HOME: '/tmp/other-floor', DSH_HOME: join(homedir(), '.dsh') });
 		});
 
 		it('(d) unset DSI_HOME + DSI_SLOT=2 → filled from the slot, as before; a blank stamp is a disagreement, not a silent ~/.dsi', () => {
@@ -166,9 +166,13 @@ describe('first-run line for an empty floor home (ADR-0136 D5, Task 2.6-T)', () 
 			const fresh: Record<string, string | undefined> = { DSI_SLOT: '2' };
 			expect(applySlotSugar('pair', { env: fresh, log: () => {}, info: (l) => info.push(l) })).toBe(true);
 			expect(fresh.DSI_HOME).toBe(join(home, '.dsi-2'));
-			expect(info).toEqual(['dsi: floor 2 has its own home ~/.dsi-2 — empty on first run; --wa will pair fresh (ADR-0136 D5)']);
+			expect(info).toEqual([
+				'dsi: floor 2 has its own home ~/.dsi-2 — empty on first run; --wa will pair fresh (ADR-0136 D5)',
+				'dsi: floor 2 has its own harness home ~/.dsh-2 — greenfield boot, nothing copied (set ZAI_API_KEY or use the settings page, ADR-0141 D3)',
+			]);
 
 			mkdirSync(join(home, '.dsi-2'));
+			mkdirSync(join(home, '.dsh-2'));
 			const again: string[] = [];
 			applySlotSugar('pair', { env: { DSI_SLOT: '2' }, log: () => {}, info: (l) => again.push(l) });
 			expect(again).toEqual([]);
@@ -183,16 +187,156 @@ describe('first-run line for an empty floor home (ADR-0136 D5, Task 2.6-T)', () 
 	});
 });
 
+describe('The Brain Home Follows the Digit — DSH_HOME from the slot sugar (ADR-0141 D1/D3, Task 1.2-T)', () => {
+	const HOME2 = join(homedir(), '.dsh-2');
+
+	it('harnessHomeFor mirrors homeFor: bare (null) and slot 1 → ~/.dsh; slot k → ~/.dsh-k', () => {
+		expect(harnessHomeFor(null)).toBe(join(homedir(), '.dsh'));
+		expect(harnessHomeFor(1)).toBe(join(homedir(), '.dsh'));
+		expect(harnessHomeFor(2)).toBe(HOME2);
+		expect(resolveSlotHarnessHome({ slot: 2, env: { DSH_HOME: '/typed' } }).home).toBe('/typed');
+		expect(resolveSlotHarnessHome({ slot: 2, env: {} }).home).toBe(HOME2);
+	});
+
+	it('(a) probe P-D1 green: {DSI_SLOT:2} → DSH_HOME ~/.dsh-2, DSI_HOME ~/.dsi-2, DSH_PORT 3280', () => {
+		const env: Record<string, string | undefined> = { DSI_SLOT: '2' };
+		expect(applySlotSugar('build', { env, log: () => {}, info: () => {} })).toBe(true);
+		expect(env.DSH_HOME?.endsWith('/.dsh-2')).toBe(true);
+		expect(env.DSI_HOME?.endsWith('/.dsi-2')).toBe(true);
+		expect(env.DSH_PORT).toBe('3280');
+	});
+
+	it('(b) {DSI_SLOT:1} → DSH_HOME ~/.dsh; (c) {} bare → DSH_HOME ~/.dsh and the ports untouched', () => {
+		const one: Record<string, string | undefined> = { DSI_SLOT: '1' };
+		expect(applySlotSugar('build', { env: one, log: () => {}, info: () => {} })).toBe(true);
+		expect(one.DSH_HOME).toBe(join(homedir(), '.dsh'));
+		expect(one.DSI_PORT).toBe('5174');
+		const bare: Record<string, string | undefined> = {};
+		expect(applySlotSugar('build', { env: bare, log: () => {}, info: () => {} })).toBe(true);
+		expect(bare.DSH_HOME).toBe(join(homedir(), '.dsh'));
+		for (const key of ['DSI_PORT', 'DSH_PORT', 'GLASS_PORT']) expect(bare[key]).toBeUndefined();
+	});
+
+	it('(d) {DSI_SLOT:2, DSH_HOME:/tmp/other} → false, the D1 remedy line, env untouched — no port, no DSI_HOME filled', () => {
+		const lines: string[] = [];
+		const env: Record<string, string | undefined> = { DSI_SLOT: '2', DSH_HOME: '/tmp/other' };
+		expect(applySlotSugar('pair', { env, log: (l) => lines.push(l), info: () => {} })).toBe(false);
+		expect(lines).toEqual(["dsi: DSI_SLOT=2 but DSH_HOME=/tmp/other names another floor's home — unset it (env -u DSH_HOME …) or drop DSI_SLOT (ADR-0141 D1)"]);
+		expect(env).toEqual({ DSI_SLOT: '2', DSH_HOME: '/tmp/other' });
+		// the real clobber shape: floor 1's inherited brain under a slot-2 launch
+		const clobber: Record<string, string | undefined> = { DSI_SLOT: '2', DSH_HOME: join(homedir(), '.dsh') };
+		expect(applySlotSugar('build', { env: clobber, log: () => {} })).toBe(false);
+		expect(clobber.DSI_HOME).toBeUndefined();
+	});
+
+	it('(e) typed-equal DSH_HOME (absolute and ~/ spelling) → true, kept as typed; (f) {DSH_HOME:/tmp/x} with NO slot → true, typed wins', () => {
+		for (const spelled of [HOME2, '~/.dsh-2', '.dsh-2']) {
+			const env: Record<string, string | undefined> = { DSI_SLOT: '2', DSH_HOME: spelled };
+			expect(applySlotSugar('pair', { env, log: () => {}, info: () => {} })).toBe(true);
+			expect(env.DSH_HOME).toBe(spelled);
+			expect(env.DSH_PORT).toBe('3280');
+		}
+		const typed: Record<string, string | undefined> = { DSH_HOME: '/tmp/x' };
+		expect(applySlotSugar('build', { env: typed, log: () => {}, info: () => {} })).toBe(true);
+		expect(typed).toEqual({ DSH_HOME: '/tmp/x', DSI_HOME: join(homedir(), '.dsi') });
+		// a blank stamp is a disagreement, not a silent ~/.dsh-2
+		const blank: Record<string, string | undefined> = { DSI_SLOT: '2', DSH_HOME: '  ' };
+		expect(applySlotSugar('build', { env: blank, log: () => {} })).toBe(false);
+		expect(blank.DSH_PORT).toBeUndefined();
+	});
+
+	it('(g) the greenfield line: a temp HOME without ~/.dsh-2 → exactly that line; with ~/.dsh-2 present → not emitted', () => {
+		const prev = process.env.HOME;
+		const home = mkdtempSync(join(tmpdir(), 'dsi-harness-home-'));
+		process.env.HOME = home;
+		try {
+			const info: string[] = [];
+			const fresh: Record<string, string | undefined> = { DSI_SLOT: '2' };
+			expect(applySlotSugar('pair', { env: fresh, log: () => {}, info: (l) => info.push(l) })).toBe(true);
+			expect(fresh.DSH_HOME).toBe(join(home, '.dsh-2'));
+			expect(info.filter((l) => l.includes('harness home'))).toEqual(['dsi: floor 2 has its own harness home ~/.dsh-2 — greenfield boot, nothing copied (set ZAI_API_KEY or use the settings page, ADR-0141 D3)']);
+
+			mkdirSync(join(home, '.dsh-2'));
+			const again: string[] = [];
+			applySlotSugar('pair', { env: { DSI_SLOT: '2' }, log: () => {}, info: (l) => again.push(l) });
+			expect(again.filter((l) => l.includes('harness home'))).toEqual([]);
+		} finally {
+			process.env.HOME = prev;
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+});
+
+describe('Attached desks keep the host\'s home — harnessHomeFromSlot (ADR-0141 D1 verb-scoped, Task 5.1-T)', () => {
+	const HOME2 = join(homedir(), '.dsh-2');
+	const attached = { harnessHomeFromSlot: false };
+
+	it('(a) {DSI_SLOT:2, DSH_HOME:~/.dsh} + flag false → true, DSH_HOME kept as typed, DSI_HOME ~/.dsi-2, DSH_PORT 3280', () => {
+		const typed = join(homedir(), '.dsh');
+		const env: Record<string, string | undefined> = { DSI_SLOT: '2', DSH_HOME: typed };
+		expect(applySlotSugar('build', { env, log: () => {}, info: () => {}, ...attached })).toBe(true);
+		expect(env.DSH_HOME).toBe(typed);
+		expect(env.DSI_HOME).toBe(join(homedir(), '.dsi-2'));
+		expect(env.DSH_PORT).toBe('3280');
+	});
+
+	it('(b) {DSI_SLOT:2} + flag false → true and DSH_HOME undefined (never filled from the slot); ports and DSI_HOME still filled', () => {
+		const env: Record<string, string | undefined> = { DSI_SLOT: '2' };
+		expect(applySlotSugar('build', { env, log: () => {}, info: () => {}, ...attached })).toBe(true);
+		expect(env.DSH_HOME).toBeUndefined();
+		expect(env.DSI_HOME).toBe(join(homedir(), '.dsi-2'));
+		expect(env.DSI_PORT).toBe('5274');
+		expect(env.DSH_PORT).toBe('3280');
+		expect(env.GLASS_PORT).toBe('8215');
+	});
+
+	it('(c) the default flag keeps the Wave-1 behaviour — the --sync path is byte-identical: disagreement refused, unset filled', () => {
+		const lines: string[] = [];
+		const refuse: Record<string, string | undefined> = { DSI_SLOT: '2', DSH_HOME: join(homedir(), '.dsh') };
+		expect(applySlotSugar('pair', { env: refuse, log: (l) => lines.push(l), info: () => {} })).toBe(false);
+		expect(lines).toEqual(["dsi: DSI_SLOT=2 but DSH_HOME=" + join(homedir(), '.dsh') + " names another floor's home — unset it (env -u DSH_HOME …) or drop DSI_SLOT (ADR-0141 D1)"]);
+		expect(refuse).toEqual({ DSI_SLOT: '2', DSH_HOME: join(homedir(), '.dsh') });
+		const fill: Record<string, string | undefined> = { DSI_SLOT: '2' };
+		expect(applySlotSugar('pair', { env: fill, log: () => {}, info: () => {} })).toBe(true);
+		expect(fill.DSH_HOME).toBe(HOME2);
+	});
+
+	it('the flag does not touch the DSI_HOME refusal: {DSI_SLOT:2, DSI_HOME:~/.dsi} + flag false → still false', () => {
+		const env: Record<string, string | undefined> = { DSI_SLOT: '2', DSI_HOME: join(homedir(), '.dsi') };
+		expect(applySlotSugar('build', { env, log: () => {}, info: () => {}, ...attached })).toBe(false);
+		expect(env.DSH_PORT).toBeUndefined();
+	});
+
+	it('attached + flag false: no greenfield line for the harness home (the desk owns no ~/.dsh-k)', () => {
+		const prev = process.env.HOME;
+		const home = mkdtempSync(join(tmpdir(), 'dsi-harness-attached-'));
+		process.env.HOME = home;
+		try {
+			const info: string[] = [];
+			const env: Record<string, string | undefined> = { DSI_SLOT: '2' };
+			expect(applySlotSugar('pair', { env, log: () => {}, info: (l) => info.push(l), ...attached })).toBe(true);
+			expect(info.filter((l) => l.includes('harness home'))).toEqual([]);
+			expect(env.DSH_HOME).toBeUndefined();
+		} finally {
+			process.env.HOME = prev;
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+});
+
 describe('launcher wiring — DSI_SLOT in both branches (ADR-0094 D1)', () => {
 	it('imports the module, not a copy; applies it before the pair / the server in both branches; USAGE names it', () => {
 		const src = readFileSync(bin, 'utf8');
-		expect(src).toMatch(/import \{ applySlotSugar \} from '\.\/lib\/slot-sugar\.mjs'/);
+		// Wave 6.1: the import grew applySlotHomes + slotPorts (homes-first, slot-aware port set)
+		expect(src).toMatch(/import \{ (?:\w+, )*applySlotSugar(?:, \w+)* \} from '\.\/lib\/slot-sugar\.mjs'/);
 		const syncBranch = src.slice(src.indexOf("if (flag === '--sync')"), src.indexOf("else if (flag === '--plugin'"));
 		const sugarAt = syncBranch.indexOf('if (!applySlotSugar(mode)) process.exit(64)');
 		expect(sugarAt).toBeGreaterThan(syncBranch.indexOf('parseDevArg(restNoMcp)')); // the mode decides 5k74 vs 5k75
 		expect(sugarAt).toBeLessThan(syncBranch.indexOf('runSyncedPair('));
 		const webBranch = src.slice(src.indexOf("if (command === 'web')"));
-		expect(webBranch.indexOf("if (!applySlotSugar(withDev ? 'pair' : 'build')) process.exit(64)")).toBeLessThan(webBranch.indexOf('startDsiServer('));
+		const webSugarAt = webBranch.indexOf("if (!applySlotSugar(withDev ? 'pair' : 'build', { harnessHomeFromSlot: false })) process.exit(64)");
+		expect(webSugarAt).toBeGreaterThanOrEqual(0); // absent (−1) would order before startDsiServer for free — a false green (found in Wave 5)
+		expect(webSugarAt).toBeLessThan(webBranch.indexOf('startDsiServer('));
 		expect(webBranch.indexOf("arg !== '--tg'")).toBeGreaterThan(-1);
 		expect(src).toMatch(/DSI_SLOT=<k>\s+one digit for the whole floor/);
 	});

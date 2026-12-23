@@ -14,8 +14,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
-	DSH_SETTINGS_PATH,
 	DSI_SETTINGS_PATH,
+	dshSettingsPath,
 	SettingsParseError,
 	migrateLegacyDsiConfig,
 	parseYamlSettings,
@@ -40,7 +40,7 @@ afterEach(() => {
 describe('path resolution', () => {
 	it('defaults to the two homes', () => {
 		expect(DSI_SETTINGS_PATH.endsWith(join('.dsi', 'settings.yaml'))).toBe(true);
-		expect(DSH_SETTINGS_PATH.endsWith(join('.dsh', 'settings.yaml'))).toBe(true);
+		expect(dshSettingsPath().endsWith(join('.dsh', 'settings.yaml'))).toBe(true);
 	});
 	it('resolveSettingsPath maps each target', () => {
 		expect(resolveSettingsPath('dsi', join(tmpRoot, 'a.yaml'))).toBe(join(tmpRoot, 'a.yaml'));

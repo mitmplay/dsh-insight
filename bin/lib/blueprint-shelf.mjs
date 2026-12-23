@@ -25,7 +25,7 @@ import { isRecord } from './dsi-config.mjs';
 import { mirrorSkills } from './mirror-skills.mjs';
 import { dshLauncherCmd } from './plugin-chain.mjs';
 import { profileHasBundle } from './ov-plugin.mjs';
-import { dsiJoinIn, resolveAsset } from '@deepseek-insight/chat-bridge/home.js';
+import { dsiJoinIn, harnessJoin, resolveAsset } from '@deepseek-insight/chat-bridge/home.js';
 
 /** Where a sealed skill comes from: shipped in the package, on the operator's shelf, or a shipped marker. */
 /** @typedef {('package' | 'global' | 'marker')} SkillSource */
@@ -322,9 +322,10 @@ export function applySeal(plan, { templateRoot }) {
 }
 
 /** The profile manifest dsh wrote, or null when the profile does not exist. */
-/** @param {string} profile @param {string} home @returns {Record<string, unknown> | { unparseable: string } | null} */
-function readProfileManifest(profile, home) {
-	const file = join(home, '.dsh', 'profiles', profile, 'package.json');
+/** `home` is the DSI-side base (unused for the profile path since ADR-0141 D2: the profile lives under the HARNESS home, read through the resolver). */
+/** @param {string} profile @returns {Record<string, unknown> | { unparseable: string } | null} */
+function readProfileManifest(profile) {
+	const file = harnessJoin('profiles', profile, 'package.json');
 	if (!present(file)) return null;
 	try {
 		return JSON.parse(readFileSync(file, 'utf-8'));
@@ -367,8 +368,9 @@ export function ensureBlueprints({
 	for (const failure of report.seal.failed) warn(`dsi dsh: sealed folder — could not ${failure.step} ${failure.name}: ${failure.error ?? 'skipped'}`);
 	say(`sealed folders ready — ${report.seal.linked.length} linked, ${report.seal.copied.length} markers copied, ${report.seal.kept.length} kept`);
 
-	const profilePath = join(home, '.dsh', 'profiles', profile, 'package.json');
-	const profileManifest = readProfileManifest(profile, home);
+	// ADR-0141 D2 — the profile manifest lives under the slot's ~/.dsh-k, not floor 1's ~/.dsh.
+	const profilePath = harnessJoin('profiles', profile, 'package.json');
+	const profileManifest = readProfileManifest(profile);
 	if (isRecord(profileManifest) && typeof profileManifest.unparseable === 'string') {
 		report.error = `cannot parse ${profilePath}: ${profileManifest.unparseable}`;
 		warn(`dsi dsh: blueprints not installed — ${report.error}`);

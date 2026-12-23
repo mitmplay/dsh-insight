@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir } from 'node:os';
 import path from 'node:path';
 import Y from 'yaml';
+import { harnessJoin } from '@deepseek-insight/chat-bridge/home.js';
 import { parsePatchDocument } from './cordis-dialect.mjs';
 
 const { YAMLSeq, YAMLMap } = Y;
@@ -79,7 +80,8 @@ const MODEL_ENTRY_NAME = '@deepseek-ai/dsh-agent-default-model';
 export function zaiPatchPath() {
 	if (process.env.DSH_PATCH_PATH !== undefined) return process.env.DSH_PATCH_PATH;
 	const profile = process.env.DSH_PROFILE ?? 'web';
-	return path.join(homedir(), '.dsh', 'profiles', profile, 'cordis.patch.yml');
+	// ADR-0141 D2 — the profile patch lives under the slot's ~/.dsh-k.
+	return harnessJoin('profiles', profile, 'cordis.patch.yml');
 }
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */

@@ -13,17 +13,19 @@ import { promises as fs } from 'node:fs';
 
 // ADR-0136 D2: ONE resolver for the floor's home — re-exported, never re-spelled.
 export { dsiHome, resolveAsset } from '@deepseek-insight/chat-bridge/home.js';
-import { dsiHome } from '@deepseek-insight/chat-bridge/home.js';
+import { dsiHome, harnessHome } from '@deepseek-insight/chat-bridge/home.js';
 
 /** The settings home per target — verbatim, the explorer's `root`.
  *  `dsi` is the floor's own home (ADR-0136 D1: `DSI_HOME`, else `~/.dsi-k` by
  *  the slot sugar, else `~/.dsi`; `DSI_HOME_DIR` stays as the deprecated BASE
- *  alias the settings-home tests use). `dsh` is the Brain's and never moves. */
+ *  alias the settings-home tests use). `dsh` is the Brain's home — the floor's
+ *  `DSH_HOME` (ADR-0141 D2, read through the ONE resolver per call), else
+ *  `<base>/.dsh` where base keeps the same DSI_HOME_DIR seam. */
 export function settingsHomeDir(home: 'dsi' | 'dsh'): string {
 	if (home === 'dsi') return dsiHome();
 	const env = process.env.DSI_HOME_DIR;
 	const base = env !== undefined && env.trim().length > 0 ? env : homedir();
-	return join(base, '.dsh');
+	return harnessHome(process.env, base);
 }
 
 /** Is the target a known home? (The routes' literal gate.) */

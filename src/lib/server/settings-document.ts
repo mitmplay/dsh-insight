@@ -14,10 +14,10 @@
  */
 
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { ensureDsiTokenFile } from '@deepseek-insight/chat-bridge/dsi-token.js';
+import { harnessJoin } from '@deepseek-insight/chat-bridge/home.js';
 import { isConfigRecord } from '$lib/config';
 import { parse, parseDocument, stringify } from 'yaml';
 import { dsiHome } from './settings-home.js';
@@ -28,8 +28,8 @@ export type SettingsTarget = 'dsi' | 'dsh';
 /** `~/.dsi/settings.yaml` — DSI's settings home (post-migration). */
 export const DSI_SETTINGS_PATH = join(dsiHome(), 'settings.yaml');
 
-/** `~/.dsh/settings.yaml` — the harness's settings home (DSH-owned). */
-export const DSH_SETTINGS_PATH = join(homedir(), '.dsh', 'settings.yaml');
+// `~/.dsh/settings.yaml` — the harness's settings home (DSH-owned). ADR-0141 D2:
+// resolved per call through the ONE harness-home resolver, never a frozen constant.
 
 /** Resolve the DSI settings path: explicit arg → env override → default. */
 export function dsiSettingsPath(configPath?: string): string {
@@ -38,7 +38,7 @@ export function dsiSettingsPath(configPath?: string): string {
 
 /** Resolve the DSH settings path: explicit arg → env override → default. */
 export function dshSettingsPath(configPath?: string): string {
-	return configPath ?? process.env.DSH_SETTINGS_PATH ?? DSH_SETTINGS_PATH;
+	return configPath ?? process.env.DSH_SETTINGS_PATH ?? harnessJoin('settings.yaml');
 }
 
 /** Resolve a target to its settings path (unknown targets are a bug at the

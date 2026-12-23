@@ -120,3 +120,29 @@ describe('dsi web & dsh --blueprints behavioral CLI contract (ADR-0119)', () => 
 		}
 	}, 20_000);
 });
+
+describe('Attached desks keep the host\'s home — web verb source pins (ADR-0141 D1 verb-scoped, Task 5.2-T)', () => {
+	it('the web branch sugars with harnessHomeFromSlot: false; the --sync call does not', () => {
+		const src = readFileSync(bin, 'utf8');
+		const webBranch = src.slice(src.indexOf("if (command === 'web')"));
+		expect(webBranch).toContain("if (!applySlotSugar(withDev ? 'pair' : 'build', { harnessHomeFromSlot: false })) process.exit(64)");
+		const syncBranch = src.slice(src.indexOf("if (flag === '--sync')"), src.indexOf("else if (flag === '--plugin'"));
+		expect(syncBranch).toContain('if (!applySlotSugar(mode)) process.exit(64)');
+		expect(syncBranch).not.toContain('harnessHomeFromSlot');
+	});
+
+	it('the web startup line names the harness home — the env value when set, harnessHome() as the default', () => {
+		const src = readFileSync(bin, 'utf8');
+		const webBranch = src.slice(src.indexOf("if (command === 'web')"));
+		const needle = 'harness home ${process.env.DSH_HOME ?? harnessHome()}';
+		const lineAt = webBranch.indexOf(needle);
+		expect(lineAt).toBeGreaterThanOrEqual(0);
+		expect(lineAt).toBeLessThan(webBranch.indexOf('startDsiServer(')); // said BEFORE the server starts, like the --sync startup line
+	});
+
+	it("the web branch's attach semantics are untouched: hostOwnership 'attached' + resolveHostTarget still in place", () => {
+		const webBranch = readFileSync(bin, 'utf8').slice(readFileSync(bin, 'utf8').indexOf("if (command === 'web')"));
+		expect(webBranch).toContain("hostOwnership: 'attached'");
+		expect(webBranch).toContain('resolveHostTarget(');
+	});
+});

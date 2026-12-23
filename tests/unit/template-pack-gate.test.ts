@@ -233,7 +233,7 @@ describe('template bot-presets — the Blueprint Shelf (ADR-0111)', () => {
 			// fact 10: the folder is the whole seal — one entry, a `!!js` that joins ~/.dsi/skills/<blueprint>
 			expect(seal?.customSkillDirs).toHaveLength(1);
 			expect((seal?.customSkillDirs?.[0] as { __jsExpr?: string } | undefined)?.__jsExpr).toBe(
-				"process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:os').homedir(), '.dsi', 'skills', '" + id + "')"
+				"process.getBuiltinModule('node:path').join(process.env.DSI_HOME ?? process.getBuiltinModule('node:os').homedir(), '.dsi', 'skills', '" + id + "')" // ADR-0141 D6: the floor's DSI_HOME first, ~/.dsi is the bare-boot fallback
 			);
 		}
 	});

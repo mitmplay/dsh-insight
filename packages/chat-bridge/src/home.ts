@@ -10,6 +10,11 @@
  * what `tests/unit/dsi-home-guard.test.ts` refuses outside this file and
  * settings-home.ts. Plain Node only (no SvelteKit): imported as SOURCE by the
  * bots and as `home.js` by bin/ and the SvelteKit server (the slot.ts pattern).
+ *
+ * The HARNESS home too (ADR-0141 D2): `harnessHome()` / `harnessJoin()` below
+ * are the ONLY builders of `~/.dsh` — the slot sugar writes `DSH_HOME` once at
+ * boot (D1), everything else reads it here, per call (ADR-0140 D3: never a
+ * module-scope constant). The guard is `tests/unit/dsh-home-guard.test.ts`.
  */
 
 import { existsSync } from 'node:fs';
@@ -37,6 +42,30 @@ export function dsiJoin(...rel: string[]): string {
 /** `join(dsiHome(env, base), …rel)` — for functions that already take the base dir (`~`) as a seam. */
 export function dsiJoinIn(base: string, ...rel: string[]): string {
 	return join(dsiHome(process.env, base), ...rel);
+}
+
+/**
+ * The Harness home of THIS floor (ADR-0141 D2): typed `DSH_HOME` (absolute as-is,
+ * `~` and other relative spellings against base — the slot sugar's resolveTypedHome
+ * rule, Task 1.1-T), else `join(base, '.dsh')`. Per call, never a constant (ADR-0140 D3).
+ */
+export function harnessHome(env: Record<string, string | undefined> = process.env, base: string = homedir()): string {
+	const typed = env.DSH_HOME?.trim();
+	if (typed) {
+		if (typed.startsWith('~')) return resolve(join(base, typed.slice(1)));
+		return isAbsolute(typed) ? resolve(typed) : resolve(base, typed);
+	}
+	return join(base, '.dsh');
+}
+
+/** `join(harnessHome(env, base), …rel)` — for callers that already hold the env/base seam. */
+export function harnessJoinIn(env: Record<string, string | undefined>, base: string, ...rel: string[]): string {
+	return join(harnessHome(env, base), ...rel);
+}
+
+/** `join(harnessHome(), …rel)` — every `~/.dsh` path in bin/ and the server goes through here. */
+export function harnessJoin(...rel: string[]): string {
+	return join(harnessHome(), ...rel);
 }
 
 /**
