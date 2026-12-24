@@ -69,7 +69,10 @@ const serverOnlyTestFiles = [
 	'tests/unit/server/mcp/dsi-face-server.test.ts',
 	'tests/unit/server/mcp/browse-client.test.ts',
 	'tests/unit/api-mcp.test.ts',
-	'tests/unit/server/mcp/wake.test.ts'
+	'tests/unit/server/mcp/wake.test.ts',
+	// The Contract That Tests Itself (ADR-0142): git-spawning guard and process-spawning envelope suites.
+	'tests/unit/agents-md-guard.test.ts',
+	'tests/unit/dispatch-wave.test.ts'
 ];
 
 // Vitest 4 inline test.projects entries do NOT inherit the root vite

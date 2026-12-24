@@ -45,9 +45,7 @@ or forget where it is:
   breaks below depth 1 in this harness. The new session starts at near-zero
   context and prices its steps at ~50-60k instead of the planner's ~100k
   (measured: the 5.7M session; ~25-30% cut, growing on multi-wave runs).
-  The dispatch prompt MUST name the spec folder path **and the report-back target** — the planner's session id, with "send your report to session <id> via session_send_message" (2026-12-24, the Wave-6 wake-up: a prompt that said only "Report: …" produced a finished wave whose report never reached the planner; the operator had to wake it); the planner-side
-  execution todo names the HANDOFF ("task — hand dsi-task to a new session
-  on {spec-folder}"), not a local skill load. The planner reads the new
+  ⛔ The dispatch envelope is built by `scripts/dispatch-wave.mjs` per `dsi-spec` Step 5 — never written by hand (ADR-0143 D1). The planner reads the new
   session's completion report against the Tasks DoD before marking the
   goal complete. Escape hatch: the operator may say "execute here" for a
   tiny wave — then the in-session rules above apply unchanged. The ceremony

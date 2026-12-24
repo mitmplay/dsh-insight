@@ -277,6 +277,7 @@ This is the ONLY checklist output to the user. Declared at the start. Verified a
    [ ]  4.6  Tasks contains unit test tasks for every code-writing task
    [ ]  4.7  All 3 deliverable files semantic coherence: re-read each document fully and grep for stale design terms — does the document contradict itself
    [ ]  4.8  Tasks.json exists, parses via JSON.parse, and its wave and task counts match Tasks.md exactly
+   [ ]  4.9  checklist.md persisted beside the deliverables — numbered and commitment counts match the pinned definition
 
    ⛔ Behavioral Commitments:
    [ ]  I will NOT skip mermaid diagrams in the PRD
@@ -287,7 +288,6 @@ This is the ONLY checklist output to the user. Declared at the start. Verified a
    [ ]  I will generate a unit test task for every code-writing task in Tasks.md
    [ ]  I will NOT let Tasks.md and Tasks.json drift — both render from one internal model, saved together
    [ ]  I will verify all 3 deliverable files exist on disk before declaring done
-   [ ]  I will verify all 3 deliverable files exist on disk before declaring done
    [ ]  I will re-output this checklist at each phase transition (Step 1→2, 2→3)
    [ ]  I will NOT go silent for 60+ seconds without a progress update
    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -296,31 +296,51 @@ This is the ONLY checklist output to the user. Declared at the start. Verified a
 ### Check-Off Rules
 
 - **After each phase transition** (Step 1→2, Step 2→3, Step 3→4), re-output the checklist with `[✅]` for done, `[🔄]` for current, `[ ]` remaining
-- **Before posting any checklist re-render, count its structure**: 5 step headers (0.5, 1, 2, 3, 4) and 22 numbered items (0.5 · 1.1–1.4 · 2.1–2.4 · 3.1–3.5 · 4.1–4.8), each exactly once, line numbers intact — hand-copied renders drop blocks and truncate numbers. Render again when the count is off; declare an already-posted blemish in that message and fix it on the next re-render
+- **Before posting any checklist re-render, count its structure**: 5 step headers (0.5, 1, 2, 3, 4) 23 numbered items (0.5 · 1.1–1.4 · 2.1–2.4 · 3.1–3.5 · 4.1–4.9) and 10 commitments, each exactly once, line numbers intact — hand-copied renders drop blocks and truncate numbers. Render again when the count is off; declare an already-posted blemish in that message and fix it on the next re-render
+- **Persist every render** to `{spec-folder}/checklist.md` — the itemized form, one item per line, marker in column 1; a summary is a deviation (ADR-0143 D5). The render is what `scripts/dispatch-wave.mjs` counts before a dispatch (23 numbered + 10 commitments, no open marker)
 - **At pipeline completion**, output the final checklist: ALL `[✅]`, any `[❌]` for failures
 - **Do NOT deliver without showing the final checklist**
 <!-- RCA: AI-Research/LLMs Skip Mandatory Steps/001. LLMs Skip Mandatory Steps/002.The Visible checklist Pattern/2026-06-11 - The Visible Checklist Pattern - AI Research v1 - report.md -->
 
 ---
 
-## How This Skill Connects to task-executor
+## Step 5 — HANDOFF (ADR-0143 D1, D4)
 
-⛔ **MANDATORY HANDOFF (2026-11-07, earned twice)**: when this skill's four deliverables are saved, the NEXT action in the same session is invoking `dsi-task` (repo skills copy: `skills/dsi-task/SKILL.md`) — its Step 3.10 Wave Executor and Step 3.11 Churn Discipline are the only sanctioned execution path for the produced waves. Do NOT implement the waves inline in the parent; do not end the turn with "deliverables ready" and treat execution as a separate discretionary task. Writing Tasks.md discharges NOTHING — the consuming skill does (AGENTS.md hard gate). Skipping it re-burns the spend the amendments were written to save (2026-11-07: 10.6M lesson, re-paid at 16.6M).
+⛔ **The planner does NOT run `dsi-task` in this session** (AGENTS.md, Split-Session): execution belongs to a NEW NORMAL SESSION, dispatched mechanically. The dispatch envelope is built by `scripts/dispatch-wave.mjs` — never written by hand (a hand-written prompt once omitted the report-back address: 2026-12-24, the Wave-6 wake-up). Writing Tasks.md discharges NOTHING — the consuming skill does (AGENTS.md hard gate). Do not end the turn with "deliverables ready" and treat execution as a discretionary later task.
 
-After `/feature-spec` produces the deliverables, the user can run `/execute-tasks` to begin implementation. The task-executor skill loads the Karpathy context and tasks document produced by this skill.
+In order:
+
+1. Resolve THIS session's id — the planner, and the report-back target.
+2. From the repo root, run `node scripts/dispatch-wave.mjs --spec <this folder> --planner <this session id> [--lane <worktree path>] [--port <52xx>]`. It exits 1 naming the field on a missing planner id, a missing lane, a port outside 5200–5299, or a short/open `checklist.md`. Fix the cause; never hand-write the prompt instead.
+3. Emit the FIVE-ITEM envelope checklist in chat, each item marked only against the script's output (never from memory):
+
+   ```
+   [ ] spec folder
+   [ ] planner session id
+   [ ] lane path and port
+   [ ] report-back target in the prompt
+   [ ] DTSTART from the clock
+   ```
+
+4. Paste the envelope verbatim into `schedule_create`: target `new_once`, the title and the rrule exactly as printed (DTSTART = now + 60 s on the Singapore clock, computed by the script — never a hand-picked time).
+5. `update_goal pause` immediately after creating the schedule (AGENTS.md, No-polling).
+6. Post the standing state: the expected channel — `session_send_message` from the executor session to THIS session id, with "send your report to session <id> via session_send_message" in the prompt — AND the human fallback: the operator pastes the executor's report here → `update_goal resume` → the DoD gate.
+
+The planner reads the executor's report against the Tasks DoD before marking the goal complete.
 
 ```mermaid
 flowchart LR
-    A["/feature-spec"] --> B["PRD + Tasks.md + Tasks.json<br/>+ Karpathy context"]
+    A["/feature-spec"] --> B["PRD + Tasks.md + Tasks.json<br/>+ Karpathy context + checklist.md"]
     B --> C["{project-path}/dev/specs/"]
-    C --> D["User reviews"]
-    D --> E["/execute-tasks {project-path}"]
-    E --> F["task-executor loads<br/>context + tasks from dev/"]
-    F --> G["Wave-by-wave<br/>implementation"]
+    C --> S["Step 5 HANDOFF<br/>scripts/dispatch-wave.mjs"]
+    S --> K["schedule_create new_once<br/>update_goal pause"]
+    K --> N["New normal session<br/>loads dsi-task"]
+    N --> W["Wave-by-wave<br/>implementation"]
+    W -. "session_send_message<br/>report" .-> P["Planner: DoD gate"]
 ```
 
 ## Attention-Degradation Protection
 
-This skill stays SHORT. Phase 2 details reference the karpathy-method skill rather than copying its full content. Phase 3 references the task-executor skill rather than duplicating its checklists. Each skill carries its own context; this skill only orchestrates.
+This skill stays SHORT. Phase 2 details reference the karpathy-method skill rather than copying its full content. Phase 3 references the task-executor skill rather than duplicating its checklists. Each skill carries its own context; this skill only orchestrates. Step 5 exists for the same reason: the handoff statement used to live in AGENTS.md, which a session reads at ~29.5k context and can no longer act on at ~259k — attention follows a U-curve, so the rule that fires last is placed on the skill's last page, where attention is when the step runs (ADR-0143 §2).
 
 Reference: `AI Research/YT-Research/2026-06-22 - Why Long Instructions Make AI Dumber - Attention Degradation Science.md`

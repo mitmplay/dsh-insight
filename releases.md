@@ -1,3 +1,17 @@
+## 0.26.0
+
+Bumped from 0.25.0 — the contract that tests itself: AGENTS.md can no longer shrink silently, and a wave dispatch is built by a script, not by hand.
+
+### Features
+- **The Contract That Tests Itself (ADR-0142)** — a shared anchors module (`scripts/lib/agents-md-contract.mjs`) pins the AGENTS.md passages the skills quote, and a lockstep test fails when either copy drifts (`tests/unit/agents-md-contract.test.ts`).
+- **Pre-commit shrink guard for AGENTS.md** (`scripts/agents-md-guard.mjs`, ADR-0142 D2) — a commit that shrinks a pinned passage is refused unless it carries an `AGENTS-CHANGE` trailer naming the change; refused live in the Live-Verify gate, a witnessed change accepted (`tests/unit/agents-md-guard.test.ts`).
+- **Dispatch envelopes are built by `scripts/dispatch-wave.mjs`** (ADR-0142 D3, ADR-0143 D1/D4) — the Step 5 HANDOFF checklist is itemized only; a short render is refused; `--port` is optional (ADR-0143 D3); the checklist is persisted (`tests/unit/dispatch-wave.test.ts`).
+- **`dsi-spec` Step 5 carries the handoff statement** (`skills/dsi-spec/SKILL.md`, ADR-0143 D1) — AGENTS.md L48 is now a one-line pointer to it, so the contract sits at the point of action instead of 230k tokens upstream (`AGENTS.md`).
+
+### Docs
+- ADR-0142 (The Contract That Tests Itself) and ADR-0143 (Where the Attention Is) Accepted after the Live-Verify gate on main; RCA *The Report That Had No Address* extended (lesson 7, 22-commit history correction); KB note *agents-md-contract*; spec PRD/Tasks (4 waves, 18 tasks, 4 twins) — all under `dev/`.
+
+
 ## 0.25.0
 
 Bumped from 0.24.0 — the brain home follows the digit: every `DSI_SLOT=k` is a second machine (its own `~/.dsh-k`), bootable from one checkout beside a live dev floor.
