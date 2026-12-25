@@ -1,3 +1,18 @@
+## 0.27.1
+
+Bumped from 0.27.0 — the door the bootstrap builds: `dsi dsh --sync` now writes the browse and glass rows itself, and a percent-encoded file link opens like a raw one.
+
+### Features
+- **`dsi dsh --sync` wires the browse and glass rows (ADR-0150, The Door the Bootstrap Builds)** — the one-command install built the Face door but neither of these two. New `bin/lib/patch-row-kit.mjs` (the shared read-patch / row-present / append-rows kit; `face-door-patch.mjs` now imports it and its private copies are gone, `FaceDoorPatchError` still exported), `bin/lib/browse-patch.mjs` (`browseRow`, `planBrowseDoor`, `resolveBrowseCommand`, `addBrowseRow`), `bin/lib/glass-patch.mjs` (`GLASS_ROW`, `addGlassRow`); `bin/dsi.mjs` gains `addBrowseDoor` + `addGlassDoor` at both call sites, exit 65 on a refused patch — `879f4efb`. Pinned by `tests/unit/patch-row-kit.test.ts`, `tests/unit/dsi-browse-patch.test.ts`, `tests/unit/dsi-glass-patch.test.ts`, `tests/unit/browser-rows-wiring.test.ts` (W1 scoped gate: 8 files / 101 tests green).
+- **`dsi-browse-setup` is a versioned skill** — `skills/dsi-browse-setup/SKILL.md` ships in the package (description names the writer: the Cordis MCP row is written by `dsi dsh --sync` / `--blueprints`), README says so in six places, and parity with the repo copy is pinned against git history — `46932f25`. Pinned by `tests/unit/browse-setup-skill.test.ts`; hermetic greenfield Live-Verify R1 PASS.
+
+### Bug fixes
+- **A percent-encoded file-link href now opens (ADR-0151, The Second Spelling)** — the resolver ran only the spelling as written, so of fifty-eight links the raw ones worked and the one that encoded a space as `%20` refused. `resolveFileLinkTarget` now runs the raw spelling completely first, then — only if every probe refuses — the percent-decoded spelling: `decodePercentPath` admits it only when the value contains `%`, decodes without throwing, differs from the input, passes `isFileLinkHref` and carries no `..` segment; the root listing is hoisted so `listRoot` runs at most once across both spellings. `src/lib/utils/file-link.ts` — `20c2fd92`; renderer, handler, consumer, gate and routes untouched. Pinned by `tests/unit/file-link-percent-decoded.test.ts` (cases a–l) and `tests/e2e/file-link-intent.spec.ts` (+1 spaced-file case).
+- **`pnpm check` type error in `tests/unit/browser-navigate-route-branches.test.ts`** — the `it.each` rows carry a label column for the two `%s` placeholders, so vitest typed the callback as a 2-element tuple; the callback accepts the label — `8842e5c6` (check: 0 errors / 0 warnings, file 28/28).
+
+### Docs & decisions
+- ADR-0150 The Door the Bootstrap Builds — RCA (…And a One-Command Install That Wired Neither), ADR D1–D8, spec folder, lane `adr-0150-browser-rows` merged with DoD D1–D12 verified — `02bb5644`, `cc2742b9`, `61750146` (Accepted).
+- ADR-0151 The Second Spelling — RCA (Fifty-Eight Raw Links Worked, the One That Encoded Did Not), ADR, spec folder, lane `adr-0151-second-spelling` merged — `9aa3fae1`, `52e8efdd`, `6018aa9a`, `ecc41310` (§5 fence fix), `6bd69f08`, `836231c9`, `83bb7cc0`.
 ## 0.27.0
 
 Bumped from 0.26.1 — the surface DSI actually uses is now a registry with a guard: every DSH dial is named, audited against the installed host, and locked to the ADR that decided it.

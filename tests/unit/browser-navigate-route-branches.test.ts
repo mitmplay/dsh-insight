@@ -130,7 +130,7 @@ describe('navigate — targetId (ADR-0040 D3)', () => {
 		[7, 'number'],
 		[null, 'null'],
 		[{ id: 't' }, 'object']
-	])('normalizes a %s targetId (%s) to undefined', async (targetId) => {
+	])('normalizes a %s targetId (%s) to undefined', async (targetId, _label) => {
 		navigateMock.mockResolvedValue(undefined);
 		pageInfoMock.mockResolvedValue({});
 		navInfoMock.mockResolvedValue({});

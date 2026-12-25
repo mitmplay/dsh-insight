@@ -46,7 +46,8 @@ test.beforeAll(async () => {
 														'Open [plain.txt](notes/plain.txt) here.',
 														`Deleted worktree: [Completion Notes.md](${MISSING_WORKTREE_PATH})`,
 														'Root file: [README.md](README.md)',
-														'Bare subfolder file: [bare plain.txt](plain.txt)'
+														'Bare subfolder file: [bare plain.txt](plain.txt)',
+										'Encoded link: [spaced](notes/space%20name.txt)'
 													].join('\n\n')
 												}
 											]
@@ -159,4 +160,28 @@ test('clicking a bare subfolder link resolves via workspaceRootDirs (type=direct
 	await expect(page.getByTestId('workspace-file-tab-notes/plain.txt')).toBeVisible();
 	await expect(page.getByText('plain fixture line 1').first()).toBeVisible();
 	await expect(page.getByTestId('floor-toast')).toHaveCount(0);
+});
+
+test('clicking a percent-encoded file link opens the decoded file with no toast (ADR-0151)', async ({
+	page
+}) => {
+	test.setTimeout(45_000);
+	await page.goto(`/?sessionKey=${SID}`);
+	const link = page.locator('a[href="notes/space%20name.txt"]').first();
+	await expect(link).toBeVisible();
+	await expect(link.locator('.flink-icon')).toBeVisible();
+
+	const urlBefore = page.url();
+	const navStarted = page
+		.waitForURL('**/space%20name.txt**', { timeout: 2500 })
+		.then(() => true)
+		.catch(() => false);
+
+	await link.click();
+	// the decoded path is what opens — the tab id carries the real space
+	await expect(page.getByTestId('workspace-file-tab-notes/space name.txt')).toBeVisible();
+	await expect(page.getByText('spaced fixture line 1').first()).toBeVisible();
+	await expect(page.getByTestId('floor-toast')).toHaveCount(0);
+	expect(await navStarted).toBe(false);
+	expect(page.url()).toBe(urlBefore);
 });

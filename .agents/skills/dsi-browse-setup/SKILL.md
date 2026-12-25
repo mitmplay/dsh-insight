@@ -1,13 +1,13 @@
 ---
 name: dsi-browse-setup
-description: Set up @opencode/browse for DSH — detect the --playwright-mcp conflict (in-process glass brain, cannot have both), install the npm package if missing, wire the Cordis MCP patch into ~/.dsh/profiles/web/cordis.patch.yml, pair the Chrome extension via a one-time relay code, then verify live with "Open news.ycombinator.com and tell me the top story". Reserved keyword /dsi-browse-setup.
+description: Set up @opencode/browse for DSH — detect the --playwright-mcp conflict (in-process glass brain, cannot have both), install the npm package if missing, pair the Chrome extension via a one-time relay code, then verify live with "Open news.ycombinator.com and tell me the top story". The Cordis MCP row itself is written by dsi dsh --sync / --blueprints. Reserved keyword /dsi-browse-setup.
 ---
 
 # dsi-browse-setup — the browse bridge, end to end
 
 Companion KB: `dev/onboard/2026-11-13-opencode-browse-mcp.md` — read it for
 WHY (where the install lands, where the pairing code is born, the SC#0/SC#1
-diagrams). This skill is the DO-path: gate → install → patch → pair → verify,
+diagrams). This skill is the DO-path: gate → install → pair → verify,
 stopping at any gate and reporting.
 
 ## Step 0 — which machine am I on? (ADR-0124, HARD STOP)
@@ -48,7 +48,7 @@ ps axww -o pid,command | grep 'bin/dsi.mjs dsh' | grep -v grep
 - Command line contains `--playwright-mcp` → **STOP**. Tell the operator:
   "the floor runs the in-process glass brain; browse MCP cannot coexist with
   it. Drop the flag and restart (`pnpm dsi dsh --sync --dev`), then re-run
-  this skill." Do not patch, do not install.
+  this skill." Do not install, do not pair.
 - No `--playwright-mcp` → continue.
 - Cross-check if argv is ambiguous: the marker env `DSI_MCP_IN_PROCESS=1` on
   the vite child means the glass brain is in (registry.ts reads it at
@@ -67,36 +67,7 @@ After install, sanity-check the shape this machine expects (fnm global root,
 browse --version && readlink ~/.local/bin/browse 2>/dev/null || ls -l ~/.local/bin/browse
 ```
 
-## Gate 3 — the Cordis MCP patch (skip if already present)
-
-```sh
-grep -q 'browser-browse' ~/.dsh/profiles/web/cordis.patch.yml && echo present
-```
-
-If present → skip to Gate 4. If absent, append this block (agent-hygiene:
-write the block to `/tmp/browse-insert.yml` and append with `cat ... >>` —
-never inline YAML with `!!js` inside a JS template string):
-
-```yaml
-- insert:
-    - id: browser-browse
-      name: '@deepseek-ai/dsh-mcp-client'
-      config:
-        serverName: browse
-        transport: stdio
-        command: /Users/wharsojo/.local/bin/browse
-        args: [mcp]
-        env: {}
-        cwd: !!js process.cwd()
-```
-
-Format is pinned by DSH's patch parser (`@deepseek-ai/cordis-plugin-include`);
-the profile patch layer composes at boot, so the wiring survives restarts.
-A restart is required for the insert to land: `pnpm dsi dsh --sync --dev`
-(warn the operator: the restart briefly drops every session, including the
-one running this skill).
-
-## Gate 4 — extension + pairing
+## Gate 3 — extension + pairing
 
 The extension is one-time install; pairing is one-time trust.
 
@@ -110,17 +81,29 @@ browse pair --wait-seconds 300
 3. The relay **mints the code locally** (random, one-time, 10 minutes; stored
    in `~/.local/share/browse/pairing-codes.json` — it is a handshake proof,
    not a vendor secret). Relay the printed instructions verbatim to the
-   operator: **Chrome → Extensions menu → browse → Options → "Pair with a
-   code" → enter the code → Connect.**
+   operator: **Chrome → Extensions menu → browse → Options →
+   "Pair with a code" → enter the code → Connect.**
 4. Collect the background job's output; success is the line
    `✓ Paired Chrome on ...`. Verify with `browse pair --list`.
 5. The extension itself is obtained via `browse extension` (store page or
    unpacked folder) or `browse install --no-open` prints the steps — hand
    those to the operator if `browse pair` reports no extension.
 
+## The Cordis MCP row — written by the bootstrap, never by hand
+
+The `browser-browse` row is written by `dsi dsh --sync` and
+`dsi dsh --blueprints` whenever the `browse` CLI is on `PATH` (ADR-0150 D1);
+it is
+skipped on a `--playwright-mcp` floor (Gate 1), and the bootstrap prints what
+it did (`dsi browse: added …` / `already has …` / `CLI not on PATH — run:
+npm install -g @opencode/browse` / `skipped — --playwright-mcp floor`).
+So the pairing click above is the only step that is yours: after installing
+the CLI, re-run the bootstrap (or simply restart the floor) and read its
+`dsi browse:` line — the row lands composed on the next `dsh web` boot.
+
 ## Final gate — the live verify (always this exact ask)
 
-Once Gates 1–4 pass, verify end to end by asking the operator (or the fresh
+Once the gates pass, verify end to end by asking the operator (or the fresh
 session) the canonical probe:
 
 > **"Open news.ycombinator.com and tell me the top story"**
@@ -133,19 +116,19 @@ Live-proven 2026-11-13: "Jensen Huang resigns — 2757 pts".
 
 Failure handling:
 
-- Tools missing → the patch insert did not compose; re-run Gate 3's grep,
-  check the floor actually restarted.
-- Tools listed but call fails with "not paired" → Gate 4 skipped or token
-  stale; re-run `browse pair`.
+- Tools missing → the row did not compose; re-run the bootstrap and read its
+  `dsi browse:` line, check the floor actually restarted.
+- Tools listed but call fails with "not paired" → the pairing step was
+  skipped or the token is stale; re-run `browse pair`.
 - One story question, one pairing attempt — never loop codes.
 
 ## Boundaries
 
 - Never run browse and the in-process glass brain in the same floor (Gate 1
   is absolute).
-- Never patch DSH config files other than
-  `~/.dsh/profiles/web/cordis.patch.yml` (append-only; never rewrite
-  existing entries).
+- Never hand-write the `browser-browse` row into a DSH config file; the
+  bootstrap owns it (ADR-0150). If it is missing, re-run `dsi dsh --sync` /
+  `--blueprints` and read the `dsi browse:` line.
 - Never mint more than one pairing code per run; codes are one-time and the
   operator's Chrome is the only redeemer.
 - Kills/restarts of the floor are operator-visible actions — announce before,

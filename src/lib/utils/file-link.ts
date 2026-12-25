@@ -32,6 +32,32 @@ export function isFileLinkHref(href: string): boolean {
 }
 
 /**
+ * The second spelling (ADR-0151 The Second Spelling D1/D3): a file-link
+ * href may arrive percent-encoded (`%20` for every space) while the host
+ * lists the file under its real name. Admit the decoded value ONLY when
+ * it is a different, still-safe file-link path: the value must contain
+ * `%`, `decodeURIComponent` must not throw, the result must differ from
+ * the input, pass `isFileLinkHref` (an encoded scheme or `//` refused the
+ * same way as its raw form) and carry no `..` segment (an encoded
+ * `%2E%2E` never reaches the probe). Born HERE, in the resolver's terms —
+ * never in `parseFileLinkHref`, which keeps the href as written.
+ * Returns the decoded spelling, or null when there is no second one.
+ */
+export function decodePercentPath(path: string): string | null {
+	if (!path.includes('%')) return null;
+	let decoded: string;
+	try {
+		decoded = decodeURIComponent(path);
+	} catch {
+		return null;
+	}
+	if (decoded === path) return null;
+	if (!isFileLinkHref(decoded)) return null;
+	if (hasDotDotSegment(decoded)) return null;
+	return decoded;
+}
+
+/**
  * Normalize a file-link href to a workspace-relative path: strip a
  * leading './', collapse duplicate slashes, strip a single leading slash.
  * Returns null when the path escapes the workspace ('..' anywhere) or
@@ -235,6 +261,13 @@ export async function workspaceFileExists(
  * resolution changed — a root-basename collision must not silently win.
  * Returns the workspace-relative path to publish, or null when both
  * candidates refuse (the click drops).
+ *
+ * ADR-0151 The Second Spelling D2: the path as written (raw) is probed
+ * completely FIRST — classic candidates, then the deep fallback — and only
+ * then the percent-decoded spelling (`decodePercentPath`) runs the very
+ * same two stages. Bounded: ≤ 3 classic probes per spelling, 6 total. The
+ * first candidate the host confirms is the return value, whichever
+ * spelling produced it. The root is listed at most ONCE across both.
  */
 export async function resolveFileLinkTarget(
 	sessionId: string,
@@ -243,40 +276,48 @@ export async function resolveFileLinkTarget(
 	exists: (sessionId: string, path: string) => Promise<boolean> = workspaceFileExists,
 	listRoot?: (sessionId: string) => Promise<string[]>
 ): Promise<string | null> {
-	const resolved = resolveFileLinkPath(path, root);
-	// The spine workspace can sit ABOVE the session's real DSH workspace
-	// (harness root vs repo root) — so the candidate list also tries the
-	// path minus its first segment. Bounded: at most 3 probes, then the
-	// honest drop. The HOST stays the existence/confinement authority.
-	const candidates: string[] = [resolved];
-	const slash = resolved.indexOf('/');
-	if (slash !== -1 && resolved !== path) candidates.push(resolved.slice(slash + 1));
-	if (!candidates.includes(path)) candidates.push(path);
-	for (const candidate of candidates) {
-		if (await exists(sessionId, candidate)) return candidate;
-	}
-	// Deep fallback (2026-10-05 incident): the harness floor can be the
-	// session root while the assistant's bare link lives under a repo
-	// subdirectory (root ~/agentic-ai, file deepseek-insight/src/...). The
-	// classic candidates never ADD a prefix, so they all miss. List the
-	// root ONCE and probe <top-level-dir>/<path> with early exit — bounded
-	// by the root's top-level directory count.
-	if (listRoot && resolved !== '' && !hasDotDotSegment(resolved)) {
-		try {
-			const dirs = await listRoot(sessionId);
-			// ADR-0120 D4: if the path's first segment is already a top-level
-			// workspace directory (e.g. a deleted worktree under deepseek-insight/),
-			// prepending another root folder cannot be right — skip wasted probes.
-			const firstSeg = resolved.split('/')[0] ?? '';
-			if (firstSeg === '' || !dirs.includes(firstSeg)) {
-				for (const dir of dirs) {
-					if (dir === '' || dir === '.' || dir === '..') continue;
-					const candidate = dir + '/' + resolved;
-					if (await exists(sessionId, candidate)) return candidate;
+	const decoded = decodePercentPath(path);
+	const spellings: string[] = [path];
+	if (decoded !== null) spellings.push(decoded);
+	// The root listing is hoisted so listRoot is called at most ONCE across
+	// both spellings (ADR-0151 D2); null = not yet listed, refused → [].
+	let rootDirs: string[] | null = null;
+	for (const spelling of spellings) {
+		const resolved = resolveFileLinkPath(spelling, root);
+		// The spine workspace can sit ABOVE the session's real DSH workspace
+		// (harness root vs repo root) — so the candidate list also tries the
+		// path minus its first segment. Bounded: at most 3 probes, then the
+		// honest drop. The HOST stays the existence/confinement authority.
+		const candidates: string[] = [resolved];
+		const slash = resolved.indexOf('/');
+		if (slash !== -1 && resolved !== spelling) candidates.push(resolved.slice(slash + 1));
+		if (!candidates.includes(spelling)) candidates.push(spelling);
+		for (const candidate of candidates) {
+			if (await exists(sessionId, candidate)) return candidate;
+		}
+		// Deep fallback (2026-10-05 incident): the harness floor can be the
+		// session root while the assistant's bare link lives under a repo
+		// subdirectory (root ~/agentic-ai, file deepseek-insight/src/...). The
+		// classic candidates never ADD a prefix, so they all miss. List the
+		// root ONCE and probe <top-level-dir>/<path> with early exit — bounded
+		// by the root's top-level directory count.
+		if (listRoot && resolved !== '' && !hasDotDotSegment(resolved)) {
+			try {
+				if (rootDirs === null) rootDirs = await listRoot(sessionId);
+				// ADR-0120 D4: if the path's first segment is already a top-level
+				// workspace directory (e.g. a deleted worktree under deepseek-insight/),
+				// prepending another root folder cannot be right — skip wasted probes.
+				const firstSeg = resolved.split('/')[0] ?? '';
+				if (firstSeg === '' || !rootDirs.includes(firstSeg)) {
+					for (const dir of rootDirs) {
+						if (dir === '' || dir === '.' || dir === '..') continue;
+						const candidate = dir + '/' + resolved;
+						if (await exists(sessionId, candidate)) return candidate;
+					}
 				}
+			} catch {
+				// listing refused → the honest drop stands
 			}
-		} catch {
-			// listing refused → the honest drop stands
 		}
 	}
 	return null;

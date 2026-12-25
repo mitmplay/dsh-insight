@@ -49,6 +49,10 @@ import { addZaiProvider as addZaiPatch, zaiPatchPath } from './lib/zai-patch.mjs
 // and --blueprints write the mcp-server-dsi row into the active profile so the
 // operator's OWN desk session answers /dsi-telegram and /dsi-whatsapp.
 import { addFaceDoorRows, planFaceDoor, slotsPresent } from './lib/face-door-patch.mjs';
+// ADR-0150 D1–D6: the two browser rows the bootstrap writes itself — the
+// `browse` CLI's MCP row and the glass client row — on --sync and --blueprints.
+import { addBrowseRow, planBrowseDoor, resolveBrowseCommand } from './lib/browse-patch.mjs';
+import { addGlassRow } from './lib/glass-patch.mjs';
 // ADR-0136 D2/D4: the one resolver of the floor's home — stamped into every child beside DSI_UI.
 import { dsiHome, harnessHome } from '@deepseek-insight/chat-bridge/home.js';
 import { ensureGlassBrowser } from './lib/glass-browser-bootstrap.mjs';
@@ -283,6 +287,9 @@ if (command === 'dsh') {
 		// ADR-0137 D1: one row per floor that has a home here. The k ≥ 2 url is
 		// static, so the mode decides its port now (build → 5k74, --dev → 5k75).
 		if (planFaceDoor({ verb: 'sync', tg: tg.flag, wa: wa.flag })) addFaceDoor(parseDevArg(restNoMcp).mode === 'build' ? 'build' : 'dev');
+		// ADR-0150 D5/D6: the browser rows ride every --sync (Gate 1 skips browse).
+		addBrowseDoor({ playwrightMcp: withPlaywrightMcp });
+		addGlassDoor();
 		runSkillsMirror();
 		applyDshPathSugar();
 		applyDshVersionSugar();
@@ -443,6 +450,9 @@ if (command === 'dsh') {
 		// ADR-0129 D3: the one-shot verb writes the desk row unconditionally —
 		// this is what makes the skills' `dsi dsh --blueprints` advice true.
 		addFaceDoor('build');
+		// ADR-0150 D5: --blueprints writes them too — no flag is parsed on this verb.
+		addBrowseDoor({ playwrightMcp: false, verb: 'blueprints' });
+		addGlassDoor();
 		runSkillsMirror();
 		const report = ensureBlueprints({ templateRoot: path.resolve(dsiTemplatePath(), '..'), webVersion: process.env.DSH_WEB_VERSION ?? dshWebVersion() });
 		if (report.ok) {
@@ -885,6 +895,57 @@ function addFaceDoor(mode) {
 		return;
 	}
 	console.log(`dsi face-door: added ${result.added.join(', ')} to ${target} — restart dsh web if it is already running`);
+}
+
+/** Write the `browse` CLI's MCP row (browser-browse) into the active profile's
+ *  cordis.patch.yml when the CLI is on PATH (ADR-0150 D1–D3, D5, D6). A
+ *  `--playwright-mcp` floor (Gate 1) or an absent CLI writes nothing and says
+ *  why on one line. Exits 65 when the patch file is not a parseable patch
+ *  array — the same fail-loud contract as addFaceDoor.
+ *  @param {{ playwrightMcp: boolean, verb?: 'sync' | 'blueprints' }} options */
+function addBrowseDoor({ playwrightMcp, verb = 'sync' }) {
+	const command = resolveBrowseCommand(spawnSync);
+	const plan = planBrowseDoor({ verb, onPath: command !== null, playwrightMcp });
+	if (!plan.write) {
+		if (plan.reason === 'cli-absent') {
+			console.log('dsi browse: CLI not on PATH — run: npm install -g @opencode/browse, then re-run');
+		} else {
+			console.log('dsi browse: skipped — --playwright-mcp floor (Gate 1)');
+		}
+		return;
+	}
+	const target = zaiPatchPath();
+	let result;
+	try {
+		result = addBrowseRow(target, command);
+	} catch (error) {
+		console.error(`dsi browse: ${error?.message ?? error}`);
+		process.exit(65);
+	}
+	if (result.added.length === 0) {
+		console.log('dsi browse: already has browser-browse — nothing to do');
+		return;
+	}
+	console.log(`dsi browse: added browser-browse to ${target} — restart dsh web if it is already running`);
+}
+
+/** Write the glass client row (preset-app-dev-glass-browser-mcp) into the
+ *  active profile's cordis.patch.yml (ADR-0150 D4–D6). An existing row wins.
+ *  Exits 65 when the patch file is not a parseable patch array. */
+function addGlassDoor() {
+	const target = zaiPatchPath();
+	let result;
+	try {
+		result = addGlassRow(target);
+	} catch (error) {
+		console.error(`dsi glass: ${error?.message ?? error}`);
+		process.exit(65);
+	}
+	if (result.added.length === 0) {
+		console.log('dsi glass: already has the glass row — nothing to do');
+		return;
+	}
+	console.log(`dsi glass: added preset-app-dev-glass-browser-mcp to ${target} — restart dsh web if it is already running`);
 }
 
 /** Plant the shipped skills into the operator's skill mirror

@@ -105,7 +105,8 @@ const STUB_WS_LEVELS = new Map<string, StubListRow[]>([
 		{ name: 'notes', type: 'directory' }
 	]],
 	['notes', [
-		{ name: 'plain.txt', type: 'file' }
+		{ name: 'plain.txt', type: 'file' },
+		{ name: 'space name.txt', type: 'file' }
 	]]
 ]);
 
@@ -113,6 +114,8 @@ const STUB_WS_LEVELS = new Map<string, StubListRow[]>([
 const STUB_WS_FS: Record<string, StubWsEntry> = {
 	'README.md': { kind: 'file', text: STUB_WS_README },
 	'notes/plain.txt': { kind: 'file', text: STUB_WS_NOTES },
+	// ADR-0151 The Second Spelling: a spaced name behind a %20-encoded href.
+	'notes/space name.txt': { kind: 'file', text: 'spaced fixture line 1\nspaced fixture line 2' },
 	notes: { kind: 'dir', text: '' }
 };
 

@@ -30,20 +30,22 @@
 //      through cordis-dialect.mjs, the only place that spells the js tag. This
 //      module never spells it; `config.url` is the dialect's js-expr object and
 //      the tag is attached on stringify by JS_EXPR_TAG.identify.
+// ADR-0150 D7: the read / present / write mechanics live in patch-row-kit.mjs
+//      — this module keeps only the door's own rows and plan.
 // Throws FaceDoorPatchError on an unparsable / non-array patch file; the bin
 // wiring turns that into exit 65.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import Y from 'yaml';
 import { zaiPatchPath } from './zai-patch.mjs';
 import { parseSlot, slotPorts } from './slot-sugar.mjs';
-import { parsePatchDocument } from './cordis-dialect.mjs';
+import { PatchRowError, appendRows, readPatch } from './patch-row-kit.mjs';
 
-const { YAMLSeq, YAMLMap } = Y;
-
-export class FaceDoorPatchError extends Error {}
+/** The door's own error; a kit failure (PatchRowError) is one too, so the
+ *  launcher's exit-65 catch and the existing tests see one class. */
+export class FaceDoorPatchError extends PatchRowError {}
 
 const MANAGER = '@deepseek-ai/dsh-mcp-manager/server';
 
@@ -134,27 +136,6 @@ export function planFaceDoor({ verb, tg, wa }) {
 	return verb === 'blueprints' || Boolean(tg || wa);
 }
 
-/** @param {string} target */
-function readPatch(target) {
-	let doc;
-	if (existsSync(target)) {
-		doc = parsePatchDocument(readFileSync(target, 'utf-8'));
-		if (doc.errors.length > 0) {
-			const message = /** @type {any} */ (doc.errors[0])?.message ?? doc.errors[0];
-			throw new FaceDoorPatchError(`cannot parse ${target}: ${message}`);
-		}
-		// An empty file or one holding only comments parses to null contents: an empty sequence.
-		if (doc.contents === null) doc.contents = new YAMLSeq();
-		if (!(doc.contents instanceof YAMLSeq) || doc.contents.items.some((row) => !(row instanceof YAMLMap))) {
-			throw new FaceDoorPatchError(`${target} is not a Cordis patch array of entries`);
-		}
-	} else {
-		doc = parsePatchDocument('');
-		doc.contents = new YAMLSeq();
-	}
-	return doc;
-}
-
 /** Append the door rows of every floor in `slots` that is still missing.
  *  Returns { added, path } — added lists the row ids newly written, in slot order.
  *  Idempotence is per id and value-level (same as the --zai writer): the
@@ -164,28 +145,16 @@ function readPatch(target) {
  *  @param {ReadonlyArray<number | string>} slots the floors to ensure, default [1]
  *  @param {'build' | 'dev'} [mode] which UI port a k ≥ 2 row points at */
 export function addFaceDoorRows(target = zaiPatchPath(), slots = [1], mode = 'build') {
-	const doc = readPatch(target);
-	const seq = /** @type {InstanceType<typeof YAMLSeq<InstanceType<typeof YAMLMap>>>} */ (doc.contents);
-	/** @param {string} id */
-	const idPresent = (id) =>
-		seq.items.some((row) => {
-			if (row.get('id') === id) return true;
-			const inserted = row.get('insert');
-			return inserted instanceof Y.YAMLSeq && inserted.items.some((item) => item instanceof YAMLMap && item.get('id') === id);
-		});
-
 	const wanted = [...new Set(slots.map(Number))].filter(validSlot).sort((a, b) => a - b);
-	const missing = wanted.map((k) => faceDoorRow(k, mode)).filter((row) => !idPresent(row.id));
-	if (missing.length === 0) {
-		return { added: [], path: target };
+	const rows = wanted.map((k) => faceDoorRow(k, mode));
+	try {
+		return appendRows(readPatch(target), target, rows);
+	} catch (error) {
+		// The kit speaks PatchRowError; this door's callers (launcher exit 65,
+		// the shipped tests) have always seen FaceDoorPatchError — re-tag, same text.
+		if (error instanceof PatchRowError && !(error instanceof FaceDoorPatchError)) throw new FaceDoorPatchError(error.message);
+		throw error;
 	}
-
-	seq.add(doc.createNode({ insert: missing }));
-	mkdirSync(path.dirname(target), { recursive: true });
-	const temp = `${target}.${process.pid}.tmp`;
-	writeFileSync(temp, doc.toString().replace(/\n*$/, '\n'), 'utf-8');
-	renameSync(temp, target);
-	return { added: missing.map((row) => row.id), path: target };
 }
 
 /** Today's one-row spelling — `addFaceDoorRows(target, [1])`. Kept for the
