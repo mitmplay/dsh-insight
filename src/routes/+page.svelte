@@ -471,7 +471,7 @@
 				<!-- Born-Late Panel (ADR-0059 T3): the dead card is one owned
 				     component; the retry rides the route's wire fetcher. -->
 				<DeadSessionCard
-					message={pageFeeds.deadSessions[p.sessionId]}
+					failure={pageFeeds.deadSessions[p.sessionId]}
 					onretry={() => void pageFeeds.retryDead(p.sessionId, (id) => floorApi.fetchColdFromWire(id))}
 					onclose={() => floorApi.removePanel(p.id)}
 				/>

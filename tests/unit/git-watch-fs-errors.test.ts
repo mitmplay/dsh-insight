@@ -16,10 +16,13 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+/** The fake fs.watch handle: a plain EventEmitter plus the fs.FSWatcher close(). */
+type FakeWatcher = EventEmitter & { close: () => void };
+
 const fake = vi.hoisted(() => {
 	return {
 		/** fs.watch targets handed out, in creation order. */
-		watchers: [] as Array<{ target: string; emitter: unknown }>,
+		watchers: [] as Array<{ target: string; emitter: FakeWatcher }>,
 		/** targets for which fs.watch throws. */
 		throwFor: new Set<string>(),
 		statusQueue: [] as Array<string[] | null | 'throw'>,
@@ -34,7 +37,7 @@ vi.mock('node:fs', async (importOriginal) => {
 		...real,
 		watch: (target: string, listener: (kind: string, name: string | null) => void) => {
 			if (fake.throwFor.has(target)) throw new Error('ENOENT ' + target);
-			const emitter = new EventEmitter() as EventEmitter & { close: () => void };
+			const emitter = new EventEmitter() as FakeWatcher;
 			emitter.close = vi.fn();
 			emitter.on('fire', (kind: string, name: string | null) => listener(kind, name));
 			fake.watchers.push({ target, emitter });
@@ -59,7 +62,7 @@ import {
 	watcherRefCount
 } from '$lib/server/git-watch';
 
-type Emitter = EventEmitter & { close: () => void };
+type Emitter = (typeof fake.watchers)[number]['emitter'];
 
 function tmpDir(prefix: string): string {
 	const dir = mkdtempSync(join(tmpdir(), 'dsi-gitwatch-fs-' + prefix + '-'));

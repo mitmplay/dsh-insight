@@ -62,6 +62,41 @@ describe('AccessModeChip — read state', () => {
 		expect(chip.textContent).not.toContain('danger-full-access');
 		cleanup();
 	});
+
+	// ADR-0146 D4 — a FOLDED custom state explains its two knobs in the
+	// trigger title; a projected custom (no knobs) stays a bare label.
+	it('custom with knobs describes its sandbox and approval in the trigger title', () => {
+		const { target, cleanup } = mountChip({
+			permission: {
+				...permissionWith('custom'),
+				knobs: { preset: 'workspace-write', sandbox: 'workspace-write', approval: 'never' }
+			}
+		});
+		const chip = target.querySelector('[data-testid="access-mode-chip"]') as HTMLElement;
+		expect(chip.getAttribute('title')).toBe('Custom — writes inside the workspace, never asks for approval.');
+		expect(chip.textContent).toContain('Custom');
+		cleanup();
+	});
+
+	it('custom without knobs (host projection) carries no title — no crash', () => {
+		const { target, cleanup } = mountChip({ permission: permissionWith('custom') });
+		const chip = target.querySelector('[data-testid="access-mode-chip"]') as HTMLElement;
+		expect(chip.getAttribute('title')).toBeNull();
+		expect(chip.getAttribute('aria-label')).toBe('Access mode, current: Custom');
+		cleanup();
+	});
+
+	it('an unknown knob name passes through raw in the custom sentence (R6 degrade)', () => {
+		const { target, cleanup } = mountChip({
+			permission: {
+				...permissionWith('custom'),
+				knobs: { preset: 'deploy-preset', sandbox: 'deploy-sandbox', approval: 'on-request' }
+			}
+		});
+		const chip = target.querySelector('[data-testid="access-mode-chip"]') as HTMLElement;
+		expect(chip.getAttribute('title')).toBe('Custom — deploy-sandbox, on-request.');
+		cleanup();
+	});
 });
 
 describe('AccessModeChip — menu + pick (R5)', () => {
@@ -392,4 +427,3 @@ describe('AccessModeChip — dismissal contract (spec 2026-11-01)', () => {
 		cleanup();
 	});
 });
-

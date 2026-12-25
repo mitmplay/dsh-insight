@@ -59,8 +59,9 @@ const BARE_ROW = {
 	},
 };
 
+/** @param {number | null} k */
 function validSlot(k) {
-	return Number.isInteger(k) && k >= 1 && k <= 9;
+	return k !== null && Number.isInteger(k) && k >= 1 && k <= 9;
 }
 
 /** The row of floor k's door (ADR-0137 D1/D2).
@@ -101,6 +102,7 @@ export const FACE_DOOR_ROW = faceDoorRow(1);
  *  @param {Record<string, string | undefined>} [env] */
 export function slotsPresent(env = process.env) {
 	const slots = new Set([1]);
+	/** @type {string[]} */
 	let names = [];
 	try {
 		names = readdirSync(homedir());
@@ -112,7 +114,7 @@ export function slotsPresent(env = process.env) {
 		if (m) slots.add(Number(m[1]));
 	}
 	const own = parseSlot(env.DSI_SLOT);
-	if (validSlot(own)) slots.add(own);
+	if (own !== null && validSlot(own)) slots.add(own);
 	const typedHome = env.DSI_HOME?.trim();
 	if (typedHome) {
 		const m = /^\.dsi-([2-9])$/.exec(path.basename(typedHome.replace(/[\\/]+$/, '')));
@@ -132,6 +134,7 @@ export function planFaceDoor({ verb, tg, wa }) {
 	return verb === 'blueprints' || Boolean(tg || wa);
 }
 
+/** @param {string} target */
 function readPatch(target) {
 	let doc;
 	if (existsSync(target)) {
@@ -163,6 +166,7 @@ function readPatch(target) {
 export function addFaceDoorRows(target = zaiPatchPath(), slots = [1], mode = 'build') {
 	const doc = readPatch(target);
 	const seq = /** @type {InstanceType<typeof YAMLSeq<InstanceType<typeof YAMLMap>>>} */ (doc.contents);
+	/** @param {string} id */
 	const idPresent = (id) =>
 		seq.items.some((row) => {
 			if (row.get('id') === id) return true;

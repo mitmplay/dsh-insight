@@ -20,6 +20,12 @@ import type { WidthClamp } from '@deepseek-insight/container-base';
 const clampWidth: WidthClamp = (width, kind) => clampPanelWidth(width, kind as DsiPanelEntry['kind']);
 import { parseFileLinkHref, resolveFileLinkTarget, workspaceRootDirs } from '$lib/utils/file-link';
 import type { ColdLoad } from '$lib/services/workspace/page-feeds.svelte';
+import {
+	failureFromHostCode,
+	tailFailed,
+	wireLost,
+	type ColdFailure
+} from '$lib/services/conversation/cold-failure';
 import type { DsiEntry, DsiPanelEntry } from '$lib/types';
 import {
 	st,
@@ -224,12 +230,17 @@ export async function openFileLinkFromMarkdown(sessionId: string, rawHref: strin
  *  running+pending/settled answers; /history carries hasMore. Its
  *  beforeSeq anchor needs the tail's lastSeq, so the events response
  *  resolves first — the only serialization. W2 (T2.6): moved wholesale
- *  from the route — a pure wire read over the global fetch. */
-export async function fetchColdOverHttp(sessionId: string): Promise<ColdLoad | null> {
+ *  from the route — a pure wire read over the global fetch.
+ *
+ *  ADR-0145 D4: every failure classifies itself before leaving this
+ *  function — a refused route is wire-lost; an ok:false body maps its
+ *  host code through the shared vocabulary; a body that fails without
+ *  naming any error is an honest tail-failed. `null` is retired. */
+export async function fetchColdOverHttp(sessionId: string): Promise<ColdLoad | ColdFailure> {
 	const eventsRes = await fetch(
 		`/api/dsh/session/${encodeURIComponent(sessionId)}/events?full=1`
 	);
-	if (!eventsRes.ok) return null;
+	if (!eventsRes.ok) return wireLost(`the cold twin's /events route answered HTTP ${eventsRes.status}`);
 	const events = (await eventsRes.json()) as {
 		ok: boolean;
 		entries?: DsiEntry[];
@@ -243,7 +254,12 @@ export async function fetchColdOverHttp(sessionId: string): Promise<ColdLoad | n
 		deliverables?: ColdLoad['deliverables'];
 		error?: { code: string; message: string };
 	};
-	if (!events.ok) return null;
+	if (!events.ok) {
+		if (!events.error) {
+			return tailFailed(`the cold twin answered ok:false with no error shape (HTTP ${eventsRes.status})`);
+		}
+		return failureFromHostCode(events.error.code ?? 'unknown', events.error.message ?? '');
+	}
 	const lastSeq = events.lastSeq ?? -1;
 	// Tail hasMore: /history requires beforeSeq; anchor just under the
 	// tail — a non-empty older page means older history exists.
@@ -278,15 +294,18 @@ export async function fetchColdOverHttp(sessionId: string): Promise<ColdLoad | n
 	};
 }
 
-/** The cold-reply frame's data leg (the floor stream hub's answer). */
+/** The cold-reply frame's data leg (the floor stream hub's answer).
+ *  ADR-0145 D3/D4: the frame carries the classified failure when the
+ *  load is null — exactly one of the two legs is non-null. */
 interface FloorColdReplyWire {
 	requestId?: string;
 	load?: ColdLoad | null;
+	failure?: ColdFailure | null;
 }
 
-/** The wire round trip's reply timeout: a lost reply resolves null
- *  through the existing dead-card path — NEVER a hung loader (the
- *  pageFeeds coldInFlight guard depends on the settle). */
+/** The wire round trip's reply timeout: a lost reply resolves wire-lost
+ *  through the dead-card path — NEVER a hung loader (the pageFeeds
+ *  coldInFlight guard depends on the settle). */
 export const COLD_REPLY_TIMEOUT_MS = 8000;
 
 /**
@@ -294,19 +313,19 @@ export const COLD_REPLY_TIMEOUT_MS = 8000;
  * on THE floor wire — one tiny POST carries the request; the session tail
  * (the EXTRACTED buildColdTail the HTTP route also serves) rides back as
  * a cold-reply frame. The requester matches by requestId (a stale or
- * foreign reply is ignored); a lost/timed-out reply resolves null.
+ * foreign reply is ignored); a lost/timed-out reply resolves wire-lost.
  * The HTTP dual fetch survives ONLY behind the no-EventSource platform
  * guard (unit environments). page-feeds.svelte.ts and the +page.svelte
  * panel branches are untouched — this swap is invisible above the seam.
  */
-export async function fetchColdFromWire(sessionId: string): Promise<ColdLoad | null> {
+export async function fetchColdFromWire(sessionId: string): Promise<ColdLoad | ColdFailure> {
 	if (typeof EventSource === 'undefined') return fetchColdOverHttp(sessionId);
 	const requestId =
 		typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
 			? crypto.randomUUID()
 			: 'req-' + Math.random().toString(36).slice(2);
-	let settle: ((value: ColdLoad | null) => void) | null = null;
-	const replyPromise = new Promise<ColdLoad | null>((resolve) => {
+	let settle: ((value: ColdLoad | ColdFailure) => void) | null = null;
+	const replyPromise = new Promise<ColdLoad | ColdFailure>((resolve) => {
 		settle = resolve;
 	});
 	// Subscribe FIRST (the reply channel must be live before the request
@@ -314,7 +333,11 @@ export async function fetchColdFromWire(sessionId: string): Promise<ColdLoad | n
 	const off = subscribeFloorChannel<FloorColdReplyWire>('cold-reply', undefined, (data) => {
 		if (!data || typeof data !== 'object') return;
 		if (data.requestId !== requestId) return; // a stale/foreign reply — ignored
-		settle?.(data.load ?? null);
+		// ADR-0145 D4: the frame's classified failure rides through; a
+		// frame with NEITHER leg (an old server mid-HMR — load:null,
+		// failure:null) is honestly wire-lost, the one value null used
+		// to lie about.
+		settle?.(data.failure ?? data.load ?? wireLost('the cold-reply frame carried neither load nor failure'));
 	});
 	// RCA 2026-12-02 (the first cold load on a fresh page loses the wire
 	// race): subscribe alone does NOT put the reply sink on the server —
@@ -328,10 +351,13 @@ export async function fetchColdFromWire(sessionId: string): Promise<ColdLoad | n
 	await whenFloorWireOpen(2000);
 	// The timeout backstop starts BEFORE the request: a POST that hangs in
 	// a starved socket pool (the freeze this ADR kills) must still settle
-	// null — a backstop created after an await can never fire. A
+	// wire-lost — a backstop created after an await can never fire. A
 	// background-tab throttle can stretch the wait, but it ends.
-	const timer = new Promise<null>((resolve) => {
-		setTimeout(() => resolve(null), COLD_REPLY_TIMEOUT_MS);
+	const timer = new Promise<ColdFailure>((resolve) => {
+		setTimeout(
+			() => resolve(wireLost(`the cold reply never landed within ${COLD_REPLY_TIMEOUT_MS} ms`)),
+			COLD_REPLY_TIMEOUT_MS
+		);
 	});
 	try {
 		const res = await fetch('/api/floor/stream', {
@@ -339,11 +365,12 @@ export async function fetchColdFromWire(sessionId: string): Promise<ColdLoad | n
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ requestId, sessionId })
 		});
-		if (!res.ok) return null; // the wire refused the request — dead card
-		// Lost reply → null on the timeout; a matched reply resolves early.
+		if (!res.ok) return wireLost(`the floor wire refused the cold request: HTTP ${res.status}`);
+		// Lost reply → wire-lost on the timeout; a matched reply resolves early.
 		return await Promise.race([replyPromise, timer]);
-	} catch {
-		return null; // a failed POST is the dead-card path, never a throw
+	} catch (err) {
+		// a failed POST classifies wire-lost — the dead-card path, never a throw
+		return wireLost(`the cold-request POST failed: ${err instanceof Error ? err.message : String(err)}`);
 	} finally {
 		off();
 	}

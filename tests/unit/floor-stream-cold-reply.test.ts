@@ -52,7 +52,12 @@ async function requestCold(requestId: string, sessionId: string) {
 	await answerColdRequest(requestId, sessionId);
 	await done;
 	off();
-	const reply = frames[1].data as { requestId: string; sessionId: string; load: Record<string, unknown> | null };
+	const reply = frames[1].data as {
+		requestId: string;
+		sessionId: string;
+		load: Record<string, unknown> | null;
+		failure: { kind: string; code?: string; message: string } | null;
+	};
 	return { reply, frames };
 }
 
@@ -99,6 +104,7 @@ describe('floor cold-reply wire frame (ADR-0088 D2, 1.2-T)', () => {
 		expect(load.pendingAnswers).toEqual([{ rpcId: 'r1' }]);
 		expect(load.settledAnswers).toEqual([{ rpcId: 'r0' }]);
 		expect(load.permission).toMatchObject({ current: 'default' }); // PermissionSelection ingest
+		expect(reply.failure).toBeNull(); // exactly-one invariant: success carries no failure
 		// the hasMore probe anchored just under the tail (lastSeq + 1)
 		expect((holder.conn as { historyPage: ReturnType<typeof vi.fn> }).historyPage).toHaveBeenCalledWith('sess-1', 3);
 	});
@@ -108,6 +114,9 @@ describe('floor cold-reply wire frame (ADR-0088 D2, 1.2-T)', () => {
 		const { reply } = await requestCold('req-2', 'ghost');
 		expect(reply.requestId).toBe('req-2');
 		expect(reply.load).toBeNull();
+		// ADR-0145 D3: the null now names itself — an unclassified throw
+		// through the real tail build is an honest tail-failed.
+		expect(reply.failure).toEqual({ kind: 'tail-failed', message: 'NO_SESSION' });
 	});
 
 	it('a failing tail answers null AND the wire survives — the next request resolves', async () => {
@@ -119,8 +128,24 @@ describe('floor cold-reply wire frame (ADR-0088 D2, 1.2-T)', () => {
 		holder.conn = makeConn({ history });
 		const { reply: dead } = await requestCold('req-3', 'sess-1');
 		expect(dead.load).toBeNull();
+		expect(dead.failure?.kind).toBe('tail-failed');
 		const { reply: alive } = await requestCold('req-4', 'sess-1');
 		expect(alive.load).not.toBeNull();
+		expect(alive.failure).toBeNull();
 		expect((alive.load as { lastSeq: number }).lastSeq).toBe(1);
+	});
+
+	it('a transport throw answers wire-lost — the lying-card scenario (ADR-0145 D3, 1.2-T)', async () => {
+		holder.conn = makeConn({
+			history: vi.fn(async () => {
+				throw new Error('dsh-connection: transport failure for session/history: HTTP 503');
+			})
+		});
+		const { reply } = await requestCold('req-5', 'sess-1');
+		expect(reply.load).toBeNull();
+		expect(reply.failure).toEqual({
+			kind: 'wire-lost',
+			message: 'dsh-connection: transport failure for session/history: HTTP 503'
+		});
 	});
 });

@@ -47,6 +47,7 @@ export function readLogs(paths) {
 	return { entries, skipped, files };
 }
 
+/** @param {string} iso */
 const hhmm = (iso) => iso.slice(11, 16);
 
 /**
@@ -63,7 +64,9 @@ export function renderReport(logs, md = false) {
 	const rotations = logs.entries.filter((e) => e.action === 'rotate' || e.action === 'forced').length;
 	const skips = logs.entries.filter((e) => e.action === 'skip').length;
 	// ADR-0133 Amendment 1: the bot-owned beat — sent vs skipped per log, then the total.
+	/** @param {string} file */
 	const beatsSent = (file) => logs.entries.filter((e) => e.file === file && e.action === 'beat').length;
+	/** @param {string} file */
 	const beatsSkipped = (file) => logs.entries.filter((e) => e.file === file && e.action === 'beat-skip').length;
 	const beatRows = logs.files.map((f) => `| ${f} | ${beatsSent(f)} | ${beatsSkipped(f)} |`);
 	const beats = logs.entries.filter((e) => e.action === 'beat').length;

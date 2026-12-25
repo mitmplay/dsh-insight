@@ -16,6 +16,7 @@ import { ghostRowsFor } from '$lib/services/lineage/lineage';
 import { movePanelLineage, type MoveFacts } from '$lib/services/lineage/lineage-move';
 import type { PanelRow } from '$lib/services/conversation/workspace-context.svelte';
 import { SYSTEM_PROMPT_DISPLAY_PATH } from '$lib/services/conversation/injected-shelf';
+import type { ColdFailure } from '$lib/services/conversation/cold-failure';
 
 /** The manager row's label — the ADR §8 pinned string (W5 renders it as
  *  the sidebar row text and the `Focused - Prompt Manager` chip). */
@@ -131,7 +132,9 @@ export interface PanelRowsInput {
 	panels: readonly DsiPanelEntry[];
 	spineRows: readonly DsiSessionSummary[];
 	coldCache: Readonly<Record<string, PanelRowsCold | undefined>>;
-	deadSessions: Readonly<Record<string, string>>;
+	/** ADR-0145: the failure values are kind-carrying now; the row
+	 *  derivations only ever test existence (never the string). */
+	deadSessions: Readonly<Record<string, ColdFailure>>;
 	edgeCache: Readonly<Record<string, string>>;
 	lineageFacts: LineageFacts;
 	moveFacts: MoveFacts;

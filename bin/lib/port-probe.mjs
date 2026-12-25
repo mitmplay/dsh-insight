@@ -52,6 +52,9 @@ export function portInUse(host, port, connect = defaultConnect) {
 	return connect({ host, port });
 }
 
+/** @type {Map<string, Promise<boolean>>} */
+const IN_FLIGHT = new Map();
+
 /** ADR-0135 D3 — ONE wait per `host:port`, shared by every waiter. While a
  *  wait is running, a second caller receives the SAME promise: one probe per
  *  tick however many doors wait, and promise reactions run in registration
@@ -66,7 +69,6 @@ export function portInUse(host, port, connect = defaultConnect) {
  *  @param {number} budgetMs
  *  @param {{ connect?: typeof defaultConnect, sleep?: (ms: number) => Promise<void>, inFlight?: Map<string, Promise<boolean>> }} [deps]
  *  @returns {Promise<boolean>} */
-const IN_FLIGHT = new Map();
 export function waitPortListening(host, port, budgetMs, deps = {}) {
 	const { connect = defaultConnect, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), inFlight = IN_FLIGHT } = deps;
 	const key = `${host}:${port}`;

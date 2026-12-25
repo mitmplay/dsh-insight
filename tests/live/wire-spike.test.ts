@@ -9,7 +9,7 @@
  * hand-rolled envelope:
  *   1. session.list round trip (cookie fence crossed)
  *   2. remote.mux follow baseline: subscribe + waitForProjections lands values
- *   3. session/page tail read for a real session (events + hasMore), then a
+ *   3. session/events tail read for a real session (events + hasMore), then a
  *      beforeSeq page strictly below the head
  *   4. agentPreset.list round trip (picker source of truth)
  *   5. session.create → real sessionId (scratch, /tmp)
@@ -61,7 +61,7 @@ describe.skipIf(!liveGate)('DSH live wire spike (0.1.2)', { timeout: 30_000 }, (
 		expect(typeof block?.values).toBe('object');
 	});
 
-	it('3. session/page reads the tail for a real session; beforeSeq pages strictly below', async () => {
+	it('3. session/events reads the tail for a real session; beforeSeq pages strictly below', async () => {
 		const conn = getDshConnection();
 		const { items } = await conn.listSessions();
 		const withLedger = items.find((r) => (r.turns ?? 0) > 0);

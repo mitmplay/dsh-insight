@@ -70,7 +70,13 @@ const settle = async () => {
 
 describe('WorkspaceFilePanel — the chunk gate race (diff lane)', () => {
 	it('leaving the diff view while the diff import is in flight aborts the stale diff mount', async () => {
-		const props = reactiveProps({ sessionId: 's1', path: 'doc.md', root: '/ws/a', view: 'diff', onclose: () => {} });
+		const props = reactiveProps({
+			sessionId: 's1',
+			path: 'doc.md',
+			root: '/ws/a',
+			view: 'diff' as 'edit' | 'diff', // typed as the panel's prop union: the test flips it to 'edit' below
+			onclose: () => {}
+		});
 		const target = document.createElement('div');
 		document.body.appendChild(target);
 		const instance = mount(WorkspaceFilePanel, { target, props });

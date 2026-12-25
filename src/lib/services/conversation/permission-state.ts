@@ -49,6 +49,11 @@ export interface DsiPermission {
 	current: string;
 	/** Switchable presets in table order; NEVER contains `custom`. */
 	options: DsiPresetOption[];
+	/** ADR-0146 D4: the two description ingredients of a `custom` state.
+	 *  Present ONLY when `current === CUSTOM_PRESET` on the store's live
+	 *  read state (the folded knobs). Never set by `permissionFromProjection`
+	 *  — a host projection never carries knobs. */
+	knobs?: KnobState;
 }
 
 /** One preset table entry: the knob bundle + presentation (DSH PresetSpec). */

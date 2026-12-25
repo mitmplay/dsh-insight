@@ -22,7 +22,7 @@ import { readDshAuthConfig } from './insight-config';
  *
  * Live-verified 2026-08-29 against dsh-0.1.2-alpha.1 (cd5ef81481):
  * session/list, session/create, session/prompt, session/rename,
- * session/selectModel, session/modelCatalog, session/page, session/cancel,
+ * session/selectModel, session/modelCatalog, session/events, session/cancel,
  * session/attachment, agentPresets/list, workspace/create, commands/list
  * (verified on the wire, never called by DSI — no DSH_METHODS entry),
  * commands/execute, directoryPicker/pick. DSH_METHODS below is the canonical
@@ -40,7 +40,10 @@ export const DSH_METHODS = {
 	/** args `{}` — `_request` is reserved-empty (acceptsUndefined). */
 	list: 'session/list',
 	/** args `{request:{address,throughSeq,beforeSeq?,maxMessages?}}` → `{records,hasMore}`. */
-	page: 'session/page',
+	/** `session/events` since dsh 0.4.0-alpha.1 (a0a5d0b15a5 deleted the
+	 *  deprecated `session/page`; same request envelope, `cursor` added on
+	 *  the reply — RCA 2026-12-25 "The Reaped Session That Was Alive"). */
+	page: 'session/events',
 	prompt: 'session/prompt',
 	cancel: 'session/cancel',
 	create: 'session/create',

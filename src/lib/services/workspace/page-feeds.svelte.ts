@@ -20,6 +20,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import { pruneSync } from '$lib/services/chat/prompt-sync.svelte';
 import { bornAt, refreshScheduleLedger } from '$lib/services/schedule-ledger.svelte';
 import { spineFeed, subscribeSpineFeed } from '$lib/services/conversation/spine-feed.svelte';
+import type { ColdFailure } from '$lib/services/conversation/cold-failure';
 import type { DsiEntry } from '$lib/types';
 
 /** Cold-load shape the panels consume (server seed + dual fetch). */
@@ -45,7 +46,9 @@ export interface ColdLoad {
 class PageFeeds {
 	coldCache = $state<Record<string, ColdLoad | undefined>>({});
 	coldInFlight = $state(new SvelteSet<string>());
-	deadSessions = $state<Record<string, string>>({});
+	/** ADR-0145 D6: the failure itself, not one string for nine causes —
+	 *  the card renders by kind. */
+	deadSessions = $state<Record<string, ColdFailure>>({});
 	edgeCache = $state<Record<string, string>>({});
 	/** ADR-0059 D1: a ledger birth heals a dead entry ONCE - the guard
 	 *  keeps a second ledger tick (or a re-recorded card) from looping. */
@@ -66,21 +69,23 @@ class PageFeeds {
 	 *  session card, loader clear in `finally`). The fetcher is injected:
 	 *  the wire call stays the route's (`fetchCold` reads the host
 	 *  config); the bookkeeping lives here. */
-	async runCold(sessionId: string, fetchCold: (id: string) => Promise<ColdLoad | null>): Promise<void> {
+	async runCold(sessionId: string, fetchCold: (id: string) => Promise<ColdLoad | ColdFailure>): Promise<void> {
 		if (this.coldCache[sessionId] !== undefined || this.coldInFlight.has(sessionId)) return;
 		this.coldInFlight = new SvelteSet(this.coldInFlight).add(sessionId);
 		try {
 			const cold = await fetchCold(sessionId);
-			if (cold !== null) {
-				this.coldCache = { ...this.coldCache, [sessionId]: cold };
-			} else {
+			if ('kind' in cold) {
 				// Honest state (commitment 7): the host no longer knows this
-				// session — an error card with close, never a stuck loader or
-				// a page crash. Sibling panels are unaffected (per-panel state).
+				// session (or the load failed otherwise) — the failure is
+				// recorded AS CLASSIFIED (ADR-0145 D6), an error card by
+				// kind, never a stuck loader or a page crash. Sibling panels
+				// are unaffected (per-panel state).
 				this.deadSessions = {
 					...this.deadSessions,
-					[sessionId]: `Session ${sessionId} not found on the DSH host. It may have been reaped.`
+					[sessionId]: cold
 				};
+			} else {
+				this.coldCache = { ...this.coldCache, [sessionId]: cold };
 			}
 		} finally {
 			const next = new SvelteSet(this.coldInFlight);
@@ -94,7 +99,7 @@ class PageFeeds {
 	 *  the card (honest). Respects the same guards as runCold: a cached
 	 *  load just drops the card; an in-flight cold is not re-entered —
 	 *  the card stays until that flight settles and re-records. */
-	async retryDead(sessionId: string, fetchCold: (id: string) => Promise<ColdLoad | null>): Promise<void> {
+	async retryDead(sessionId: string, fetchCold: (id: string) => Promise<ColdLoad | ColdFailure>): Promise<void> {
 		if (this.coldCache[sessionId] !== undefined) {
 			const { [sessionId]: _drop, ...rest } = this.deadSessions;
 			this.deadSessions = rest;
@@ -122,7 +127,7 @@ class PageFeeds {
 		 *  the cold load re-runs once - the born-late panel self-heals with
 		 *  no reload and no clicks. The ledger fetch stays the shared
 		 *  single-flight read (no new wire traffic). */
-		fetchCold?: (id: string) => Promise<ColdLoad | null>
+		fetchCold?: (id: string) => Promise<ColdLoad | ColdFailure>
 	): () => void {
 		$effect(() => {
 			pruneSync(new Set(getConversationSessionIds()));
@@ -138,19 +143,22 @@ class PageFeeds {
 			// Shelf's own 30s poll uses its OWN fetch and never touches the
 			// shared join, so without a pulse the born map never refreshes while
 			// a dead panel sits open and D1 starves. The pulse rides the SAME
-			// shared single-flight read, arms ONLY while a dead entry exists,
-			// and only fires when the page is visible — zero steady-state wire
-			// traffic for healthy floors, none while hidden.
+			// shared single-flight read, arms ONLY while a `session-unknown`
+			// entry exists (ADR-0145 D7 — transport and refusal kinds can
+			// never be born late, so pulsing for them re-arms a heal that
+			// cannot happen), and only fires when the page is visible — zero
+			// steady-state wire traffic for healthy floors, none while hidden.
 			$effect(() => {
-				const hasDead = Object.keys(this.deadSessions).length > 0;
-				if (!hasDead) return;
+				const hasReapable = Object.values(this.deadSessions).some((f) => f.kind === 'session-unknown');
+				if (!hasReapable) return;
 				const timer = setInterval(() => {
 					if (document.visibilityState === 'visible') void refreshScheduleLedger();
 				}, 30_000);
 				return () => clearInterval(timer);
 			});
 			$effect(() => {
-				for (const id of Object.keys(this.deadSessions)) {
+				for (const [id, failure] of Object.entries(this.deadSessions)) {
+					if (failure.kind !== 'session-unknown') continue; // D7: only the reaped can be born late
 					const born = bornAt(id); // reactive read: re-runs on ledger ticks
 					if (born === null || this.autoHealDone.has(id)) continue;
 					this.autoHealDone.add(id);

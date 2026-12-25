@@ -942,10 +942,9 @@ describe('fetchColdFromWire (dual fetch, W2 T2.6-T)', () => {
 		const cold = await fetchColdFromWire('s1');
 		expect(calls[0]).toContain('/events?full=1');
 		expect(calls[1]).toContain('/history?beforeSeq=8'); // lastSeq + 1
-		expect(cold?.lastSeq).toBe(7);
-		expect(cold?.running).toBe(true);
-		expect(cold?.hasMore).toBe(true); // an older page exists
-		expect(cold?.title).toBeNull(); // the dual fetch carries no session row
+		// ADR-0145: the seam returns ColdLoad | ColdFailure — toMatchObject
+		// fails honestly if a failure object ever lands here (no lastSeq).
+		expect(cold).toMatchObject({ lastSeq: 7, running: true, hasMore: true, title: null });
 	});
 
 	it('empty older history page + hasMore flag respects both signals', async () => {
@@ -956,14 +955,13 @@ describe('fetchColdFromWire (dual fetch, W2 T2.6-T)', () => {
 			return jsonResponse({ ok: true, entries: [], hasMore: true });
 		}));
 		const cold = await fetchColdFromWire('s1');
-		expect(cold?.hasMore).toBe(true);
-		expect(cold?.lastSeq).toBe(-1);
+		expect(cold).toMatchObject({ hasMore: true, lastSeq: -1 });
 	});
 
-	it('a refused events call returns null without touching /history', async () => {
+	it('a refused events call answers wire-lost without touching /history (ADR-0145 D4)', async () => {
 		const f = vi.fn(async () => jsonResponse({ ok: false }, 500));
 		vi.stubGlobal('fetch', f);
-		expect(await fetchColdFromWire('s1')).toBeNull();
+		expect(await fetchColdFromWire('s1')).toMatchObject({ kind: 'wire-lost' });
 		expect(f).toHaveBeenCalledTimes(1);
 	});
 });

@@ -11,5 +11,22 @@
 		"strict": true,
 		"allowImportingTsExtensions": true,
 		"moduleResolution": "bundler"
-	}
+	},
+	// `exclude` in an extending config REPLACES the base's list (it is not merged), so the
+	// generated .svelte-kit/tsconfig.json excludes are repeated here verbatim.
+	"exclude": [
+		"node_modules/**",
+		"src/service-worker.js",
+		"src/service-worker/**/*.js",
+		"src/service-worker.ts",
+		"src/service-worker/**/*.ts",
+		"src/service-worker.d.ts",
+		"src/service-worker/**/*.d.ts",
+		// ADR-0139 D2 / ADR-0140 D3 planted strays for tests/unit/dsi-home-guard.test.ts and
+		// tests/unit/dsh-home-guard.test.ts: their content is INTENTIONALLY the stray spelling
+		// (bare join/homedir/dsiJoin with no import) and must stay that way so the guard is
+		// proven to catch it. They are read as TEXT by the guard tests, never imported or
+		// executed, so they are not type-checked. Everything else under tests/ stays checked.
+		"tests/unit/fixtures/home-guard-strays/**"
+	]
 }

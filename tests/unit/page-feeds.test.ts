@@ -2,6 +2,7 @@ import { flushSync } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { pageFeeds, type ColdLoad } from '$lib/services/workspace/page-feeds.svelte';
+import { failureFromHostCode, wireLost } from '$lib/services/conversation/cold-failure';
 import { effectRoot } from '../stubs/runes-helpers.svelte';
 
 const { pruneSync, subscribeSpineFeed } = vi.hoisted(() => ({
@@ -58,15 +59,25 @@ describe('page-feeds registries (ADR-0018 W2 task 2.2)', () => {
 
 	it('runCold skips the fetch when the session is already cached', async () => {
 		pageFeeds.primeSeed('cached', cold());
-		const fetcher = vi.fn(async () => null);
+		const fetcher = vi.fn(async () => wireLost('unused'));
 		await pageFeeds.runCold('cached', fetcher);
 		expect(fetcher).not.toHaveBeenCalled();
 	});
 
-	it('runCold records an honest dead-session card on null (commitment 7)', async () => {
-		await pageFeeds.runCold('gone', async () => null);
-		expect(pageFeeds.deadSessions['gone']).toContain('not found on the DSH host');
+	it('runCold records the failure AS CLASSIFIED — the entry carries its kind (commitment 7, ADR-0145 D6)', async () => {
+		await pageFeeds.runCold('gone', async () => wireLost('floor wire down'));
+		expect(pageFeeds.deadSessions['gone']).toEqual({ kind: 'wire-lost', message: 'floor wire down' });
 		expect(pageFeeds.coldInFlight.has('gone')).toBe(false);
+	});
+
+	it('runCold records session-unknown for a session/not-found host code (the ONLY reaped kind)', async () => {
+		await pageFeeds.runCold('reaped-1', async () => failureFromHostCode('session/not-found', 'no such session'));
+		expect(pageFeeds.deadSessions['reaped-1']).toEqual({ kind: 'session-unknown', message: 'no such session' });
+	});
+
+	it('runCold records host-refused with the code verbatim', async () => {
+		await pageFeeds.runCold('frozen-1', async () => failureFromHostCode('session/frozen', 'frostbitten'));
+		expect(pageFeeds.deadSessions['frozen-1']).toMatchObject({ kind: 'host-refused', code: 'session/frozen' });
 	});
 
 	it('runCold de-duplicates a session already in flight (singleton trap guard)', async () => {

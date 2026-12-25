@@ -85,6 +85,28 @@ Also check `SESSION_FORMAT_VERSION`, the `SessionEventMap` members (a new
 model-visible event type is a DSI rendering opportunity), and the
 `ignorable: true` rule (unknown events required-on-read unless marked).
 
+**d. The deprecations DSI is still dialing** (added 2026-12-25, RCA "The
+Reaped Session That Was Alive"): a rename moves a spelling and the greps
+above catch it; a *deprecation* moves nothing — both names answer, every
+"unchanged" check passes honestly, and the clock runs out one edition later.
+DSH kept `session/page` alive and flagged for 61 days (documented
+2026-10-25, `7c7b0217664`), five release KBs verified it "unchanged", and
+`a0a5d0b15a5` deleted it on 2026-12-16. So, at the OLD tag, read the READMEs
+for the word and cross every hit against DSI's registry:
+
+```sh
+git grep -n -i "deprecated" <old> -- 'packages/api/*/README.md' | grep -oE "[a-zA-Z]+/[a-zA-Z-]+"
+# then: is any flagged name in DSI's DSH_METHODS (src/lib/server/dsh-rpc.ts)?
+git grep -c "<flagged-name>" <new> -- packages   # 0 = already deleted in this range
+```
+
+Every flagged name DSI dials is a dated **debt row** in the KB ("owed by the
+edition that deletes it — verify present at `<new>` before relying on it"),
+and a name that reads 0 at `<new>` is a break, not a debt. The stub must
+agree with the host: diff `tests/e2e/dsh-stub.ts`'s `case '<method>'` list
+against the registry walk in step 3 — a stub that still answers a removed
+name keeps the e2e suite green against a host that no longer exists.
+
 ## 3. Check DSI's matchers against the diff
 
 For every wire string, code spelling, or validation message that moved,
@@ -153,6 +175,8 @@ decision this note surfaces but does not answer.>
 Answer each aloud, yes or no:
 
 1. Did the range start at the edition the previous KB actually verified, and cover every gap since?
+   And did step 2d run — the old tag's READMEs grepped for "deprecated", every
+   hit crossed against `DSH_METHODS`, each one a debt row or a proved deletion?
 2. Were all three touchpoints diffed at the tags — not read from commit messages or notes alone?
    For the ledger: was the known-event-type SET set-diffed across declaring files (step 2c),
    not one file diff? A per-file diff can pass while the vocabulary moves — the 2026-09-09 Missed Rename.
@@ -168,8 +192,9 @@ standing "no".
 
 ## 7. Mirror discipline
 
-The repo-local copy (`.agents/skills/dsi-release-kb/SKILL.md`, DSI repo) is
-the versioned source of truth; the mirror at `~/.agents/skills/dsi-release-kb/`
+The repo-local copy (`skills/dsi-release/SKILL.md`, DSI repo) is
+the versioned source of truth; the mirror at `~/.agents/skills/dsi-release/`
 makes it visible to every harness host's `skills/list`. After editing the
 repo copy, re-copy it to the mirror — a skill the slash menu never sees is
 a skill nobody invokes (RCA 2026-09-03 — The Skill the Slash Menu Never Saw).
+Verify with `cmp skills/dsi-release/SKILL.md ~/.agents/skills/dsi-release/SKILL.md`.

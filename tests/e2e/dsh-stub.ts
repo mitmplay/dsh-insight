@@ -495,7 +495,7 @@ export interface StubState {
 	/** directoryPicker/pick scripted result — the picked path, or null when
 	 *  the operator cancels the OS dialog. */
 	pickDirectoryResult: string | null;
-	/** session/page size (shift-drain spec, 2026-08-26): default 100 keeps
+	/** session/events size (shift-drain spec, 2026-08-26): default 100 keeps
 	 *  every existing spec byte-identical (the whole older ledger arrives in
 	 *  one page); a spec POSTs a smaller number to make the ledger genuinely
 	 *  multi-page. A page call's maxMessages overrides when present. */
@@ -1141,7 +1141,7 @@ export class DshStubHost {
 	}
 
 	/** The live cursor for a session: the max seq its LEDGER covers (the
-	 *  host's asOfSeq — session/page throughSeq is validated against it).
+	 *  host's asOfSeq — session/events throughSeq is validated against it).
 	 *  Deliberately NOT state.lastSeq: specs inflate that field as a push
 	 *  waterline (resetState's 1e6), and a wire cursor above the real ledger
 	 *  would jump the app's buffer waterline past every later live event. */
@@ -1359,13 +1359,13 @@ export class DshStubHost {
 			// A beforeSeq page ends at beforeSeq−1 over the merged pool. NO
 			// projections block — the live permissions/imageLimits ride the
 			// streams (guide Part 2).
-			case 'session/page': {
+			case 'session/events': {
 				const address = (req.address ?? {}) as { sessionId?: unknown };
 				const sessionId = address.sessionId;
 				const rows = this.ledgerFor(sessionId);
 				const throughSeq = Number(req.throughSeq);
 				if (!Number.isFinite(throughSeq)) {
-					throw { code: 'arguments-invalid', message: 'stub: session/page needs a numeric throughSeq' };
+					throw { code: 'arguments-invalid', message: 'stub: session/events needs a numeric throughSeq' };
 				}
 				const cursor = this.cursorFor(sessionId);
 				if (throughSeq > cursor) {

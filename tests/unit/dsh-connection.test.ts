@@ -449,7 +449,7 @@ describe('dsh-connection — resync from ledger (BC-4)', () => {
 	it('resyncFromLedger replaces the buffer with the ledger tail', async () => {
 		const conn = makeConn({
 			'session/list': { items: [{ sessionId: 's1', running: false, projections: { asOfSeq: 9 } }] },
-			'session/page': { records: [{ type: 'event', event: frameEvent(9) }], hasMore: true }
+			'session/events': { records: [{ type: 'event', event: frameEvent(9) }], hasMore: true }
 		});
 		const events = await conn.resyncFromLedger('s1');
 		expect(events.map((e) => e.seq)).toEqual([9]);
@@ -460,7 +460,7 @@ describe('dsh-connection — resync from ledger (BC-4)', () => {
 	it('resync discards stale stream state (no dupes possible)', async () => {
 		const conn = makeConn({
 			'session/list': { items: [{ sessionId: 's1', running: false, projections: { asOfSeq: 9 } }] },
-			'session/page': { records: [{ type: 'event', event: frameEvent(9) }], hasMore: false }
+			'session/events': { records: [{ type: 'event', event: frameEvent(9) }], hasMore: false }
 		});
 		const events = await conn.resyncFromLedger('s1');
 		expect(events.map((e) => e.seq)).toEqual([9]);
@@ -621,7 +621,7 @@ describe('dsh-connection — history paging cursor', () => {
 				seen[method] = JSON.parse(init?.body ?? '{}') as Record<string, unknown>;
 				const values: Record<string, unknown> = {
 					'session/list': { items: [{ sessionId: 's1', running: false, projections: { asOfSeq: 9 } }] },
-					'session/page': { records: [], hasMore: false }
+					'session/events': { records: [], hasMore: false }
 				};
 				return Promise.resolve(
 					new Response(
@@ -641,7 +641,7 @@ describe('dsh-connection — history paging cursor', () => {
 		// the list watermark froze at 9 (nothing projected since).
 		followSnapshot(socket, 's1', 30, []);
 		await conn.history('s1');
-		const request = ((seen['session/page']?.payload as { args?: { request?: Record<string, unknown> } })
+		const request = ((seen['session/events']?.payload as { args?: { request?: Record<string, unknown> } })
 			?.args?.request) ?? {};
 		expect(request['throughSeq']).toBe(30);
 	});
@@ -657,7 +657,7 @@ describe('dsh-connection — history paging cursor', () => {
 				seen[method] = JSON.parse(init?.body ?? '{}') as Record<string, unknown>;
 				const values: Record<string, unknown> = {
 					'session/list': { items: [{ sessionId: 's1', running: false, projections: { asOfSeq: 9 } }] },
-					'session/page': { records: [], hasMore: false }
+					'session/events': { records: [], hasMore: false }
 				};
 				return Promise.resolve(
 					new Response(
@@ -670,7 +670,7 @@ describe('dsh-connection — history paging cursor', () => {
 			backoffScheduleMs: [10]
 		});
 		await conn.history('s1');
-		const request = ((seen['session/page']?.payload as { args?: { request?: Record<string, unknown> } })
+		const request = ((seen['session/events']?.payload as { args?: { request?: Record<string, unknown> } })
 			?.args?.request) ?? {};
 		expect(request['throughSeq']).toBe(9);
 	});
@@ -1708,10 +1708,10 @@ describe('dsh-connection — W3 forwards (create / presets / historyPage)', () =
 		expect(selected).toBeNull();
 	});
 
-	it('historyPage sends beforeSeq and returns the ledger page (0.1.2 session/page)', async () => {
+	it('historyPage sends beforeSeq and returns the ledger page (0.1.2 session/events)', async () => {
 		const conn = makeConn({
 			'session/list': { items: [{ sessionId: 's1', running: false, projections: { asOfSeq: 30 } }] },
-			'session/page': { records: [{ type: 'event', event: frameEvent(12) }], hasMore: true }
+			'session/events': { records: [{ type: 'event', event: frameEvent(12) }], hasMore: true }
 		});
 		const page = await conn.historyPage('s1', 20);
 		expect(page.events.map((e) => e.event.seq)).toEqual([12]);
@@ -2045,7 +2045,7 @@ describe('dsh-connection — subagent parent-addressing (2026-08-31)', () => {
 	}
 
 	function pagePayload(seen: Record<string, Record<string, unknown>>): Record<string, unknown> {
-		const page = seen['session/page'];
+		const page = seen['session/events'];
 		return ((page?.payload as { args?: { request?: Record<string, unknown> } })?.args?.request) ?? {};
 	}
 
@@ -2056,7 +2056,7 @@ describe('dsh-connection — subagent parent-addressing (2026-08-31)', () => {
 			fetchFn: recordingFetch(
 				{
 					'session/list': { items: [subagentRow()] },
-					'session/page': { records: [], hasMore: false }
+					'session/events': { records: [], hasMore: false }
 				},
 				seen
 			),
@@ -2082,7 +2082,7 @@ describe('dsh-connection — subagent parent-addressing (2026-08-31)', () => {
 					'session/list': {
 						items: [{ sessionId: 'session-plain', projections: { asOfSeq: 7 } }]
 					},
-					'session/page': { records: [], hasMore: false }
+					'session/events': { records: [], hasMore: false }
 				},
 				seen
 			),
@@ -2102,7 +2102,7 @@ describe('dsh-connection — subagent parent-addressing (2026-08-31)', () => {
 					'session/list': {
 						items: [subagentRow({ projections: { asOfSeq: 42, values: { subagent: { mode: 'warp' } } } })]
 					},
-					'session/page': { records: [], hasMore: false }
+					'session/events': { records: [], hasMore: false }
 				},
 				seen
 			),
@@ -2123,7 +2123,7 @@ describe('dsh-connection — subagent parent-addressing (2026-08-31)', () => {
 			fetchFn: recordingFetch(
 				{
 					'session/list': { items: [subagentRow()] },
-					'session/page': { records: [], hasMore: false }
+					'session/events': { records: [], hasMore: false }
 				},
 				seen
 			),

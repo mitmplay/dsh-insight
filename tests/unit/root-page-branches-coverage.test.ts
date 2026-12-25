@@ -454,12 +454,23 @@ describe('+page.svelte — the apply-preset arm (Alt+S + digit)', () => {
 });
 
 describe('+page.svelte — conversation ladder: dead session + loading arms', () => {
-	it('a dead session renders the honest error card; Close removes the panel and the floor empties', async () => {
-		pageFeeds.deadSessions = { 's-floor': 'Session s-floor not found on the DSH host.' };
+	it('a dead session renders the honest error card from the CLASSIFIED failure; Close removes the panel and the floor empties (3.3-T: the route passes failure, not message)', async () => {
+		pageFeeds.deadSessions = {
+			's-floor': { kind: 'host-refused', code: 'session/frozen', message: 'frostbitten' }
+		};
 		const { target } = await mountSeeded();
 		const card = target.querySelector('[data-testid="panel-error"]');
 		expect(card).not.toBeNull();
-		expect(card?.textContent).toContain('not found');
+		// the failure OBJECT rode through the route's prop — only a typed
+		// `failure` pass renders the host's code on the card (ADR-0145 D6)
+		expect(card?.textContent).toContain('session/frozen');
+		// 3.3-T: the retry verb is still pageFeeds.retryDead with the wire fetcher
+		const retrySpy = vi.spyOn(pageFeeds, 'retryDead').mockResolvedValue(undefined);
+		(target.querySelector('[data-testid="panel-error-retry"]') as HTMLElement).click();
+		await settle();
+		expect(retrySpy).toHaveBeenCalledTimes(1);
+		expect(retrySpy.mock.calls[0][0]).toBe('s-floor');
+		expect(retrySpy.mock.calls[0][1]).toBeTypeOf('function');
 		(target.querySelector('[data-testid="panel-error-close"]') as HTMLElement).click();
 		await settle();
 		expect(target.querySelector('[data-testid="panel-error"]')).toBeNull();

@@ -16,7 +16,7 @@ import InlineToolCalls from '$lib/components/message/assistant/InlineToolCalls.s
 // The ConversationPanel shape in miniature: session context set during the
 // host's init (the FilesEditedCard seat) — the established test-host pattern.
 import InlineToolCallsHost from '../../../InlineToolCallsHost.svelte';
-import type { DsiEntry } from '$lib/types';
+import type { DsiEntry, DsiWorkflowAgent } from '$lib/types';
 import type { TurnMember, ContextEntry } from '$lib/utils/turn-grouping';
 
 const T = 1_700_000_000_000;
@@ -157,7 +157,7 @@ describe('InlineToolCalls — chip row toggles for the remaining chip kinds', ()
 });
 
 describe('InlineToolCalls — workflow-run chip and card', () => {
-	const agents = [
+	const agents: DsiWorkflowAgent[] = [
 		{ seq: 0, label: 'scout', childId: 'ch-0', status: 'completed', startedAt: 1, endedAt: 2 },
 		{ seq: 1, label: 'build', childId: 'ch-1', status: 'running', startedAt: 3 }
 	];

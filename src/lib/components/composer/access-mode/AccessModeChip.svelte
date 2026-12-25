@@ -136,6 +136,22 @@
 		'workspace-write': m.presetWorkspaceWriteDesc,
 		[FULL_ACCESS_PRESET]: m.presetFullAccessDesc
 	};
+	// ADR-0146 D4: the custom sentence's two ingredients — machine knob
+	// names → catalog phrases. Unknown names pass through raw (R6 degrade:
+	// the host's own string is the truth for anything not in the table).
+	const KNOB_SANDBOX_PHRASES: Record<string, () => string> = {
+		'read-only': m.knobSandboxReadOnly,
+		'workspace-write': m.knobSandboxWorkspaceWrite,
+		[FULL_ACCESS_PRESET]: m.knobSandboxFullAccess
+	};
+	const KNOB_APPROVAL_PHRASES: Record<string, () => string> = {
+		ask: m.knobApprovalAsk,
+		never: m.knobApprovalNever
+	};
+	function knobPhrase(table: Record<string, () => string>, name: string | null): string {
+		const getter = name === null ? undefined : table[name];
+		return getter ? t(getter) : (name ?? '');
+	}
 	function presetLabelOf(name: string): string {
 		const getter = PRESET_LABELS[name];
 		return getter ? t(getter) : presetLabel(name);
@@ -153,7 +169,19 @@
 
 	const currentDescription = $derived.by(() => {
 		const value = picking ?? permission?.current;
-		return value === undefined ? undefined : presetDescriptionOf(value);
+		if (value === undefined) return undefined;
+		// ADR-0146 D4: a FOLDED custom state explains its two knobs; a
+		// custom that arrived via the host projection carries no knobs and
+		// keeps the bare label (no sentence, no crash).
+		if (value === CUSTOM_PRESET && permission?.knobs) {
+			return t(() =>
+				m.presetCustomDesc({
+					sandbox: knobPhrase(KNOB_SANDBOX_PHRASES, permission.knobs!.sandbox),
+					approval: knobPhrase(KNOB_APPROVAL_PHRASES, permission.knobs!.approval)
+				})
+			);
+		}
+		return presetDescriptionOf(value);
 	});
 
 	/** Menu options exclude `custom` by ingest contract (never switchable). */

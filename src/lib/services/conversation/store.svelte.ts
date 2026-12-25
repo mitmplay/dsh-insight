@@ -20,6 +20,7 @@ import type { DsiImageLimits } from './image-limits';
 import type { DsiPlanProjection } from './plan-projection';
 import type { PresentedDelivery } from './deliverables';
 import {
+	CUSTOM_PRESET,
 	EMPTY_KNOBS,
 	applyKnobEvent,
 	localPermission,
@@ -286,8 +287,11 @@ export function createConversationStore(sessionId: string) {
 	/**
 	 * Cold/resync seed (authoritative replace, the entries semantics): the
 	 * projections baseline (null = the host ships none) and the window's
-	 * raw knob events fold into a fresh triple. Called once per panel
-	 * cold load and once per full=1 ledger resync.
+	 * raw knob events fold into a fresh triple. This is the ONLY writer
+	 * that replaces the triple (ADR-0146 D3) — called once per panel cold
+	 * load (ConversationPanel) and once per full=1 ledger resync. A poll
+	 * delta never comes through here: applyPoll folds its knob events and
+	 * refreshes the baseline directly, so the fold survives the tick.
 	 */
 	function seedPermission(permission: DsiPermission | null | undefined, knobEvents?: readonly DshRawEvent[]): void {
 		basePermission = permission ?? null;
@@ -309,13 +313,19 @@ export function createConversationStore(sessionId: string) {
 	 * baseline); otherwise the host baseline stands. Options: the host's
 	 * list when it shipped one (deployment truth, R6), else the local
 	 * table — used only when knob events exist without a projections
-	 * block.
+	 * block. A poll delta refreshes options and the fallback baseline
+	 * only; the triple itself is replaced only by a full re-read
+	 * (seedPermission — ADR-0146 D1/D3).
 	 */
 	const permission = $derived.by<DsiPermission | null>(() => {
 		const resolved = resolvePermission(knobs);
 		const current = resolved ?? basePermission?.current ?? null;
 		if (current === null) return null;
 		const options: DsiPresetOption[] = basePermission?.options ?? localPermission().options;
+		// ADR-0146 D4: only a FOLDED custom state carries its knobs (the
+		// chip's sentence ingredients); every other shape is exactly
+		// { current, options } so toEqual pins stay honest.
+		if (resolved === CUSTOM_PRESET) return { current, options, knobs };
 		return { current, options };
 	});
 
@@ -415,12 +425,17 @@ export function createConversationStore(sessionId: string) {
 		running: boolean;
 		pendingAnswers?: PendingAnswer[];
 		settledAnswers?: AnsweredSettlement[];
-		/** ADR-0007: raw knob events from this delta (usually empty). */
+		/** ADR-0007: raw knob events from this delta (usually empty).
+		 *  Always folded into the accumulated triple (ADR-0146 D1) — a
+		 *  delta never resets it. */
 		knobEvents?: DshRawEvent[];
 		/** 0.1.2: the live permissions projection (control/follow baseline) —
 		 *  the delta's chip baseline, present only when the server has one.
 		 *  The cold page carries no projections block on this wire, so this
-		 *  seed is the chip's authoritative options source. */
+		 *  is the chip's authoritative options source. A delta refreshes the
+		 *  baseline (the fallback) and options only — it never touches the
+		 *  folded triple (ADR-0146 D1/D2); the triple is replaced only by a
+		 *  full re-read (seedPermission). */
 		permission?: DsiPermission | null;
 		/** 0.1.2: the live imageLimits projection — the composer pre-flight's
 		 *  admission numbers, same freshness argument as permission. */
@@ -454,8 +469,13 @@ export function createConversationStore(sessionId: string) {
 		// batch wins over the still-served tail (its end frame is imminent).
 		applyLiveStream(poll.liveStream);
 		applyAnswers(poll.pendingAnswers, poll.settledAnswers);
-		if (poll.permission !== undefined) seedPermission(poll.permission, poll.knobEvents);
-		else if (poll.knobEvents) applyKnobEvents(poll.knobEvents);
+		// ADR-0146 D1: a delta FOLDS, never resets. The knob events always
+		// land on the accumulated triple; a permission projection in the
+		// same body refreshes the fallback baseline and options only. (The
+		// old branch re-seeded from this delta alone, so a stale projection
+		// plus an empty knobEvents wiped the fold one tick after it landed.)
+		applyKnobEvents(poll.knobEvents ?? []);
+		if (poll.permission !== undefined) basePermission = poll.permission;
 		if (poll.imageLimits !== undefined) imageLimits = poll.imageLimits;
 		if (poll.todos !== undefined) todos = poll.todos;
 		if (poll.plan !== undefined) planMode = poll.plan;

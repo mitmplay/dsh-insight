@@ -829,7 +829,8 @@ describe('a2a-watcher — tick() branch arms', () => {
 		configureWatcher({ dsh: fake, fastPollMs: 60_000 });
 		registerWatch(waitingRow({ id: 'a2a-idle', toSession: 'session-a', watermarkTurn: 0 }));
 		expect(isTicking()).toBe(true);
-		settleRow({ id: 'a2a-idle', state: 'cancelled' }); // settled out from under the ticker
+		// settled out from under the ticker — 'gone' is a terminal A2aState ('cancelled' is not an A2a state)
+		settleRow({ id: 'a2a-idle', state: 'gone' });
 		await tick();
 		expect(isTicking()).toBe(false);
 		expect(fake.listCalls).toBe(0); // no LIST for an empty wait list

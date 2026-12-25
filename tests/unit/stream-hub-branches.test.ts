@@ -69,6 +69,7 @@ import {
 	parseFloorSubs,
 	isFloorChannel
 } from '../../src/lib/services/floor/stream-hub.server.js';
+import { DshRpcError } from '../../src/lib/server/dsh-rpc.js';
 
 type Frame = { channel: string; data: unknown };
 type LiveCb = (ev: unknown) => void;
@@ -348,5 +349,143 @@ describe('answerColdRequest — fan-out resilience', () => {
 			offBad();
 			offGood();
 		}
+	});
+});
+
+/** Subscribe one cold-reply sink, run ONE request, return the reply
+ *  frame's data (the ack frame skipped) — the 1.2-T typed-catch harness
+ *  over the holder.coldTail seam. */
+async function coldReplyFor(requestId: string, sessionId: string) {
+	const frames: Frame[] = [];
+	const off = openFloorSubscriptions([{ channel: 'cold-reply' }], (f) => frames.push(f));
+	await answerColdRequest(requestId, sessionId);
+	off();
+	expect(frames.length).toBeGreaterThanOrEqual(2);
+	return frames[1].data as {
+		requestId: string;
+		sessionId: string;
+		load: unknown;
+		failure: { kind: string; code?: string; message: string } | null;
+	};
+}
+
+describe('answerColdRequest — the typed catch, one case per kind (ADR-0145 D3, 1.2-T)', () => {
+	it('DshRpcError session/not-found → session-unknown, load null (the ONLY reaped kind)', async () => {
+		holder.coldTail = {
+			buildColdTail: async () => {
+				throw new DshRpcError('session/not-found', 'no such session');
+			},
+			probeColdHasMore: async () => false
+		};
+		const reply = await coldReplyFor('req-k1', 'ghost');
+		expect(reply.load).toBeNull();
+		expect(reply.failure).toEqual({
+			kind: 'session-unknown',
+			message: 'DSH RPC session/not-found: no such session'
+		});
+	});
+
+	it('DshRpcError session/migration-required → migration-required', async () => {
+		holder.coldTail = {
+			buildColdTail: async () => {
+				throw new DshRpcError('session/migration-required', 'old wire');
+			},
+			probeColdHasMore: async () => false
+		};
+		const reply = await coldReplyFor('req-k2', 'oldwire');
+		expect(reply.load).toBeNull();
+		expect(reply.failure).toEqual({
+			kind: 'migration-required',
+			message: 'DSH RPC session/migration-required: old wire'
+		});
+	});
+
+	it('DshRpcError with any other code → host-refused carrying the code', async () => {
+		holder.coldTail = {
+			buildColdTail: async () => {
+				throw new DshRpcError('session/frozen', 'frostbitten');
+			},
+			probeColdHasMore: async () => false
+		};
+		const reply = await coldReplyFor('req-k3', 'frosty');
+		expect(reply.load).toBeNull();
+		expect(reply.failure).toEqual({
+			kind: 'host-refused',
+			code: 'session/frozen',
+			message: 'DSH RPC session/frozen: frostbitten'
+		});
+	});
+
+	it('a transport throw (the dsh-connection prefix) → wire-lost — never a bare load:null', async () => {
+		holder.coldTail = {
+			buildColdTail: async () => {
+				throw new Error('dsh-connection: transport failure for session/history: HTTP 503');
+			},
+			probeColdHasMore: async () => false
+		};
+		const reply = await coldReplyFor('req-k4', 'anyone');
+		// the lying-card scenario: load null WITHOUT a failure is exactly
+		// the old bug — the failure leg must ride along, named wire-lost.
+		expect(reply.load).toBeNull();
+		expect(reply.failure).toEqual({
+			kind: 'wire-lost',
+			message: 'dsh-connection: transport failure for session/history: HTTP 503'
+		});
+	});
+
+	it('a DEAD PORT (undici TypeError fetch failed, cause ECONNREFUSED) → wire-lost — the gate (a) shape', async () => {
+		const refused = new TypeError('fetch failed');
+		refused.cause = new Error('connect ECONNREFUSED 127.0.0.1:3999');
+		holder.coldTail = {
+			buildColdTail: async () => {
+				throw refused;
+			},
+			probeColdHasMore: async () => false
+		};
+		const reply = await coldReplyFor('req-k8', 'anyone');
+		expect(reply.load).toBeNull();
+		expect(reply.failure?.kind).toBe('wire-lost');
+		expect(reply.failure?.message).toContain('ECONNREFUSED');
+	});
+
+	it('any other throw → tail-failed with the message; non-Error still classifies', async () => {
+		holder.coldTail = {
+			buildColdTail: async () => {
+				throw new Error('relay hiccup');
+			},
+			probeColdHasMore: async () => false
+		};
+		const reply = await coldReplyFor('req-k5', 'sess-x');
+		expect(reply.load).toBeNull();
+		expect(reply.failure).toEqual({ kind: 'tail-failed', message: 'relay hiccup' });
+
+		holder.coldTail = {
+			buildColdTail: async () => {
+				throw 'a string, not an Error';
+			},
+			probeColdHasMore: async () => false
+		};
+		const reply2 = await coldReplyFor('req-k6', 'sess-x');
+		expect(reply2.failure).toEqual({ kind: 'tail-failed', message: 'a string, not an Error' });
+	});
+
+	it('exactly-one invariant: a SUCCESS answers load non-null AND failure null', async () => {
+		holder.coldTail = {
+			buildColdTail: async () => ({
+				entries: [{ seq: 1 }],
+				lastSeq: 1,
+				running: false,
+				pendingAnswers: [],
+				settledAnswers: [],
+				permission: null,
+				imageLimits: null,
+				knobEvents: [],
+				deliverables: []
+			}),
+			probeColdHasMore: async () => false
+		};
+		const reply = await coldReplyFor('req-k7', 'sess-x');
+		expect(reply.load).not.toBeNull();
+		expect(reply.failure).toBeNull();
 	});
 });

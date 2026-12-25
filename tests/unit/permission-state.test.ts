@@ -223,4 +223,71 @@ describe('permission-state — store integration (ADR-0007 R2)', () => {
 		store.applyPoll({ entries: [], lastSeq: 13, running: false, knobEvents: delta }); // retransmit
 		expect(store.permission?.current).toBe('read-only');
 	});
+
+	// ADR-0146 D5 — the LIVE wire shape: every poll delta carries BOTH the
+	// host's permissions projection AND the delta's knob events (+server.ts
+	// ships `permission` whenever the cache has one). A delta folds; it
+	// never resets the triple (D1). Only a full re-read replaces it (D3).
+	const staleWorkspaceWrite = () =>
+		permissionFromProjection({
+			options: [{ value: 'read-only', name: 'read-only' }, { value: 'workspace-write', name: 'workspace-write' }],
+			currentValue: 'workspace-write'
+		});
+
+	it('(a)+(b) a delta folds and the fold survives the next tick (the ADR-0146 probe, verbatim)', () => {
+		store.seedPermission(staleWorkspaceWrite());
+		// (a) the delta carries a stale projection AND the full-access trio
+		store.applyPoll({ entries: [], lastSeq: 205, running: false, permission: staleWorkspaceWrite(), knobEvents: pick('danger-full-access', 'danger-full-access', 'never', 203) });
+		expect(store.permission?.current).toBe('danger-full-access');
+		// (b) the next delta: same stale projection, NO knob events — the fold must hold
+		store.applyPoll({ entries: [], lastSeq: 206, running: false, permission: staleWorkspaceWrite(), knobEvents: [] });
+		expect(store.permission?.current).toBe('danger-full-access');
+	});
+
+	it('(c) cold fallback intact: no knob events in the window → the projection stands across deltas', () => {
+		const projection = permissionFromProjection({ currentValue: 'read-only' });
+		store.seedPermission(projection); // no knob events — nothing folded
+		store.applyPoll({ entries: [], lastSeq: 4, running: false, permission: projection, knobEvents: [] });
+		expect(store.permission?.current).toBe('read-only');
+	});
+
+	it('(d) options refresh: a later delta\'s projection replaces the options without touching the fold', () => {
+		store.seedPermission(staleWorkspaceWrite());
+		store.applyPoll({ entries: [], lastSeq: 205, running: false, permission: staleWorkspaceWrite(), knobEvents: pick('danger-full-access', 'danger-full-access', 'never', 203) });
+		expect(store.permission?.current).toBe('danger-full-access');
+		// the host now ships a different menu — options follow, current does not
+		store.applyPoll({
+			entries: [],
+			lastSeq: 207,
+			running: false,
+			permission: permissionFromProjection({
+				options: [{ value: 'read-only', name: 'read-only', description: 'Look only.' }],
+				currentValue: 'workspace-write'
+			}),
+			knobEvents: []
+		});
+		expect(store.permission?.options.map((o) => o.value)).toEqual(['read-only']);
+		expect(store.permission?.options[0].description).toBe('Look only.');
+		expect(store.permission?.current).toBe('danger-full-access');
+	});
+
+	// ADR-0146 D4 — the derived read state carries `knobs` ONLY for a
+	// folded custom state; a host projection never carries them.
+	it('custom carries its knobs: the sentence ingredients ride the read state', () => {
+		store.seedPermission(null, pick('workspace-write', 'workspace-write', 'never')); // preset contradicted by approval → custom
+		expect(store.permission?.current).toBe('custom');
+		expect(store.permission?.knobs).toEqual({ preset: 'workspace-write', sandbox: 'workspace-write', approval: 'never' });
+	});
+
+	it('a preset-resolving state carries NO knobs key (toEqual pins stay honest)', () => {
+		store.seedPermission(null, pick('read-only', 'read-only', 'ask'));
+		expect(store.permission?.current).toBe('read-only');
+		expect('knobs' in store.permission!).toBe(false);
+	});
+
+	it('custom from the host projection carries no knobs (no sentence, no crash)', () => {
+		store.seedPermission(permissionFromProjection({ currentValue: 'custom' }));
+		expect(store.permission?.current).toBe('custom');
+		expect('knobs' in store.permission!).toBe(false);
+	});
 });

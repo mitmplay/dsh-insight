@@ -1,3 +1,20 @@
+## 0.26.1
+
+Bumped from 0.26.0 — the chip that watched the cache: the access chip keeps the ledger's truth, and a dead session says which of five things went wrong.
+
+### Features
+- **The Failure That Named Itself (ADR-0145)** — a typed `ColdFailure` contract with five kinds (`src/lib/services/conversation/cold-failure.ts`: session-unknown, migration-required, host-refused, wire-lost, tail-failed); the cold-reply frame carries a typed failure from a typed-first catch in `stream-hub.server.ts`; both fetchers in `drag.svelte.ts` classify their own; `page-feeds.svelte.ts` gates the auto-heal to `session-unknown` only; `DeadSessionCard.svelte` renders per kind with en/zh/id copy (commits `cce23e7a`, `a8ba392e`, `34abe583`). Pinned by `tests/unit/cold-failure.test.ts`, `cold-from-wire.test.ts`, `page-feeds*.test.ts`, `dead-session-card-retry.test.ts`.
+- **The Chip That Watched the Cache (ADR-0146)** — a poll delta now folds its knob events and never resets the ledger's triple; the host's `permissions` projection is a fallback and the options source only (`store.svelte.ts` `applyPoll`), so the access chip and the header badge keep showing a mode changed anywhere (DSH GUI, approval card, `/permission`) instead of reverting one tick later; a folded `custom` state explains its two knobs in the chip tooltip in en/zh/id/es (`AccessModeChip.svelte`) (commits `7c942546`, `1603615f`). Pinned by `tests/unit/permission-state.test.ts` cases (a)–(d) and `access-mode-chip.test.ts`.
+
+### Bug fixes
+- **Sessions rendered as "reaped" after DSH 0.4.0-alpha.1 deleted `session/page`** — the cold read now dials `session/events`; release KB *The Deprecated Dial* and the `dsi-release` skill's deprecation check (commit `cdb59f48`, `349b72b2`).
+- **A dead host PORT was classified as a tail failure** — undici rejects with `TypeError: fetch failed` before the status check; now `wire-lost` (commit `cdbf4497`, Live-Verify gate (a) finding).
+- **29 `svelte-check` errors → 0** — JSDoc on `bin/lib` port-probe and face-door-patch, typed test fakes, the planted-stray fixture excluded from type-check (commit `91e79fe5`).
+- **Per-file coverage gate (<80%) pinned** for the browser close/navigate routes and the terminal session (commit `efe1510a`).
+
+### Docs
+- ADR-0144 *The Renamed Dial* with its retroactive spec; ADR-0145 with RCA *The Null That Meant Nine Things*; ADR-0146 — all Accepted after their Live-Verify gates; spec folders with Tasks twins and completion notes under `dev/` (commits `c2b025b6`, `a1a0a92f`, `b049ae51`, `48a39bc5`, `ca499d5d`, `2752aff6`); the dsi-preset prompts database refreshed (`7a4f046e`).
+
 ## 0.26.0
 
 Bumped from 0.25.0 — the contract that tests itself: AGENTS.md can no longer shrink silently, and a wave dispatch is built by a script, not by hand.

@@ -588,7 +588,7 @@ describe('dsh-connection — page cursor ladder (0.1.3 tail pages)', () => {
 			fetchFn: (async (url: unknown, init?: { body?: string }) => {
 				const method = String(url).split('/').slice(-2).join('/');
 				const body = JSON.parse(init?.body ?? '{}') as { rpcId: string; payload?: { args?: { request?: { throughSeq?: number } } } };
-				if (method === 'session/page') {
+				if (method === 'session/events') {
 					seenThroughSeq = body.payload?.args?.request?.throughSeq;
 				}
 				const value = method === 'session/list' ? { items: [] } : { records: [], hasMore: false };
@@ -610,7 +610,7 @@ describe('dsh-connection — page cursor ladder (0.1.3 tail pages)', () => {
 			fetchFn: (async (url: unknown, init?: { body?: string }) => {
 				const method = String(url).split('/').slice(-2).join('/');
 				const body = JSON.parse(init?.body ?? '{}') as { rpcId: string; payload?: { args?: { request?: { throughSeq?: number } } } };
-				if (method === 'session/page') seenThroughSeq = body.payload?.args?.request?.throughSeq;
+				if (method === 'session/events') seenThroughSeq = body.payload?.args?.request?.throughSeq;
 				const value = method === 'session/list' ? { items: [{ sessionId: 's1', projections: {} }] } : { records: [], hasMore: false };
 				return new Response(
 					JSON.stringify({ type: 'server-response', rpcId: body.rpcId, result: { ok: true, value } }),
@@ -630,7 +630,7 @@ describe('dsh-connection — page cursor ladder (0.1.3 tail pages)', () => {
 			fetchFn: (async (url: unknown, init?: { body?: string }) => {
 				const method = String(url).split('/').slice(-2).join('/');
 				const body = JSON.parse(init?.body ?? '{}') as { rpcId: string; payload?: { args?: { request?: { throughSeq?: number } } } };
-				if (method === 'session/page') seenThroughSeq = body.payload?.args?.request?.throughSeq;
+				if (method === 'session/events') seenThroughSeq = body.payload?.args?.request?.throughSeq;
 				const value = method === 'session/list'
 					? { items: [{ sessionId: 's1', projections: { asOfSeq: -1, values: { title: 'child' } } }] }
 					: { records: [], hasMore: false };
@@ -652,7 +652,7 @@ describe('dsh-connection — page cursor ladder (0.1.3 tail pages)', () => {
 			fetchFn: (async (url: unknown, init?: { body?: string }) => {
 				const method = String(url).split('/').slice(-2).join('/');
 				const body = JSON.parse(init?.body ?? '{}') as { rpcId: string; payload?: { args?: { request?: Record<string, unknown> } } };
-				if (method === 'session/page') seenRequest = body.payload?.args?.request;
+				if (method === 'session/events') seenRequest = body.payload?.args?.request;
 				const value = method === 'session/list'
 					? { items: [{ sessionId: 's1', projections: { asOfSeq: -1 } }] }
 					: { records: [], hasMore: false };
@@ -670,7 +670,7 @@ describe('dsh-connection — page cursor ladder (0.1.3 tail pages)', () => {
 	it('resyncFromLedger on an EMPTY page resets the buffer to the honest empty state', async () => {
 		const conn = makeConn({
 			'session/list': { items: [{ sessionId: 's1', projections: { asOfSeq: 9 } }] },
-			'session/page': { records: [], hasMore: false }
+			'session/events': { records: [], hasMore: false }
 		});
 		conn.subscribe('s1');
 		const events = await conn.resyncFromLedger('s1');
@@ -816,7 +816,7 @@ describe('dsh-connection — ledger v2 records pass through verbatim', () => {
 	function connFor(records: unknown[]): DshConnection {
 		return makeConn({
 			'session/list': { items: [{ sessionId: 's1', projections: { asOfSeq: 40 } }] },
-			'session/page': { records, hasMore: false }
+			'session/events': { records, hasMore: false }
 		});
 	}
 
@@ -852,7 +852,7 @@ describe('dsh-connection — subagent hint folding refusals (address stays plain
 			fetchFn: (async (url: unknown, init?: { body?: string }) => {
 				const method = String(url).split('/').slice(-2).join('/');
 				const body = JSON.parse(init?.body ?? '{}') as { rpcId: string; payload?: { args?: { request?: { address?: unknown } } } };
-				if (method === 'session/page') address = body.payload?.args?.request?.address;
+				if (method === 'session/events') address = body.payload?.args?.request?.address;
 				const value = method === 'session/list' ? { items: [ROW] } : { records: [], hasMore: false };
 				return new Response(
 					JSON.stringify({ type: 'server-response', rpcId: body.rpcId, result: { ok: true, value } }),

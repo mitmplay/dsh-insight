@@ -83,7 +83,7 @@ describe('panelRowsFor — conversation parity (2.2-T)', () => {
 			coldCache: {
 				s2: { title: 'Cold Two', workspace: '/w/cold', running: false }
 			},
-			deadSessions: { s2: '404' },
+			deadSessions: { s2: { kind: 'session-unknown', message: '404' } },
 			edgeCache: {},
 			lineageFacts,
 			moveFacts
@@ -123,7 +123,7 @@ describe('panelRowsFor — manager row facts (ADR §8 required case)', () => {
 			spineRows,
 			// A cold row under the MANAGER's panel id must not leak in.
 			coldCache: { m1: { title: 'Spoof', workspace: '/nope', running: true } },
-			deadSessions: { m1: '404' },
+			deadSessions: { m1: { kind: 'session-unknown', message: '404' } },
 			edgeCache: {},
 			lineageFacts,
 			moveFacts: moveFactsFrom(lineageFacts, openSessionIdsOf(panels))
@@ -217,7 +217,7 @@ describe('panelRowsFor — document-child row facts (Loadinjected ADR D3)', () =
 			// Cold/dead/edge facts under the SOURCE session id must not leak
 			// in — the doc row renders a record, not the session.
 			coldCache: { s9: { title: 'Cold Spoof', workspace: '/nope', running: true } },
-			deadSessions: { s9: '404' },
+			deadSessions: { s9: { kind: 'session-unknown', message: '404' } },
 			edgeCache: { s9: 'edge-parent' },
 			lineageFacts,
 			moveFacts: moveFactsFrom(lineageFacts, openSessionIdsOf(panels))
@@ -606,7 +606,7 @@ describe('panelRowsFor — conversation fork / edge / spawner / sibling branches
 				cold1: { title: 'Cold', workspace: '/w', running: true },
 				gone: { title: 'G', workspace: null, running: false }
 			},
-			deadSessions: { gone: '404' }
+			deadSessions: { gone: { kind: 'session-unknown', message: '404' } }
 		});
 		expect(rows.map((r) => r.running)).toEqual([true, true, false]);
 		expect(rows.map((r) => r.dead)).toEqual([false, false, true]);
@@ -627,7 +627,7 @@ describe('ghostPanelRowsFor — cold/dead fallbacks and sibling slots', () => {
 			panels,
 			spineRows,
 			coldCache: { agent1: { title: 'Cold Agent', workspace: '/cold', running: false } },
-			deadSessions: { agent1: '404' },
+			deadSessions: { agent1: { kind: 'session-unknown', message: '404' } },
 			edgeCache: {},
 			lineageFacts,
 			moveFacts: moveFactsFrom(lineageFacts, openSessionIdsOf(panels))

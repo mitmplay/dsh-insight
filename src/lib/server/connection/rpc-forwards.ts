@@ -68,7 +68,8 @@ export function normalizeScheduledEntry(raw: unknown): DsiScheduledTask | null {
 }
 
 /**
- * The tail-page through-cursor (0.1.2 session/page `throughSeq`). The
+ * The tail-page through-cursor (session/events `throughSeq`, named
+ * `session/page` before dsh 0.4.0-alpha.1). The
  * list projection's watermark (asOfSeq) is the LOWEST served-projection
  * row seq (session-projection-cache cachedSnapshot) and FREEZES while no
  * projection updates — mid-turn it sat at the last projection-relevant
@@ -101,7 +102,8 @@ async function pageCursorFor(conn: DshConnection, sessions: SessionDirectory, se
 }
 
 /**
- * session.history successor (0.1.2): the tail page via `session/page`.
+ * session.history successor (0.1.2): the tail page via `session/events`
+ * (`session/page` until dsh 0.4.0-alpha.1 removed it).
  * throughSeq comes from pageCursorFor: the follow buffer's cursor when
  * the session has one, else the session/list projections (asOfSeq) of
  * the same session, else −1 — the 0.1.3 unconstrained tail-page form.

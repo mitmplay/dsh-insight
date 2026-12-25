@@ -27,6 +27,13 @@ import { terminalRegistry, TerminalRegistryRefusal } from '$lib/server/terminal/
 import type { TerminalSessionEvent } from '$lib/server/terminal/types.js';
 import { getDshConnection } from '$lib/server/dsh-connection.js';
 import { buildColdTail, probeColdHasMore } from '$lib/server/dsh-cold-tail.js';
+import { DshRpcError } from '$lib/server/dsh-rpc.js';
+import {
+	failureFromHostCode,
+	tailFailed,
+	wireLost,
+	type ColdFailure
+} from '$lib/services/conversation/cold-failure.js';
 
 export type FloorChannelName =
 	| 'glass-born'
@@ -228,12 +235,14 @@ export interface FloorColdLoad {
 
 /** The cold-reply frame's data: requestId echo for client-side match
  *  (a stale/mismatched reply is dropped by the requester); a failed
- *  tail answers load:null — the existing dead-card path, never a hung
- *  loader. */
+ *  tail answers load:null PLUS the classified failure (ADR-0145 D3) —
+ *  exactly one of load/failure is non-null, never a hung loader. */
 export interface FloorColdReply {
 	requestId: string;
 	sessionId: string;
 	load: FloorColdLoad | null;
+	/** Why the load is null — null exactly when the load succeeded. */
+	failure: ColdFailure | null;
 }
 
 /** cold-reply subscribers (this process's floor connections). A request
@@ -244,13 +253,38 @@ export interface FloorColdReply {
 const coldReplySinks = new Set<FloorPush>();
 
 /**
+ * Typed-first catch classifier (ADR-0145 D3): the host's refusal code
+ * survives as its kind; a transport throw (the `dsh-connection:
+ * transport failure` prefix, dsh-connection.ts:462) means the wire
+ * died — never "reaped"; anything else is an honest tail failure
+ * carrying its message.
+ */
+function classifyColdError(err: unknown): ColdFailure {
+	if (err instanceof DshRpcError) return failureFromHostCode(err.code, err.message);
+	if (err instanceof TypeError && err.message === 'fetch failed') {
+		// LIVE-VERIFY gate (a) finding, 2026-12-25: a DEAD PORT never
+		// reaches dsh-connection.ts:462's HTTP-status prefix — Node's
+		// fetch (undici) rejects the connection itself with
+		// TypeError('fetch failed'). That IS the wire dying; ADR-0145's
+		// assumption (a) held only for a host that ANSWERS non-ok.
+		return wireLost(err.cause ? `fetch failed (${String(err.cause)})` : err.message);
+	}
+	if (err instanceof Error && err.message.startsWith('dsh-connection: transport failure')) {
+		return wireLost(err.message);
+	}
+	return tailFailed(err instanceof Error ? err.message : String(err));
+}
+
+/**
  * Resolve a cold request: the session tail through buildColdTail (the
  * EXTRACTED route logic — the HTTP compat route serves the same body)
  * plus the hasMore probe, pushed as one cold-reply frame. Unknown or
- * failing session answers load:null — never a throw into the wire.
+ * failing session answers load:null plus the failure's kind (ADR-0145
+ * D3) — never a throw into the wire, never a bare null.
  */
 export async function answerColdRequest(requestId: string, sessionId: string): Promise<void> {
 	let load: FloorColdLoad | null = null;
+	let failure: ColdFailure | null = null;
 	try {
 		const tail = await buildColdTail(sessionId);
 		const hasMore = await probeColdHasMore(sessionId, tail.lastSeq + 1);
@@ -271,10 +305,14 @@ export async function answerColdRequest(requestId: string, sessionId: string): P
 			knobEvents: tail.knobEvents,
 			deliverables: tail.deliverables
 		};
-	} catch {
+	} catch (err) {
 		load = null; // unknown session / failed tail — the dead-card path
+		failure = classifyColdError(err);
 	}
-	const frame: FloorFrame = { channel: 'cold-reply', data: { requestId, sessionId, load } satisfies FloorColdReply };
+	const frame: FloorFrame = {
+		channel: 'cold-reply',
+		data: { requestId, sessionId, load, failure } satisfies FloorColdReply
+	};
 	for (const sink of [...coldReplySinks]) {
 		try {
 			sink(frame);
