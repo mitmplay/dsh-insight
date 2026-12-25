@@ -34,6 +34,7 @@ afterEach(() => {
 	for (const root of roots) rmSync(root, { recursive: true, force: true });
 	roots = [];
 	delete process.env.DSH_HOME; // the harness-home seam (ADR-0141 D2) — set by fakeHome
+	delete process.env.DSI_HOME; // the desk-home seam (ADR-0136 D1) — set by fakeHome, may be inherited from the shell
 });
 
 type Skill = { name: string; source: 'package' | 'global' | 'marker'; packageDir?: string };
@@ -74,6 +75,9 @@ function fakeHome(shelf: string[] = []) {
 	// HARNESS home named by DSH_HOME — no longer from the DSI-side `home` argument.
 	// The fake home stands for both homes: <home>/.dsh/profiles/web is what dsh wrote.
 	process.env.DSH_HOME = join(home, '.dsh');
+	// ADR-0136 D1: the bundles folder and the seal are resolved through dsiHome() — a typed
+	// DSI_HOME wins over the `home` argument, and a DSH session's shell inherits DSI_HOME=~/.dsi.
+	process.env.DSI_HOME = join(home, '.dsi');
 	for (const name of shelf) mkdirSync(join(agentsDir, name), { recursive: true });
 	return { home, agentsDir, sealedRoot };
 }

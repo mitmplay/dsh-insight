@@ -235,6 +235,41 @@ export async function repairSurfaceAfterResize(e: RegistryEntry, handle: { cdp: 
 		}
 		return null;
 	};
+	// BUG 2026-12-25 (unit pin on a Retina display): Page.captureScreenshot
+	// answers in DEVICE pixels (2x there) while `want` and the window bounds
+	// are CSS px. Compared raw, a CONVERGED surface read as a miss (capture
+	// 1250x1750 against want 625x875 at bounds 625x1018) and the ABSOLUTE
+	// correction below zeroed the learned chrome (1018 - 1750 < 0) and
+	// SHRANK the window to the bare want — the surface then sat exactly one
+	// chrome short (732 for 875). Stream frames are not affected: their
+	// metadata deviceWidth/Height are already DIP (CSS px); only a raw JPEG
+	// capture needs the page's own devicePixelRatio divided out. Lazy and
+	// Lazy, bounded, and sync-throw safe: a page without evaluate (or one
+	// that throws before promising) falls back to dpr=1 instead of aborting
+	// the repair (regression observed 2026-12-25 in the unit doubles).
+	const askDpr = (): Promise<number> => {
+		const p: { evaluate?: (expr: string) => Promise<unknown> } | undefined = handle.page as unknown as
+			| { evaluate?: (expr: string) => Promise<unknown> }
+			| undefined;
+		if (typeof p?.evaluate !== 'function') return Promise.resolve(1);
+		try {
+			return Promise.resolve(p.evaluate!('devicePixelRatio')).then(
+				(v: unknown) => (typeof v === 'number' && v > 0 ? v : 1),
+				() => 1
+			);
+		} catch {
+			return Promise.resolve(1);
+		}
+	};
+	const dprP: Promise<number> = Promise.race([askDpr(), new Promise<number>((res) => setTimeout(() => res(1), 500))]);
+		new Promise<number>((res) => setTimeout(() => res(1), 500))
+	/** A raw capture's dims in CSS px (device px / devicePixelRatio). */
+	const captureDims = async (jpeg: string): Promise<{ w: number; h: number } | null> => {
+		const d = dimsOf({ jpeg, metadata: {} } as ReturnType<BrowserRelay['latestFrame']>);
+		if (!d) return null;
+		const s = await dprP;
+		return s === 1 ? d : { w: Math.round(d.w / s), h: Math.round(d.h / s) };
+	};
 	// The match gate carries the SAME +-2px tolerance as the panel's
 	// viewport gate (BUGFIX 2026-10-26b, operator sc#1: a 1px width
 	// drift fired the bounce, and the minimize/restore came back SHORT —
@@ -298,7 +333,7 @@ export async function repairSurfaceAfterResize(e: RegistryEntry, handle: { cdp: 
 				// not corrupt the chrome learning (observed: ch frozen at 15
 				// while the real chrome is 87) — the relay's latest STREAM
 				// frame is the same surface truth.
-				let d = shot?.data ? dimsOf({ jpeg: shot.data, metadata: {} } as ReturnType<BrowserRelay['latestFrame']>) : null;
+				let d = shot?.data ? await captureDims(shot.data) : null;
 				if (!d) d = dimsOf(handle.relay.latestFrame());
 				if (d && Math.abs(d.w - want.w) < 3 && Math.abs(d.h - want.h) < 3) {
 					console.log('[surface] iter', i, 'converged: capture', d.w + 'x' + d.h, 'chrome', cw + '/' + ch);
@@ -367,7 +402,7 @@ export async function repairSurfaceAfterResize(e: RegistryEntry, handle: { cdp: 
 	}
 	const cfg: BrowserConfig = readBrowserConfig();
 	const shot = (await handle.cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: cfg.screencastQuality }).catch(() => null)) as { data?: string } | null;
-	const fd = shot?.data ? dimsOf({ jpeg: shot.data, metadata: {} } as ReturnType<BrowserRelay['latestFrame']>) : null;
+	const fd = shot?.data ? await captureDims(shot.data) : null;
 	console.log('[surface] final reseed capture:', fd ? fd.w + 'x' + fd.h : 'null', 'want', want.w + 'x' + want.h);
 	if (shot?.data) handle.relay.reseed({ seq: 0, jpeg: shot.data, metadata: { seeded: true, resize: true } });
 }

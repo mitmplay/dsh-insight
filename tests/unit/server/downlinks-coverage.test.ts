@@ -15,6 +15,7 @@ import {
 	resetDshConnectionForTests,
 	type WebSocketLike
 } from '$lib/server/dsh-connection';
+import { ledgerStatsFromProjections } from '$lib/services/conversation/ledger-stats';
 
 const configDir = mkdtempSync(join(tmpdir(), 'dsi-downlinks-cov-'));
 beforeAll(() => {
@@ -462,6 +463,68 @@ describe('downlinks — reconnect ladder + cleanup', () => {
 		socket.push({ type: 'item', streamId: id, value: { type: 'baseline' } });
 		const block = await conn.waitForProjections('s1', 100);
 		expect(block).not.toBe(null);
+		conn.dispose();
+	});
+
+	it('onControlItem folds the host changes[] envelope: verbatim frame, per-key merge, junk key skipped, no-seed/no-seq, changes wins over flat (ADR-0149 D1, D4)', () => {
+		const conn = makeConn();
+		conn.ensureDownlinks();
+		const socket = muxSocket()!;
+		FakeWebSocket.open(socket);
+		const id = sentOpens(socket).find((x) => x.startsWith('control-'))!;
+		// (a) the VERBATIM host frame from karpathy-context.md (ADR-0149 D4) — sessionId s1, seq 508, both keys
+		socket.push({
+			type: 'item', streamId: id,
+			value: {
+				type: 'projection', sessionId: 's1', seq: 508,
+				changes: [
+					{ key: 'sessionStats', val: { turns: 2, steps: 35, llmMs: 1, toolMs: 22, ttftMs: 1, ttftSteps: 1, decodeMs: 1, decodeTokens: 1 } },
+					{ key: 'tokenUsage', val: { uncachedInputTokens: 141700, outputTokens: 55500, cacheReadTokens: 4387008, cacheWriteTokens: 0 } }
+				]
+			}
+		});
+		const stats = conn.projectionValue('s1', 'sessionStats');
+		const usage = conn.projectionValue('s1', 'tokenUsage');
+		expect(stats).toEqual({ turns: 2, steps: 35, llmMs: 1, toolMs: 22, ttftMs: 1, ttftSteps: 1, decodeMs: 1, decodeTokens: 1 });
+		expect(usage).toEqual({ uncachedInputTokens: 141700, outputTokens: 55500, cacheReadTokens: 4387008, cacheWriteTokens: 0 });
+		expect(conn.projectionBlock('s1')?.asOfSeq).toBe(508);
+		const ledger = ledgerStatsFromProjections(stats, usage);
+		expect(ledger?.steps).toBe(35);
+		expect(ledger?.cacheReadTokens).toBe(4387008);
+		// (b) a second changes[] frame merges per key: tokenUsage moves, sessionStats keeps the prior value, asOfSeq moves to 509
+		socket.push({
+			type: 'item', streamId: id,
+			value: {
+				type: 'projection', sessionId: 's1', seq: 509,
+				changes: [{ key: 'tokenUsage', val: { uncachedInputTokens: 141700, outputTokens: 56000, cacheReadTokens: 9, cacheWriteTokens: 0 } }]
+			}
+		});
+		expect(conn.projectionValue('s1', 'tokenUsage')).toEqual({ uncachedInputTokens: 141700, outputTokens: 56000, cacheReadTokens: 9, cacheWriteTokens: 0 });
+		expect(conn.projectionValue('s1', 'sessionStats')).toEqual({ turns: 2, steps: 35, llmMs: 1, toolMs: 22, ttftMs: 1, ttftSteps: 1, decodeMs: 1, decodeTokens: 1 });
+		expect(conn.projectionBlock('s1')?.asOfSeq).toBe(509);
+		// (c) a non-string key item is skipped; the good item in the same frame lands
+		socket.push({
+			type: 'item', streamId: id,
+			value: { type: 'projection', sessionId: 's1', seq: 510, changes: [{ key: 7, val: 'x' }, { key: 'todos', val: [{ text: 'live' }] }] }
+		});
+		expect(conn.projectionValue('s1', 'todos')).toEqual([{ text: 'live' }]);
+		expect(Object.keys(conn.projectionBlock('s1')?.values ?? {})).toEqual(['sessionStats', 'tokenUsage', 'todos']);
+		// (d) no seq on a fresh session s3 → block seeds with asOfSeq 0
+		socket.push({
+			type: 'item', streamId: id,
+			value: { type: 'projection', sessionId: 's3', changes: [{ key: 'goal', val: { text: 'ship' } }] }
+		});
+		expect(conn.projectionBlock('s3')).toEqual({ asOfSeq: 0, values: { goal: { text: 'ship' } } });
+		// (e) a frame carrying BOTH changes and a flat key → changes wins, the flat key never lands
+		socket.push({
+			type: 'item', streamId: id,
+			value: {
+				type: 'projection', sessionId: 's4', seq: 1, key: 'flat', value: 'legacy',
+				changes: [{ key: 'todos', val: [1] }]
+			}
+		});
+		expect(conn.projectionValue('s4', 'flat')).toBe(undefined);
+		expect(conn.projectionValue('s4', 'todos')).toEqual([1]);
 		conn.dispose();
 	});
 

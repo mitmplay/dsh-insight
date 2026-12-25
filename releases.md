@@ -1,3 +1,20 @@
+## 0.27.0
+
+Bumped from 0.26.1 — the surface DSI actually uses is now a registry with a guard: every DSH dial is named, audited against the installed host, and locked to the ADR that decided it.
+
+### Features
+- **The Used Surface (ADR-0147)** — a registry of every DSH surface DSI dials (`src/lib/server/dsh-surface.ts`) with a two-way guard: a dial in code without a registry row, or a row without a dial, fails `tests/unit/dsh-surface-contract.test.ts` (commit `29fadeaa`). A deprecation audit (`scripts/audit-dsh-deprecations.mjs` + `scripts/lib/dsh-deprecation-audit.mjs`) and the `dsi-release` skill step that runs it (`tests/unit/dsh-deprecation-audit.test.ts`, commit `3da75d20`). The planning-chain lockstep — every ADR ≥ 0147 carries a spec folder, enforced, older ones censused (`scripts/lib/adr-spec-lockstep.mjs`; `tests/unit/adr-spec-lockstep.test.ts`, `adr-spec-lockstep-rules.test.ts`, commit `238dfb6c`).
+- **The Governed Token (ADR-0148)** — the audit reads the governed wire token from the registry (never from a regex over env/cli), reports an `ABSENT` row, and maps `--plugin-restart` to `cli.dsi` (commit `3b1a9910`); a brace in a spec folder segment is a placeholder, and the `dsi-release` legend gains `ABSENT` (commit `81ac7141`).
+- **Control-stream projection frames (ADR-0149)** — `onControlItem` folds the host's `changes[]` projection envelope so the control stream alone carries the pair; the twin pins both shapes (`src/lib/server/connection/downlinks.ts`, `tests/unit/server/downlinks-coverage.test.ts`, commit `2578cc43`).
+
+### Bug fixes
+- **Headed browser surface sat one chrome short after a height-growing resize** — `Page.captureScreenshot` answers in device pixels (2× on Retina) while the repair ladder compares in CSS px, so a converged surface read as a miss and the ABSOLUTE correction shrank the window (`src/lib/server/browser/viewport.ts`: capture dims are now divided by the page's `devicePixelRatio`, lazy, bounded and sync-throw safe). Pinned by `tests/unit/browser-registry-resize-seed.test.ts`.
+- **Spanish catalog lacked the six dead-session keys** (`deadMigration*`, `deadWireLost*`, `deadRefused*`) — added to `messages/es.json`; `tests/unit/messages-parity.test.ts` green.
+- **26 failing unit tests → 0; `pnpm test:coverage` exits 0 with every file ≥ 80%** — the inherited `DSI_HOME`/`DSH_HOME` of a DSH session's shell leaked past the fake-home seams (`blueprint-shelf`, `settings-home`, `settings-home-extra` tests now scrub and set them); the live-floor lock shadowed the `dsi web` exit-64 paths (`dsi-web-attach` sets `DSI_ALLOW_SHARED_CHECKOUT=1`); the dead-session card pins follow ADR-0145 D4's wire-lost card with a new session-unknown arm test (`page-branches`, `page-floor-interactions`); the history forward pins `session/events` (`rpc-forwards`); the Glass Bootstrap pin is a pure ordering check (`glass-bootstrap-wiring`).
+
+### Docs
+- ADR-0147 *The Used Surface*, ADR-0148 *The Governed Token*, ADR-0149 *The Frame That Never Matched* — all Accepted after their Live-Verify gates; RCAs *The Frame That Never Matched* and *The Well-Argued Stop* (first draft retracted as lie-by-softening); KB note on control-stream projection frames; spec folders with Tasks twins and completion notes under `dev/`.
+
 ## 0.26.1
 
 Bumped from 0.26.0 — the chip that watched the cache: the access chip keeps the ledger's truth, and a dead session says which of five things went wrong.

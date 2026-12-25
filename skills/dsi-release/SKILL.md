@@ -100,6 +100,31 @@ git grep -n -i "deprecated" <old> -- 'packages/api/*/README.md' | grep -oE "[a-z
 git grep -c "<flagged-name>" <new> -- packages   # 0 = already deleted in this range
 ```
 
+The greps above are the explanation; the command that does the crossing is the
+audit script (ADR-0147 D3). Run it from the DSI repo root — it needs the host
+clone (default `~/agentic-ai/deepseek-harness`) with both tags present locally,
+and never fetches:
+
+```sh
+node scripts/audit-dsh-deprecations.mjs <old> <new>
+```
+
+Paste its `verdict:` line and its rows into the KB: a **BREAK** is a finding
+(DSI dials a name the range deleted — exit 1), a **DEBT** is a dated debt row,
+an **ABSENT** is a finding too (exit 1) — a registered name the host's code no
+longer contains and no lens promised away: a silent retirement, or a registry
+misbucket (a DSI-only name filed under the host). Read it against
+`src/lib/server/dsh-surface.ts` before filing.
+Beyond the wire it covers the `DSH_*` env vars, the dsh CLI flags and the config
+keys DSI registers in `src/lib/server/dsh-surface.ts` — the upgrade-guide lens
+reads the old tag's `docs/upgrade-guide/<version>/<feature>/guide.md` for those,
+and presence is counted in code scope only (`packages bin apps lib scripts`).
+Granularity is per lens (ADR-0148 D1, D2): the wire lens is verb-adjacent — a
+README name is flagged only when a retirement verb sits beside it — so a
+sentence that lists live siblings around one deprecated method yields one row;
+the guide lens stays line-level, so a line that retires two names under one
+verb yields two. Read each DEBT row against its quoted line before filing a debt.
+
 Every flagged name DSI dials is a dated **debt row** in the KB ("owed by the
 edition that deletes it — verify present at `<new>` before relying on it"),
 and a name that reads 0 at `<new>` is a break, not a debt. The stub must
@@ -177,6 +202,9 @@ Answer each aloud, yes or no:
 1. Did the range start at the edition the previous KB actually verified, and cover every gap since?
    And did step 2d run — the old tag's READMEs grepped for "deprecated", every
    hit crossed against `DSH_METHODS`, each one a debt row or a proved deletion?
+   And did `scripts/audit-dsh-deprecations.mjs` run over the range, its rows pasted —
+   and is `tests/unit/dsh-surface-contract.test.ts` green — and was every ABSENT
+   row explained (retirement or misbucket)?
 2. Were all three touchpoints diffed at the tags — not read from commit messages or notes alone?
    For the ledger: was the known-event-type SET set-diffed across declaring files (step 2c),
    not one file diff? A per-file diff can pass while the vocabulary moves — the 2026-09-09 Missed Rename.

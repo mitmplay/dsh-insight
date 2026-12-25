@@ -3,7 +3,10 @@
  * the DSI_HOME_DIR whitespace arm, isSettingsHome's literal gate, the
  * non-string rel smuggle, stat-failure 'other' rows (broken symlink),
  * the not-file / too-large / binary read refusals, and the too-large
- * write refusal. homedir is mocked to a temp dir — never the real ~/.dsi.
+ * write refusal. The home is driven through the `DSI_HOME_DIR` BASE seam to
+ * a temp dir and the inherited typed slot vars (`DSI_HOME`/`DSH_HOME`, which
+ * win over the seam — ADR-0136 D1, ADR-0141 D2) are scrubbed — never the
+ * real ~/.dsi.
  */
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, writeFileSync, mkdirSync, symlinkSync, rmSync } from 'node:fs';
@@ -12,6 +15,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const fakeHome = mkdtempSync(join(tmpdir(), 'dsi-settings-home-extra-'));
+/** The slot vars this process inherited — scrubbed per test, put back after. */
+const inherited = { DSI_HOME: process.env.DSI_HOME, DSH_HOME: process.env.DSH_HOME };
 
 import {
 	SETTINGS_HOME_MAX_BYTES,
@@ -26,6 +31,9 @@ import {
 
 describe('settings-home extra branches (containment + refusal arms)', () => {
 	beforeEach(() => {
+		// the typed slot would win over the seam (ADR-0136 D1) — never the inherited one
+		delete process.env.DSI_HOME;
+		delete process.env.DSH_HOME;
 		process.env.DSI_HOME_DIR = fakeHome;
 		mkdirSync(join(fakeHome, '.dsi'), { recursive: true });
 		mkdirSync(join(fakeHome, '.dsh'), { recursive: true });
@@ -33,6 +41,9 @@ describe('settings-home extra branches (containment + refusal arms)', () => {
 	});
 	afterEach(() => {
 		delete process.env.DSI_HOME_DIR;
+		for (const [k, v] of Object.entries(inherited)) {
+				if (v === undefined) delete process.env[k]; else process.env[k] = v;
+		}
 	});
 
 	it('DSI_HOME_DIR whitespace-only falls back to homedir (the trim arm)', () => {

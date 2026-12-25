@@ -535,6 +535,20 @@ export class DownlinkManager {
 			this.conn.log(`dsh-connection: control baseline (${this.projections.size} sessions)`);
 			return;
 		}
+		// host shape: dsh-api-session-controller index.js:1222-1229; item {key,val}: dsh-session-projection index.js:383-386 (ADR-0149 D1)
+		if (value.type === 'projection' && typeof value.sessionId === 'string' && Array.isArray(value.changes)) {
+			const block = this.projections.get(value.sessionId) ?? { asOfSeq: 0, values: {} };
+			const values = { ...block.values };
+			for (const item of value.changes) {
+				const change = item as { key?: unknown; val?: unknown } | null;
+				if (change !== null && typeof change === 'object' && typeof change.key === 'string') values[change.key] = change.val;
+			}
+			this.projections.set(value.sessionId, {
+				asOfSeq: typeof value.seq === 'number' ? value.seq : block.asOfSeq,
+				values
+			});
+			return;
+		}
 		if (value.type === 'projection' && typeof value.sessionId === 'string' && typeof value.key === 'string') {
 			const block = this.projections.get(value.sessionId) ?? { asOfSeq: 0, values: {} };
 			this.projections.set(value.sessionId, {

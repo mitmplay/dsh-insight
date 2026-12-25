@@ -353,7 +353,7 @@ describe('+page.svelte branch arms — move direction grammar', () => {
 });
 
 describe('+page.svelte branch arms — dual-fetch cold ladder', () => {
-	it('events !ok → dead-session card; its Close button removes the panel', async () => {
+	it('a refused (404) /events route → the wire-lost card; its Close button removes the panel', async () => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async (input: RequestInfo | URL) => {
@@ -368,13 +368,51 @@ describe('+page.svelte branch arms — dual-fetch cold ladder', () => {
 		expect(addPanelFromSidebar({ sessionId: 's-gone', agentPreset: null })).toBe(true);
 		await settle();
 		await settle();
+		// ADR-0145 D4: the HTTP twin classifies a refused route (any non-2xx,
+		// body unread) as wire-lost — the card names the transport with a
+		// Retry, never "reaped" (D3: only a session/not-found body may say it).
 		const card = target.querySelector('[data-testid="panel-error"]');
 		expect(card).not.toBeNull();
-		expect(card?.textContent).toContain('s-gone');
+		expect(card?.querySelector('.dead-title')?.textContent).toBe('The wire dropped');
+		expect(card?.textContent).toContain('DSI lost the connection to the DSH host while loading this session');
+		expect(target.querySelector('[data-testid="panel-error-retry"]')).not.toBeNull();
 		(target.querySelector('[data-testid="panel-error-close"]') as HTMLElement).click();
 		await settle();
 		expect(target.querySelector('[data-testid="panel-error"]')).toBeNull();
 		expect(ids()).toEqual(['s-seed']);
+	});
+
+	it('events ok:false with session/not-found → the reaped card; Retry re-runs and re-records it', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (input: RequestInfo | URL) => {
+				const url = String(input);
+				if (url.includes('/events')) {
+					// The body-code arm (ADR-0145 D3): a 2xx answer whose ok:false names
+					// the host code maps through failureFromHostCode → session-unknown.
+					return new Response(JSON.stringify({ ok: false, error: { code: 'session/not-found', message: 'gone' } }), {
+						status: 200,
+						headers: { 'content-type': 'application/json' }
+					});
+				}
+				return new Response(JSON.stringify({ ok: true, sessions: [], presets: [] }), { status: 200 });
+			})
+		);
+		const target = await mountSeeded();
+		expect(addPanelFromSidebar({ sessionId: 's-reaped', agentPreset: null })).toBe(true);
+		await settle();
+		await settle();
+		const card = target.querySelector('[data-testid="panel-error"]');
+		expect(card?.querySelector('.dead-title')?.textContent).toBe('Session not found');
+		expect(card?.textContent).toContain('reaped');
+		expect(card?.textContent).not.toContain('wire dropped');
+		// Retry (ADR-0059 D2): the still-dead answer re-records the card honestly
+		// — never a stuck loader, never a live panel.
+		(target.querySelector('[data-testid="panel-error-retry"]') as HTMLElement).click();
+		await settle();
+		await settle();
+		expect(target.querySelector('[data-testid="panel-error"]')).not.toBeNull();
+		expect(target.querySelector('[data-testid="panel-loading"]')).toBeNull();
 	});
 
 	it('history !ok → hasMore false; missing lastSeq/entries/running fields fall back (?? arms)', async () => {

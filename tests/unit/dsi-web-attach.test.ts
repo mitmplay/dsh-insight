@@ -19,10 +19,14 @@ function makeTempSettings(initialContent: string): string {
 
 function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...process.env };
-	for (const key of ['DSH_PORT', 'DSH_BASE_URL', 'DSI_SLOT', 'DSI_PORT', 'DSI_AUTH_TOKEN', 'DSI_CONFIG_PATH', 'DSI_HOST_OWNERSHIP']) {
+	for (const key of ['DSH_PORT', 'DSH_BASE_URL', 'DSI_SLOT', 'DSI_PORT', 'DSI_AUTH_TOKEN', 'DSI_CONFIG_PATH', 'DSI_HOST_OWNERSHIP', 'DSI_ALLOW_SHARED_CHECKOUT']) {
 		delete env[key];
 	}
-	return { ...env, ...extra };
+	// ADR-0082 D2 floor lock (as narrowed by ADR-0141 D4): a live floor in THIS
+	// checkout refuses any second start (exit 64, stdout) BEFORE the arg/env/
+	// port validation these tests pin. The documented bypass warns and proceeds,
+	// so the refusals under test are reached regardless of the host's floors.
+	return { ...env, DSI_ALLOW_SHARED_CHECKOUT: '1', ...extra };
 }
 
 function runCli(args: string[], extraEnv: Record<string, string> = {}) {

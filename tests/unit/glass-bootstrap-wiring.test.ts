@@ -18,12 +18,20 @@ describe('launcher wiring — the Glass Bootstrap', () => {
 		const branchStart = launcher.indexOf("flag === '--sync'");
 		const call = launcher.indexOf('ensureGlassBrowser({');
 		const nextBranch = launcher.indexOf("'--plugin' ||");
+		const zaiStage = launcher.indexOf('addZaiProvider()');
+		const sugar = launcher.indexOf('applyDshVersionSugar();', zaiStage);
 		expect(call).toBeGreaterThan(branchStart);
 		expect(call).toBeLessThan(nextBranch);
-		// window widened 400→800 (2026-11-12): the ADR comment block between the
-		// zai stage (line 211) and the ensureGlassBrowser call grew past 400 chars;
-		// the pin's intent — call sits beside the zai stage — is unchanged.
-		expect(launcher.slice(call - 800, call)).toContain('addZaiProvider()');
+		// char-window retired (2026-12-25; it was widened 400→800 on 2026-11-12):
+		// the ADR-0129/0137 face-door rows, the skills mirror and the dsh sugar
+		// now sit between the zai stage and the bootstrap call, so a fixed window
+		// kept breaking while the pin's intent held. Pin the ORDER instead: the
+		// zai stage, then the sugar, then the bootstrap — all inside the branch,
+		// all before the pair spawn (ADR 2026-11-05 D1).
+		expect(zaiStage).toBeGreaterThan(branchStart);
+		expect(zaiStage).toBeLessThan(call);
+		expect(sugar).toBeGreaterThan(zaiStage);
+		expect(sugar).toBeLessThan(call);
 	});
 
 	it('imports the bootstrap module, not a copy', () => {

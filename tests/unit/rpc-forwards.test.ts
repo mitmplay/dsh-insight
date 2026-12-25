@@ -115,7 +115,9 @@ describe('rpc-forwards — the directory-reading page forwards', () => {
 		const addressFor = vi.fn(() => ({ kind: 'session', sessionId: 's' }));
 		await forwards.history(conn, { addressFor } as unknown as SessionDirectory, 's');
 		expect(addressFor).toHaveBeenCalledWith('s');
-		expect(last(calls)[0]).toMatch(/page/);
+		// dsh 0.4.0-alpha.1 deleted `session/page`; the page forward dials
+		// `session/events` (DSH_METHODS.page, dsh-rpc.ts) with the same envelope.
+		expect(last(calls)[0]).toBe('session/events');
 		expect(last(calls)[1]).toMatchObject({ request: { address: { kind: 'session', sessionId: 's' }, throughSeq: 77 } });
 	});
 

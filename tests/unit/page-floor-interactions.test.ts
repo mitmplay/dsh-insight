@@ -236,7 +236,7 @@ describe('+page.svelte — injected-doc floor slot (Loadinjected ADR D3/D5)', ()
 });
 
 describe('+page.svelte — dead session error card', () => {
-	it('a 404 cold load renders the honest error card; Close removes the slot', async () => {
+	it('a refused (404) cold load renders the wire-lost card (ADR-0145 D4); Close removes the slot', async () => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async (input: RequestInfo | URL) => {
@@ -257,7 +257,11 @@ describe('+page.svelte — dead session error card', () => {
 		await settle();
 		const card = target.querySelector('[data-testid="panel-error"]');
 		expect(card).not.toBeNull();
-		expect(card?.textContent).toContain('s-reaped');
+		// ADR-0145 D4: the HTTP twin never reads a refused route's body — any
+		// non-2xx /events is wire-lost, so the card names the transport, never
+		// "reaped" (D3: only a session/not-found body may say that).
+		expect(card?.querySelector('.dead-title')?.textContent).toBe('The wire dropped');
+		expect(card?.textContent).toContain('DSI lost the connection to the DSH host while loading this session');
 		target.querySelector<HTMLButtonElement>('[data-testid="panel-error-close"]')!.click();
 		await settle();
 		expect(target.querySelector('[data-testid="panel-error"]')).toBeNull();
