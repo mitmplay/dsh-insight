@@ -827,3 +827,36 @@ describe('conversation store — system-prompt collapse across merge points (202
 		expect(store.entries[0]?.kind).toBe('system-prompt');
 	});
 });
+
+// ── ADR-0152 D3 (task 2.2-T): the starved flag and its two methods ────
+
+describe('conversation store — starved (ADR-0152 D3, 2.2-T)', () => {
+	it('setStarved raises the flag, clearStarved lowers it; error is a separate channel', () => {
+		const store = createConversationStore('s-starve-1');
+		expect(store.starved).toBe(false);
+		store.setStarved();
+		expect(store.starved).toBe(true);
+		expect(store.error).toBeNull(); // starvation never touches error
+		store.clearStarved();
+		expect(store.starved).toBe(false);
+		store.setError('boom');
+		expect(store.starved).toBe(false); // an error never raises starvation either
+		store.setError(null);
+	});
+
+	it('anyLiveConversationStarved() is true while ANY live store starves', async () => {
+		const { anyLiveConversationStarved } = await import('$lib/services/conversation/store.svelte');
+		const a = createConversationStore('s-starve-a');
+		const b = createConversationStore('s-starve-b');
+		a.clearStarved();
+		b.clearStarved();
+		expect(anyLiveConversationStarved()).toBe(false);
+		a.setStarved();
+		expect(anyLiveConversationStarved()).toBe(true);
+		a.clearStarved();
+		expect(anyLiveConversationStarved()).toBe(false);
+		b.setStarved();
+		expect(anyLiveConversationStarved()).toBe(true);
+		b.clearStarved();
+	});
+});

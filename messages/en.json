@@ -131,6 +131,7 @@
   "pendingAttachments": "Pending attachments",
   "cannotAttachLocked": "Cannot attach while input is locked",
   "dropImagesToAttach": "Drop images to attach — up to {n}, {bytes} each",
+  "floorStarvedBanner": "Waiting for a connection — this can be a slow server or a full connection queue. {n} DSI tab(s) open: close the others, or Restart floor.",
   "ctxWindowTitle": "{used} / {limit} tokens — window from local catalog (override: dsi-ctx-windows)",
   "ctxWindowUnknown": "Context tokens consumed by the last model request (window size unknown)",
   "imagesKeptHint": "The attached images are kept in the composer — remove them, or pick an image-capable model in the picker below.",

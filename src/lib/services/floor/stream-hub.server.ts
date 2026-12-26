@@ -9,6 +9,12 @@
  *   jobs-roster  — relay.onJobRoster frames, { sessionId, jobs }
  *   jobs-follow  — relay.subscribeJobFollow events (one sub per job)
  *   cold-reply   — request/reply: POSTs resolve, replies ride the wire (D2)
+ *   git-pulse    — the Index Pulse (git-watch) per { sessionId, root, repos }
+ *                  (ADR-0152 D1): ack, then the gate answer as the FIRST
+ *                  frame ({ enabled:false } closed / { generation } open),
+ *                  then one { generation } per debounced ring
+ *   file-pulse   — the explorer root-freshness ring per { root } (the
+ *                  file-events route's shallow watch, ADR-0152 D1)
  *
  * Subscribe grammar (EventSource cannot POST — ADR-0053 constraint
  * carried over): the ?subs= query param is a URI-encoded JSON array of
@@ -28,6 +34,9 @@ import type { TerminalSessionEvent } from '$lib/server/terminal/types.js';
 import { getDshConnection } from '$lib/server/dsh-connection.js';
 import { buildColdTail, probeColdHasMore } from '$lib/server/dsh-cold-tail.js';
 import { DshRpcError } from '$lib/server/dsh-rpc.js';
+import { acquireWatch, getGeneration, onGeneration, type WatchLease } from '$lib/server/git-watch.js';
+import { gitGateEnabled, isInsideRoot } from '$lib/server/git-probe.js';
+import { statSync, watch } from 'node:fs';
 import {
 	failureFromHostCode,
 	tailFailed,
@@ -40,14 +49,18 @@ export type FloorChannelName =
 	| 'terminal'
 	| 'jobs-roster'
 	| 'jobs-follow'
-	| 'cold-reply';
+	| 'cold-reply'
+	| 'git-pulse'
+	| 'file-pulse';
 
 export const FLOOR_CHANNELS: readonly FloorChannelName[] = [
 	'glass-born',
 	'terminal',
 	'jobs-roster',
 	'jobs-follow',
-	'cold-reply'
+	'cold-reply',
+	'git-pulse',
+	'file-pulse'
 ];
 
 export function isFloorChannel(value: unknown): value is FloorChannelName {
@@ -322,6 +335,151 @@ export async function answerColdRequest(requestId: string, sessionId: string): P
 	}
 }
 
+// ── git-pulse / file-pulse (ADR-0152 D1) ────────────────────────────
+
+/**
+ * git-pulse attach — the git-events route's stream, re-tagged onto the
+ * hub. The route answered a closed gate as plain JSON BEFORE any stream;
+ * on the hub that answer is the channel's FIRST frame after the ack
+ * ({ enabled:false }), so the panel keeps its manual-Refresh world. An
+ * open gate answers the generation as of connect (the panel's baseline),
+ * then one { generation } per debounced ring; a gate that dies mid-stream
+ * answers { enabled:false } and releases the watches (the route closed
+ * its stream — here only THIS sub ends, the wire keeps serving).
+ * Payload { sessionId, root, repos } — the gate is the owning session's
+ * sandbox mode (git-probe gitGateEnabled), so the session id rides along.
+ * Frames carry the root so the client demuxes two pulses on one wire.
+ */
+function attachGitPulse(payload: unknown, channel: FloorChannelName, push: FloorPush): () => void {
+	const p = (payload ?? {}) as { sessionId?: unknown; root?: unknown; repos?: unknown };
+	const sessionId = typeof p.sessionId === 'string' ? p.sessionId : '';
+	const root = typeof p.root === 'string' ? p.root : '';
+	const repos = parseIds(p.repos);
+	if (!sessionId || !root || repos.length === 0) {
+		push({ channel: '__floor__', data: { error: 'bad-pulse', channel } });
+		return () => undefined;
+	}
+	let alive = true;
+	let released = false;
+	const leases: WatchLease[] = [];
+	let unsubscribe: (() => void) | null = null;
+	const release = (): void => {
+		if (released) return;
+		released = true;
+		unsubscribe?.();
+		unsubscribe = null;
+		for (const lease of leases) void lease.release();
+		leases.length = 0;
+	};
+	void (async () => {
+		let enabled: boolean;
+		try {
+			enabled = await gitGateEnabled(sessionId);
+		} catch {
+			enabled = false; // an unreachable gate is a closed gate
+		}
+		if (!alive) return;
+		if (!enabled) {
+			push({ channel, data: { enabled: false, root } });
+			release();
+			return;
+		}
+		for (const repo of repos) {
+			if (!(await isInsideRoot(root, repo))) {
+				if (!alive) return;
+				push({ channel: '__floor__', data: { error: 'outside-workspace', channel, repo } });
+				release();
+				return;
+			}
+		}
+		if (!alive) return;
+		const workspaceKey = root;
+		for (const repo of repos) {
+			leases.push(acquireWatch({
+				workspaceKey,
+				repo,
+				gateCheck: () => gitGateEnabled(sessionId),
+				onGateClosed: () => {
+					if (!alive) return;
+					push({ channel, data: { enabled: false, root } });
+					release();
+				}
+			}));
+		}
+		// the listener lands BEFORE the baseline so no bump is lost between
+		// the two frames (tail-then-live, the terminal attach's rule)
+		unsubscribe = onGeneration(workspaceKey, (generation) => {
+			if (alive) push({ channel, data: { generation, root } });
+		});
+		push({ channel, data: { generation: getGeneration(workspaceKey), root } });
+	})();
+	return () => {
+		alive = false;
+		release();
+	};
+}
+
+/** The file-events route's debounce (its D2/N2 ring coalescing). */
+const FILE_PULSE_DEBOUNCE_MS = 300;
+
+/** Monotonic ring counter per root — module-level so a hub reconnect's
+ *  baseline is never BELOW what the panel already saw (a reset-to-zero
+ *  baseline would read as a ring and refetch the root once, needlessly). */
+const filePulseGenerations = new Map<string, number>();
+
+/**
+ * file-pulse attach — the file-events route's watcher, verbatim in shape
+ * (a SHALLOW fs.watch(root), a 300 ms trailing debounce, gate-INDEPENDENT
+ * — ADR "The Silent Root" D3): the route has no acquire/release API, so
+ * the watch lives here and the returned teardown closes it. The route's
+ * plain-JSON refusals (bad root, fs.watch refused) arrive as the FIRST
+ * frame { enabled:false } — the panel's sticky-refusal manual world.
+ * Every pulse frame carries its root: the page-side hub routes by channel,
+ * and two pulses on different roots in one tab must not hear each other.
+ */
+function attachFilePulse(payload: unknown, channel: FloorChannelName, push: FloorPush): () => void {
+	const p = (payload ?? {}) as { root?: unknown };
+	const root = typeof p.root === 'string' ? p.root : '';
+	if (!root) {
+		push({ channel: '__floor__', data: { error: 'bad-pulse', channel } });
+		return () => undefined;
+	}
+	const refuse = (): (() => void) => {
+		push({ channel, data: { enabled: false, root } });
+		return () => undefined;
+	};
+	try {
+		if (!statSync(root).isDirectory()) return refuse();
+	} catch {
+		return refuse();
+	}
+	let alive = true;
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	let watcher: ReturnType<typeof watch> | null = null;
+	try {
+		watcher = watch(root, { persistent: false }, () => {
+			if (timer !== null) clearTimeout(timer);
+			timer = setTimeout(() => {
+				timer = null;
+				const next = (filePulseGenerations.get(root) ?? 0) + 1;
+				filePulseGenerations.set(root, next);
+				if (alive) push({ channel, data: { generation: next, root } });
+			}, FILE_PULSE_DEBOUNCE_MS);
+		});
+	} catch {
+		return refuse(); // fs.watch refused (unsupported mount)
+	}
+	// First event after connect: the BASELINE — the panel ignores it.
+	push({ channel, data: { generation: filePulseGenerations.get(root) ?? 0, root } });
+	return () => {
+		alive = false;
+		if (timer !== null) clearTimeout(timer);
+		timer = null;
+		watcher?.close();
+		watcher = null;
+	};
+}
+
 // ── the subscription attach ─────────────────────────────────────────
 
 /**
@@ -376,6 +534,10 @@ export function openFloorSubscriptions(subs: readonly FloorSub[], push: FloorPus
 			offs.push(() => {
 				coldReplySinks.delete(sink);
 			});
+		} else if (channel === 'git-pulse') {
+			offs.push(attachGitPulse(sub.payload, channel, push));
+		} else if (channel === 'file-pulse') {
+			offs.push(attachFilePulse(sub.payload, channel, push));
 		}
 	}
 	return () => {

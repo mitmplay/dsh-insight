@@ -15,31 +15,16 @@ import BrowserPanel from '$lib/components/browser/BrowserPanel.svelte';
  *    active switch re-attaches the SSE at fromSeq=0, D5 amendment);
  *  - the omnibox placeholder arms (isNoUrl: about:blank# / long-URL
  *    truncation at 64).
- * Stub shapes copied from tests/unit/browser-panel-tabs.test.ts.
+ * Stub shapes copied from tests/unit/browser-panel-tabs.test.ts. Frames
+ * ride the tab's glass wire (ADR-0152 D2): the panel constructs no
+ * EventSource — GlassWireEventSource stubs THE wire socket.
  */
-class StubEventSource {
-	static instances: StubEventSource[] = [];
-	url: string;
-	closed = false;
-	readyState = 1;
-	handlers = new Map<string, Set<(e: { data?: string }) => void>>();
-	onerror: (() => void) | null = null;
-	constructor(url: string) {
-		this.url = url;
-		StubEventSource.instances.push(this);
-	}
-	addEventListener(type: string, cb: (e: { data?: string }) => void): void {
-		if (!this.handlers.has(type)) this.handlers.set(type, new Set());
-		this.handlers.get(type)!.add(cb);
-	}
-	close(): void {
-		this.closed = true;
-	}
-	emit(type: string, data?: string): void {
-		for (const cb of this.handlers.get(type) ?? []) cb({ data });
-	}
-}
+import { GlassWireEventSource } from '../../helpers/floor-hub-event-source';
+import { resetGlassWireForTests } from '$lib/services/floor/glass-wire.svelte';
 
+/** The panel's live glass wire socket (ADR-0152 D2) — newest instance
+ *  after the callers' settle (a re-attach re-opens THE wire). */
+const wire = (): GlassWireEventSource => GlassWireEventSource.live().at(-1)!;
 const FrameImage = class {
 	onload: (() => void) | null = null;
 	_src = '';
@@ -116,7 +101,8 @@ const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>): Promise<Respo
 });
 
 beforeEach(() => {
-	StubEventSource.instances = [];
+	resetGlassWireForTests();
+	GlassWireEventSource.reset();
 	env.tabs = twoTabs;
 	env.activateBodies = [];
 	env.opentabBodies = [];
@@ -126,7 +112,7 @@ beforeEach(() => {
 	env.historyGet = { currentIndex: 1, entries: [ { index: 0, url: 'https://a.example', title: 'A' }, { index: 1, url: 'https://b.example', title: 'B' }, { index: 2, url: 'https://c.example', title: 'C' } ] };
 	vi.stubGlobal('Image', FrameImage as unknown as typeof Image);
 	vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch);
-	vi.stubGlobal('EventSource', StubEventSource as unknown as typeof EventSource);
+	vi.stubGlobal('EventSource', GlassWireEventSource as unknown as typeof EventSource);
 	vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn(), fillRect: vi.fn(), fillStyle: '' } as never);
 });
 
@@ -134,6 +120,7 @@ afterEach(() => {
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
+	resetGlassWireForTests();
 	document.body.innerHTML = '';
 });
 
@@ -148,7 +135,7 @@ function mountPanel() {
 }
 
 async function live(view: ReturnType<typeof mountPanel>) {
-	StubEventSource.instances[0].emit('frame', JSON.stringify({ jpeg: 'aGk=', metadata: {} }));
+	wire().fire('frame', JSON.stringify({ seq: 1, jpeg: 'aGk=', metadata: {} }));
 	await tick();
 	await tick();
 	flushSync();
@@ -323,10 +310,10 @@ describe('BrowserPanel — refreshTabs external-activate re-attach (D5 amendment
 		vi.useFakeTimers();
 		const view = mountPanel();
 		await vi.advanceTimersByTimeAsync(20);
-		StubEventSource.instances[0].emit('frame', JSON.stringify({ jpeg: 'aGk=', metadata: {} }));
+		wire().fire('frame', JSON.stringify({ seq: 1, jpeg: 'aGk=', metadata: {} }));
 		await vi.advanceTimersByTimeAsync(20);
 		flushSync();
-		const before = StubEventSource.instances.length;
+		const before = GlassWireEventSource.instances.length;
 		// the BRAIN activated tab 2 registry-side — the panel's own switching
 		// guard is not involved; the poll must notice and re-attach
 		env.tabs = {
@@ -337,9 +324,12 @@ describe('BrowserPanel — refreshTabs external-activate re-attach (D5 amendment
 		};
 		await vi.advanceTimersByTimeAsync(2200); // one poll tick
 		flushSync();
-		const fresh = StubEventSource.instances.slice(before);
+		// ADR-0152 D2: the re-attach re-opens THE wire — a fresh socket whose
+		// glass sub resumes from seq 0 (the registry-side switch)
+		const fresh = GlassWireEventSource.instances.slice(before);
 		expect(fresh.length).toBeGreaterThanOrEqual(1);
-		expect(fresh.at(-1)!.url).toContain('fromSeq=0');
+		expect(fresh.at(-1)!.subs()).toEqual([{ glassId: SESSION_ID, fromSeq: 0 }]);
+		expect(GlassWireEventSource.live()).toHaveLength(1); // ONE wire, never two
 		vi.useRealTimers();
 		view.un();
 	});

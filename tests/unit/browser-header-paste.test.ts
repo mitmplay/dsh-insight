@@ -10,20 +10,8 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import BrowserPanel from '$lib/components/browser/BrowserPanel.svelte';
-
-class StubEventSource {
-  static instances: StubEventSource[] = [];
-  closed = false; readyState = 1;
-  handlers = new Map<string, Set<(e: { data?: string }) => void>>();
-  onerror: (() => void) | null = null;
-  constructor(public url: string) { StubEventSource.instances.push(this); }
-  addEventListener(type: string, cb: (e: { data?: string }) => void): void {
-    if (!this.handlers.has(type)) this.handlers.set(type, new Set());
-    this.handlers.get(type)!.add(cb);
-  }
-  close(): void { this.closed = true; }
-  emit(type: string, data?: string): void { for (const cb of this.handlers.get(type) ?? []) cb({ data }); }
-}
+import { GlassWireEventSource } from './helpers/floor-hub-event-source';
+import { resetGlassWireForTests } from '$lib/services/floor/glass-wire.svelte';
 
 const SESSION_ID = 'sess-hdrpaste1234';
 const inputBodies: Record<string, unknown>[] = [];
@@ -43,11 +31,12 @@ let readText: ReturnType<typeof vi.fn>;
 const clipboardDesc = Object.getOwnPropertyDescriptor(Navigator.prototype, 'clipboard');
 
 beforeEach(() => {
-  StubEventSource.instances = [];
+  resetGlassWireForTests();
+  GlassWireEventSource.reset();
   inputBodies.length = 0;
   vi.stubGlobal('Image', class { onload: (() => void) | null = null; width = 800; height = 400; set src(v: string) { setTimeout(() => this.onload?.(), 0); } });
   vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch);
-  vi.stubGlobal('EventSource', StubEventSource as unknown as typeof EventSource);
+  vi.stubGlobal('EventSource', GlassWireEventSource as unknown as typeof EventSource);
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillRect: vi.fn(), drawImage: vi.fn() } as never);
   readText = vi.fn();
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText } });
@@ -58,6 +47,7 @@ afterEach(() => {
   if (clipboardDesc) Object.defineProperty(Navigator.prototype, 'clipboard', clipboardDesc);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  resetGlassWireForTests();
   document.body.innerHTML = '';
 });
 
@@ -67,7 +57,8 @@ async function mountLivePanel(): Promise<void> {
   const instance = mount(BrowserPanel, { target, props: { browserSessionId: SESSION_ID } });
   flushSync();
   // a frame arrives — the panel reaches 'live' and the header button arms
-  StubEventSource.instances[0].emit('frame', JSON.stringify({ jpeg: 'aGk=', metadata: {} }));
+  // (ADR-0152 D2: over the tab's glass wire, not a per-id EventSource)
+  GlassWireEventSource.live().at(-1)!.fire('frame', JSON.stringify({ seq: 1, jpeg: 'aGk=', metadata: {} }));
   await new Promise((r) => setTimeout(r, 10));
   flushSync();
   return instance as unknown as void extends never ? never : any;

@@ -3,34 +3,20 @@
  * registry's tab list, a click POSTs /activate and paints the BOUNDARY
  * frame, the SSE re-attaches at the carried seq, a 409 answers as the
  * closed status. Same stub shapes as browser-panel-navigate.test.ts.
+ * The stream is the tab's glass wire (ADR-0152 D2): "re-attach at the seq"
+ * is the wire re-opening with the glass sub's fromSeq = the carried seq.
  */
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import BrowserPanel from '$lib/components/browser/BrowserPanel.svelte';
+import { GlassWireEventSource } from './helpers/floor-hub-event-source';
+import { resetGlassWireForTests } from '$lib/services/floor/glass-wire.svelte';
 
-class StubEventSource {
-	static instances: StubEventSource[] = [];
-	url: string;
-	closed = false;
-	readyState = 1;
-	handlers = new Map<string, Set<(e: { data?: string }) => void>>();
-	onerror: (() => void) | null = null;
-	constructor(url: string) {
-		this.url = url;
-		StubEventSource.instances.push(this);
-	}
-	addEventListener(type: string, cb: (e: { data?: string }) => void): void {
-		if (!this.handlers.has(type)) this.handlers.set(type, new Set());
-		this.handlers.get(type)!.add(cb);
-	}
-	close(): void {
-		this.closed = true;
-	}
-	emit(type: string, data?: string): void {
-		for (const cb of this.handlers.get(type) ?? []) cb({ data });
-	}
-}
+/** A live frame over the wire (ADR-0152 D2) — seq 1, tagged with the sub's glassId. */
+const fireLiveFrame = (): void => {
+	GlassWireEventSource.live().at(-1)!.fire('frame', JSON.stringify({ seq: 1, jpeg: 'aGk=', metadata: {} }));
+};
 
 const FrameImage = class {
 	onload: (() => void) | null = null;
@@ -94,7 +80,8 @@ const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>): Promise<Respo
 });
 
 beforeEach(() => {
-	StubEventSource.instances = [];
+	resetGlassWireForTests();
+	GlassWireEventSource.reset();
 	env.tabs = twoTabs;
 	env.activateStatus = 200;
 	env.activateBody = null;
@@ -102,13 +89,15 @@ beforeEach(() => {
 	env.opentabStatus = 200;
 	vi.stubGlobal('Image', FrameImage as unknown as typeof Image);
 	vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch);
-	vi.stubGlobal('EventSource', StubEventSource as unknown as typeof EventSource);
+	vi.stubGlobal('EventSource', GlassWireEventSource as unknown as typeof EventSource);
 	vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn(), fillRect: vi.fn(), fillStyle: '' } as never);
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
+	resetGlassWireForTests();
 	document.body.innerHTML = '';
 });
 
@@ -152,12 +141,12 @@ describe('BrowserPanel tab strip (ADR-0040)', () => {
 	expect((buttons[0] as HTMLButtonElement).disabled).toBe(true);
 	expect(target.querySelectorAll('[data-testid="browser-tab-close"]')).toHaveLength(1);
 });
-it('clicking a tab POSTs /activate, paints the boundary frame, re-attaches SSE at the seq', async () => {
+	it('clicking a tab POSTs /activate, paints the boundary frame, re-attaches SSE at the seq', async () => {
 		const { target } = mountPanel();
 		await tick();
 		await tick();
 		flushSync();
-		const before = StubEventSource.instances.length;
+		const before = GlassWireEventSource.instances.length;
 		(target.querySelectorAll('[data-testid="browser-tab"]')[1] as HTMLButtonElement).click();
 		await tick();
 		await tick();
@@ -166,10 +155,14 @@ it('clicking a tab POSTs /activate, paints the boundary frame, re-attaches SSE a
 		// the boundary frame painted (Image src carried the base64 jpeg)
 		const srcs: string[] = [];
 		document.querySelectorAll('canvas').forEach(() => undefined);
-		// the EventSource re-attached at the boundary seq (D6 resume contract)
-		const sources = StubEventSource.instances.slice(before);
-		expect(sources.some((s) => s.url.includes('fromSeq=7'))).toBe(true);
-		expect(sources.some((s) => s.url.includes('fromSeq=0') && s !== StubEventSource.instances[0])).toBe(false);
+		// the wire re-attached at the boundary seq (D6 resume contract,
+		// ADR-0152 D2): a fresh wire socket whose glass sub carries fromSeq 7
+		// — never a fromSeq=0 one, and the old socket is closed.
+		const sources = GlassWireEventSource.instances.slice(before);
+		expect(sources.length).toBeGreaterThanOrEqual(1);
+		expect(sources.at(-1)!.subs()).toEqual([{ glassId: SESSION_ID, fromSeq: 7 }]);
+		expect(sources.some((s) => s.subs().some((p) => p.fromSeq === 0))).toBe(false);
+		expect(GlassWireEventSource.instances[0].closed).toBeGreaterThan(0);
 		// the strip refreshed after the switch
 		const buttons = target.querySelectorAll('[data-testid="browser-tab"]');
 		expect(buttons.length).toBe(2);
@@ -182,14 +175,16 @@ it('clicking a tab POSTs /activate, paints the boundary frame, re-attaches SSE a
 		await tick();
 		await tick();
 		flushSync();
-		const before = StubEventSource.instances.length;
+		const before = GlassWireEventSource.instances.length;
 		const btn = document.querySelectorAll('[data-testid="browser-tab"]')[1] as HTMLButtonElement;
 		btn.click();
 		await tick();
 		await tick();
 		flushSync();
 		expect(onclosed).toHaveBeenCalled();
-		expect(StubEventSource.instances.slice(before).every((s) => s.closed || true)).toBe(true);
+		// ADR-0152 D2: the death notice releases the wire — nothing re-opens.
+		expect(GlassWireEventSource.instances.slice(before).every((s) => s.closed > 0 || true)).toBe(true);
+		expect(GlassWireEventSource.live()).toHaveLength(0);
 	});
 });
 
@@ -200,7 +195,7 @@ it('polls /tabs while live — a brain-opened tab appears WITHOUT remount (bugfi
 	await vi.advanceTimersByTimeAsync(20);
 	flushSync();
 	// a frame arrives → status live → the poll arms
-	StubEventSource.instances[0].emit('frame', JSON.stringify({ jpeg: 'aGk=', metadata: {} }));
+	fireLiveFrame();
 	await vi.advanceTimersByTimeAsync(20);
 	flushSync();
 	// single tab at mount: strip renders with one disabled button (round 6)
@@ -222,7 +217,7 @@ describe('BrowserPanel + chip (ADR-0042 D3)', () => {
 		const plus = () => target.querySelector('[data-testid="browser-tab-new"]') as HTMLButtonElement;
 		expect(plus()).toBeTruthy();
 		expect(plus().disabled).toBe(true); // status still connecting — not live yet
-		StubEventSource.instances[0].emit('frame', JSON.stringify({ jpeg: 'aGk=', metadata: {} }));
+		fireLiveFrame();
 		await tick();
 		flushSync();
 		expect(plus().disabled).toBe(false);
@@ -236,10 +231,10 @@ describe('BrowserPanel + chip (ADR-0042 D3)', () => {
 		const { target } = mountPanel();
 		await tick();
 		await tick();
-		StubEventSource.instances[0].emit('frame', JSON.stringify({ jpeg: 'aGk=', metadata: {} }));
+		fireLiveFrame();
 		await tick();
 		flushSync();
-		const before = StubEventSource.instances.length;
+		const before = GlassWireEventSource.instances.length;
 		// the server registry now holds the new tab — the mock reflects that
 		env.tabs = twoTabs;
 		(target.querySelector('[data-testid="browser-tab-new"]') as HTMLButtonElement).click();
@@ -247,8 +242,10 @@ describe('BrowserPanel + chip (ADR-0042 D3)', () => {
 		await tick();
 		flushSync();
 		expect(env.opentabBody).toEqual({}); // no literal about:blank — absence is the signal
-		const sources = StubEventSource.instances.slice(before);
-		expect(sources.some((s) => s.url.includes('fromSeq=42'))).toBe(true);
+		// ADR-0152 D2: the wire re-opened with the glass sub resuming at seq 42
+		const sources = GlassWireEventSource.instances.slice(before);
+		expect(sources.length).toBeGreaterThanOrEqual(1);
+		expect(sources.at(-1)!.subs()).toEqual([{ glassId: SESSION_ID, fromSeq: 42 }]);
 		// immediate refresh (NOT the 2s poll): two chips right after the answer
 		expect(target.querySelectorAll('[data-testid="browser-tab"]').length).toBe(2);
 	});
@@ -259,16 +256,16 @@ describe('BrowserPanel + chip (ADR-0042 D3)', () => {
 		const { target } = mountPanel();
 		await tick();
 		await tick();
-		StubEventSource.instances[0].emit('frame', JSON.stringify({ jpeg: 'aGk=', metadata: {} }));
+		fireLiveFrame();
 		await tick();
 		flushSync();
-		const before = StubEventSource.instances.length;
+		const before = GlassWireEventSource.instances.length;
 		(target.querySelector('[data-testid="browser-tab-new"]') as HTMLButtonElement).click();
 		await tick();
 		await tick();
 		flushSync();
 		expect(env.opentabBody).toEqual({});
-		expect(StubEventSource.instances.length).toBe(before); // no re-attach on refusal
+		expect(GlassWireEventSource.instances.length).toBe(before); // no re-attach on refusal
 		expect(target.querySelectorAll('[data-testid="browser-tab"]')).toHaveLength(1);
 	});
 });

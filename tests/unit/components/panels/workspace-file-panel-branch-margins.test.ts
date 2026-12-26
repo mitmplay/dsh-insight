@@ -13,6 +13,8 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WorkspaceFilePanel from '$lib/components/workspace-file/WorkspaceFilePanel.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
+import { HubEventSource } from '../../helpers/floor-hub-event-source';
 
 const glueCalls: Array<{ initial: string; language?: string }> = [];
 const glueHandles: Array<{
@@ -48,34 +50,13 @@ vi.mock('$lib/components/common/settings-monaco', () => ({
 	createDiffEditor: () => ({ dispose: () => {} })
 }));
 
-/** Minimal EventSource stub (Index Pulse): records instances, lets tests
- *  fire generation events and connection errors. */
-class StubEventSource {
-	static instances: StubEventSource[] = [];
-	url: string;
-	closed = false;
-	handlers = new Map<string, Set<(e: { data?: string }) => void>>();
-	onerror: (() => void) | null = null;
-	readyState = 1;
-	constructor(url: string) {
-		this.url = url;
-		StubEventSource.instances.push(this);
-	}
-	addEventListener(type: string, cb: (e: { data?: string }) => void): void {
-		if (!this.handlers.has(type)) this.handlers.set(type, new Set());
-		this.handlers.get(type)!.add(cb);
-	}
-	close(): void {
-		this.closed = true;
-	}
-	emit(type: string, data?: string): void {
-		for (const cb of this.handlers.get(type) ?? []) cb({ data });
-	}
-	fireError(readyState: number): void {
-		this.readyState = readyState;
-		this.onerror?.();
-	}
-}
+// ADR-0152 D1: the panel opens NO EventSource — it subscribes to the floor
+// hub, which owns ONE wire per context. These suites drive that wire
+// through the shared HubEventSource stub and select it by channel.
+/** The file panel's git-pulse sub: repos = [enclosing.repo]. */
+const FILE_PANEL_SUB = { channel: 'git-pulse', payload: { sessionId: 's1', root: '/ws/a', repos: ['/ws/a'] } };
+/** The hub wire carrying the git pulse — by channel, never by index. */
+const gitWire = (): HubEventSource => HubEventSource.forChannel('git-pulse');
 const fetchMock = vi.fn<typeof fetch>();
 
 function readBody(file: Record<string, unknown>) {
@@ -127,15 +108,17 @@ const FILE = { ok: true, file: { text: 'const a = 1;', eof: true } };
 
 beforeEach(() => {
 	vi.stubGlobal('fetch', gateStub());
-	vi.stubGlobal('EventSource', StubEventSource as unknown as typeof EventSource);
+	vi.stubGlobal('EventSource', HubEventSource as unknown as typeof EventSource);
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	fetchMock.mockReset();
 	glueCalls.length = 0;
 	glueHandles.length = 0;
 	hlCalls.length = 0;
-	StubEventSource.instances.length = 0;
+	resetFloorStreamHubForTests();
+	HubEventSource.reset();
 	vi.unstubAllGlobals();
 });
 
@@ -247,15 +230,30 @@ describe('WorkspaceFilePanel — heartbeat visibility arms', () => {
 });
 
 describe('WorkspaceFilePanel — stream close arms', () => {
-	it('an error that reaches CLOSED tears the stream down; CONNECTING does not', async () => {
+	it('a wire error is the HUB\'s: it closes the wire and its ladder reconnects with the panel\'s sub intact — CONNECTING or CLOSED alike, one reconnect per error (no storm)', async () => {
 		fetchMock.mockResolvedValueOnce(readBody(FILE));
 		const view = mountPanel({ path: 'app.ts' });
 		await view.settle();
-		const es = StubEventSource.instances[0]!;
-		es.fireError(1); // CONNECTING: keep the stream
-		expect(es.closed).toBe(false);
-		es.fireError(2); // CLOSED: honest close
+		vi.useFakeTimers();
+		// ADR-0152 D1: the panel hears NO EventSource error (the old private
+		// stream tore itself down on CLOSED and kept CONNECTING) — the hub
+		// closes the wire on any error and owns the reconnect; the panel's
+		// subscription and its baseline bookkeeping survive both arms.
+		const es = gitWire();
+		es.fireError(1); // CONNECTING
 		expect(es.closed).toBe(true);
+		expect(HubEventSource.live()).toHaveLength(0);
+		await vi.advanceTimersByTimeAsync(1000); // the ladder's first rung
+		const rejoined = gitWire();
+		expect(rejoined.closed).toBe(false);
+		expect(rejoined.subs()).toContainEqual(FILE_PANEL_SUB);
+		rejoined.fireError(2); // CLOSED
+		expect(rejoined.closed).toBe(true);
+		expect(HubEventSource.live()).toHaveLength(0);
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(HubEventSource.with('git-pulse')).toHaveLength(3); // mount + ONE reconnect per error, never a loop
+		expect(HubEventSource.live()).toHaveLength(1);
+		expect(gitWire().subs()).toContainEqual(FILE_PANEL_SUB);
 		view.cleanup();
 	});
 
@@ -263,9 +261,12 @@ describe('WorkspaceFilePanel — stream close arms', () => {
 		fetchMock.mockResolvedValueOnce(readBody(FILE));
 		const view = mountPanel({ path: 'app.ts' });
 		await view.settle();
-		const es = StubEventSource.instances[0]!;
-		es.emit('enabled');
+		const es = gitWire();
+		es.emit('enabled', 'false');
+		// ADR-0152 D1: the panel unsubscribes — the git-pulse attach was the
+		// wire's only owner, so THE wire closes at once.
 		expect(es.closed).toBe(true);
+		expect(HubEventSource.live()).toHaveLength(0);
 		view.cleanup();
 	});
 });
@@ -306,7 +307,7 @@ describe('WorkspaceFilePanel — gate + ring margins', () => {
 		fetchMock.mockResolvedValue(readBody(FILE));
 		const view = mountPanel({ path: 'app.ts' });
 		await view.settle();
-		const es = StubEventSource.instances[0]!;
+		const es = gitWire();
 		es.emit('generation', '5'); // connect baseline
 		await view.settle();
 		glueHandles[0]!.setValue('local draft'); // dirty: refreshFile must NOT clobber
@@ -322,7 +323,7 @@ describe('WorkspaceFilePanel — gate + ring margins', () => {
 		fetchMock.mockResolvedValue(readBody(FILE));
 		const view = mountPanel({ path: 'app.ts' });
 		await view.settle();
-		const es = StubEventSource.instances[0]!;
+		const es = gitWire();
 		es.emit('generation', '5'); // connect baseline
 		await view.settle();
 		es.emit('generation', '6'); // ring: the disk text is identical

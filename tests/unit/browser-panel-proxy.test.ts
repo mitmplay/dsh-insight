@@ -11,30 +11,8 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import BrowserPanel from '$lib/components/browser/BrowserPanel.svelte';
-
-/** Minimal EventSource stub: records instances, lets tests fire events. */
-class StubEventSource {
-	static instances: StubEventSource[] = [];
-	url: string;
-	closed = false;
-	readyState = 1;
-	handlers = new Map<string, Set<(e: { data?: string }) => void>>();
-	onerror: (() => void) | null = null;
-	constructor(url: string) {
-		this.url = url;
-		StubEventSource.instances.push(this);
-	}
-	addEventListener(type: string, cb: (e: { data?: string }) => void): void {
-		if (!this.handlers.has(type)) this.handlers.set(type, new Set());
-		this.handlers.get(type)!.add(cb);
-	}
-	close(): void {
-		this.closed = true;
-	}
-	emit(type: string, data?: string): void {
-		for (const cb of this.handlers.get(type) ?? []) cb({ data });
-	}
-}
+import { GlassWireEventSource } from './helpers/floor-hub-event-source';
+import { resetGlassWireForTests } from '$lib/services/floor/glass-wire.svelte';
 
 // jsdom never decodes data: URLs — replace Image wholesale so onload fires.
 const frameSize = { w: 800, h: 400 };
@@ -86,7 +64,7 @@ const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>): Promise<Respo
 });
 
 beforeEach(() => {
-	StubEventSource.instances = [];
+	GlassWireEventSource.instances = [];
 	nav.status = 200;
 	nav.body = JSON.stringify({ currentIndex: 0, entryCount: 1 });
 	nav.gate = null;
@@ -95,12 +73,13 @@ beforeEach(() => {
 	vi.stubGlobal('Image', FrameImage as unknown as typeof Image);
 	vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch);
 	fetchMock.mockClear();
-	vi.stubGlobal('EventSource', StubEventSource as unknown as typeof EventSource);
+	vi.stubGlobal('EventSource', GlassWireEventSource as unknown as typeof EventSource);
 	vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1) as unknown as typeof requestAnimationFrame);
 	vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillRect: vi.fn(), drawImage: vi.fn() } as never);
 });
 
 afterEach(() => {
+	resetGlassWireForTests(); // ADR-0152 D2: the wire pins its state on globalThis
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 	document.body.innerHTML = '';
@@ -136,7 +115,7 @@ async function goLive(): Promise<ReturnType<typeof mountPanel>> {
 	const view = mountPanel({ browserSessionId: SESSION_ID });
 	await settle();
 	const b64 = Buffer.from('fakejpeg').toString('base64');
-	StubEventSource.instances[0].emit('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
+	GlassWireEventSource.instances[0].fire('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
 	await settle();
 	expect(statusOf(view.target)).toBe('live');
 	return view;
@@ -240,11 +219,11 @@ describe('BrowserPanel proxy() — dead-session answers (ADR-0031 D1)', () => {
 		nav.status = 404;
 		nav.body = 'gone';
 		const view = await goLive();
-		const source = StubEventSource.instances[0];
+		const source = GlassWireEventSource.instances[0];
 		reloadBtn(view.target).click();
 		await settle(2);
 		expect(statusOf(view.target)).toBe('closed');
-		expect(source.closed).toBe(true);
+		expect(source.closed).toBe(1);
 		view.un();
 	});
 
@@ -252,11 +231,11 @@ describe('BrowserPanel proxy() — dead-session answers (ADR-0031 D1)', () => {
 		nav.status = 409;
 		nav.body = 'conflict';
 		const view = await goLive();
-		const source = StubEventSource.instances[0];
+		const source = GlassWireEventSource.instances[0];
 		reloadBtn(view.target).click();
 		await settle(2);
 		expect(statusOf(view.target)).toBe('closed');
-		expect(source.closed).toBe(true);
+		expect(source.closed).toBe(1);
 		view.un();
 	});
 });

@@ -23,6 +23,8 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WorkspaceFilePanel from '$lib/components/workspace-file/WorkspaceFilePanel.svelte';
 import { appConfig, resetAppConfigForTests } from '$lib/services/config/app-config.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
+import { HubEventSource } from '../../helpers/floor-hub-event-source';
 import { reactiveProps } from '../../helpers/reactive-props.svelte.js';
 
 const glueCalls: Array<{ initial: string; language?: string; readOnly?: boolean }> = [];
@@ -55,29 +57,11 @@ vi.mock('$lib/components/common/settings-monaco', () => ({
 	}
 }));
 
-/** Minimal EventSource stub (Index Pulse). */
-class StubEventSource {
-	static instances: StubEventSource[] = [];
-	url: string;
-	closed = false;
-	handlers = new Map<string, Set<(e: { data?: string }) => void>>();
-	onerror: (() => void) | null = null;
-	readyState = 1;
-	constructor(url: string) {
-		this.url = url;
-		StubEventSource.instances.push(this);
-	}
-	addEventListener(type: string, cb: (e: { data?: string }) => void): void {
-		if (!this.handlers.has(type)) this.handlers.set(type, new Set());
-		this.handlers.get(type)!.add(cb);
-	}
-	close(): void {
-		this.closed = true;
-	}
-	emit(type: string, data?: string): void {
-		for (const cb of this.handlers.get(type) ?? []) cb({ data });
-	}
-}
+// ADR-0152 D1: the panel opens NO EventSource — it subscribes to the floor
+// hub, which owns ONE wire per context. These suites drive that wire
+// through the shared HubEventSource stub and select it by channel.
+/** The hub wire carrying the git pulse — by channel, never by index. */
+const gitWire = (): HubEventSource => HubEventSource.forChannel('git-pulse');
 
 type Handler = (url: string, init?: RequestInit) => Response | Promise<Response> | never;
 
@@ -125,15 +109,16 @@ function mountPanel(props: Record<string, unknown> = {}) {
 
 beforeEach(() => {
 	resetAppConfigForTests();
-	vi.stubGlobal('EventSource', StubEventSource as unknown as typeof EventSource);
+	vi.stubGlobal('EventSource', HubEventSource as unknown as typeof EventSource);
 });
 
 afterEach(() => {
 	glueCalls.length = 0;
 	glueHandles.length = 0;
 	diffCalls.length = 0;
-	StubEventSource.instances.length = 0;
 	resetAppConfigForTests();
+	resetFloorStreamHubForTests();
+	HubEventSource.reset();
 	vi.unstubAllGlobals();
 	vi.useRealTimers();
 });
@@ -255,10 +240,10 @@ describe('WorkspaceFilePanel — Index Pulse refusal arms', () => {
 		);
 		const view = mountPanel();
 		await view.settle();
-		StubEventSource.instances[0]!.emit('generation', '5'); // connect baseline
+		gitWire().emit('generation', '5'); // connect baseline
 		await view.settle();
 		refused = true;
-		StubEventSource.instances[0]!.emit('generation', '6');
+		gitWire().emit('generation', '6');
 		await view.settle();
 		expect(readText()).toBe('const a = 1;');
 		expect(view.q('[data-testid="file-stale-external"]')).toBeNull();
@@ -274,7 +259,7 @@ describe('WorkspaceFilePanel — Index Pulse refusal arms', () => {
 		);
 		const view = mountPanel();
 		await view.settle();
-		const es = StubEventSource.instances[0]!;
+		const es = gitWire();
 		const ring = async (gen: string) => {
 			es.emit('generation', gen);
 			await view.settle();
@@ -298,7 +283,8 @@ describe('WorkspaceFilePanel — a refused git-map', () => {
 		stubFetch(routes({ '/api/workspace/git-map': () => json({ ok: false }) }));
 		const view = mountPanel();
 		await view.settle();
-		expect(StubEventSource.instances).toHaveLength(0);
+		// ADR-0152 D1: no enclosing repo → no hub subscription → NO wire opens
+		expect(HubEventSource.instances).toHaveLength(0);
 		expect(view.q('[data-testid="file-edit"]')).not.toBeNull();
 		view.cleanup();
 	});
@@ -359,7 +345,7 @@ describe('WorkspaceFilePanel — the diff view margins', () => {
 		const view = mountPanel({ view: 'diff' });
 		await view.settle();
 		expect(diffCalls).toHaveLength(1);
-		const es = StubEventSource.instances[0]!;
+		const es = gitWire();
 		const ring = async (gen: string) => {
 			es.emit('generation', gen);
 			await view.settle();

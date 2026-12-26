@@ -1,6 +1,11 @@
 /**
  * api-workspace — GET /api/workspace/file-events?sessionId=…&root=…
  *
+ * DEPRECATED FOR FLOOR PANELS since ADR-0152 D1 (2026-12-26): the explorer
+ * subscribes the floor hub's `file-pulse` channel instead
+ * (stream-hub.server.ts attachFilePulse carries this watcher's shape).
+ * Kept for other callers; the route's behaviour is unchanged.
+ *
  * The Explorer root-freshness stream (ADR "The Silent Root" D2/D3,
  * 2026-11-12): one SSE channel per explorer panel, opened ONLY while the
  * panel is mounted and independent of the git gate (D3). Contract mirrors

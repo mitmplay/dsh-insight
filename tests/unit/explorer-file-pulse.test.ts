@@ -2,16 +2,21 @@
  * WorkspaceExplorerPanel file-pulse — component host test (task 3.1-T,
  * "Explorer Freshness and Image Links" Wave 3; ADR "The Silent Root").
  *
- * Contract: ONE EventSource to /api/workspace/file-events opens at mount;
- * its FIRST generation event is the baseline (no action); a later ring
- * deletes ONLY levels[''] (the root refetches via the mount effect;
- * expanded levels survive); the focus callback respects the 2000 ms floor
- * (two immediate focus events after a fresh fetch → ONE fetch); onDestroy
- * closes the source.
+ * Contract (ADR-0152 D1): the panel constructs NO EventSource — it
+ * subscribes to the floor hub, which opens ONE wire to
+ * /api/floor/stream?subs=... carrying a { channel: 'file-pulse',
+ * payload: { root } } sub. The wire's FIRST generation frame is the
+ * baseline (no action); a later ring deletes ONLY levels[''] (the root
+ * refetches via the mount effect; expanded levels survive); the focus
+ * callback respects the 2000 ms floor (two immediate focus events after
+ * a fresh fetch → ONE fetch); onDestroy unsubscribes — the last attach
+ * closes THE wire.
  */
 import { mount, unmount, flushSync } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WorkspaceExplorerPanel from '$lib/components/workspace-explorer/WorkspaceExplorerPanel.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
+import { HubEventSource } from './helpers/floor-hub-event-source';
 
 const ROOT = '/tmp/ws';
 const ROOT_LISTING = {
@@ -28,37 +33,8 @@ let rootFetches = 0;
 let childFetches = 0;
 let fetchMock: ReturnType<typeof vi.fn>;
 
-class MockEventSource {
-	static instances: MockEventSource[] = [];
-	url: string;
-	readyState = 0;
-	closed = false;
-	onerror: (() => void) | null = null;
-	private listeners = new Map<string, Array<(ev: MessageEvent) => void>>();
-	constructor(url: string) {
-		this.url = url;
-		MockEventSource.instances.push(this);
-	}
-	addEventListener(type: string, fn: (ev: MessageEvent) => void): void {
-		const list = this.listeners.get(type) ?? [];
-		list.push(fn);
-		this.listeners.set(type, list);
-	}
-	close(): void {
-		this.closed = true;
-		this.readyState = 2;
-	}
-	emit(type: string, data: string): void {
-		for (const fn of this.listeners.get(type) ?? []) fn({ data } as MessageEvent);
-	}
-	errorFatal(): void {
-		this.readyState = 2;
-		this.onerror?.();
-	}
-}
-
 function install() {
-	vi.stubGlobal('EventSource', MockEventSource as unknown as typeof EventSource);
+	vi.stubGlobal('EventSource', HubEventSource as unknown as typeof EventSource);
 	fetchMock = vi.fn(async (input: string | URL | Request) => {
 		const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
 		const path = new URL(url, 'http://localhost').searchParams.get('path');
@@ -107,42 +83,45 @@ function mountPanel(expanded: string[] = []) {
 const mountIntoPanel = mountPanel;
 
 afterEach(() => {
+	resetFloorStreamHubForTests();
+	HubEventSource.reset();
 	vi.unstubAllGlobals();
 	vi.useRealTimers();
-	MockEventSource.instances = [];
 	rootFetches = 0;
 	childFetches = 0;
 });
 
 describe('file pulse (The Silent Root D2/D3/D4/D5)', () => {
-	it('opens ONE file-events stream at mount with the root param', () => {
+	it('opens ONE floor wire at mount carrying the file-pulse sub with the root payload', () => {
 		install();
 		const { cleanup } = mountPanel();
-		expect(MockEventSource.instances.length).toBe(1);
-		expect(MockEventSource.instances[0]!.url).toContain('/api/workspace/file-events');
-		expect(MockEventSource.instances[0]!.url).toContain('root=' + encodeURIComponent(ROOT));
+		// ADR-0152 D1: ONE hub wire per context — no private EventSource.
+		expect(HubEventSource.instances.length).toBe(1);
+		const wire = HubEventSource.forChannel('file-pulse');
+		expect(wire.url.startsWith('/api/floor/stream?subs=')).toBe(true);
+		expect(wire.subs()).toContainEqual({ channel: 'file-pulse', payload: { root: ROOT } });
 		cleanup();
 	});
 
 	it('baseline ignored; a ring refetches ONLY the root — an expanded level survives', async () => {
 		install();
 		const { cleanup } = mountIntoPanel(['docs']);
-		const source = MockEventSource.instances[0]!;
+		const source = HubEventSource.forChannel('file-pulse');
 
 		await vi.waitFor(() => expect(rootFetches).toBeGreaterThan(0));
 		await vi.waitFor(() => expect(childFetches).toBe(1)); // docs level fetched
 		const rootAt = rootFetches;
 		const childAt = childFetches;
 
-		source.emit('generation', '0'); // baseline
+		source.emit('generation', '0', 'file-pulse'); // baseline
 		flushSync();
 		expect(rootFetches).toBe(rootAt);
 
-		source.emit('generation', '0'); // same generation — no ring
+		source.emit('generation', '0', 'file-pulse'); // same generation — no ring
 		flushSync();
 		expect(rootFetches).toBe(rootAt);
 
-		source.emit('generation', '1'); // ring: root refetches, docs survives
+		source.emit('generation', '1', 'file-pulse'); // ring: root refetches, docs survives
 		flushSync();
 		await vi.waitFor(() => expect(rootFetches).toBe(rootAt + 1));
 		await new Promise((r) => setTimeout(r, 50));
@@ -153,7 +132,6 @@ describe('file pulse (The Silent Root D2/D3/D4/D5)', () => {
 	it('focus refresh respects the 2 s floor — events inside it never fetch, one fetch after it', async () => {
 		install();
 		const { cleanup } = mountPanel();
-		const source = MockEventSource.instances[0]!;
 		const atMount = rootFetches;
 
 		// Immediate focus events after the mount fetch: floor holds, zero fetches.
@@ -176,12 +154,13 @@ describe('file pulse (The Silent Root D2/D3/D4/D5)', () => {
 		cleanup();
 	});
 
-	it('onDestroy closes the stream', () => {
+	it('onDestroy unsubscribes — the last attach closes THE wire', () => {
 		install();
 		const { cleanup } = mountPanel();
-		const source = MockEventSource.instances[0]!;
+		const source = HubEventSource.forChannel('file-pulse');
 		expect(source.closed).toBe(false);
 		cleanup();
 		expect(source.closed).toBe(true);
+		expect(HubEventSource.live()).toHaveLength(0);
 	});
 });

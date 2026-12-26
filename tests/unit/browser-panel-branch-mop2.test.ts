@@ -14,39 +14,21 @@
  *  - the strip-reveal arms (chip out of view left/right);
  *  - onDestroy/onEffect tab-poll teardown while live.
  * Stub shapes copied from tests/unit/components/browser/
- * browser-panel-omnibox-altfocus.test.ts.
+ * browser-panel-omnibox-altfocus.test.ts. Frames ride the tab's glass wire
+ * (ADR-0152 D2): the panel constructs no EventSource — GlassWireEventSource
+ * stubs THE wire socket and `fire()` translates the legacy per-id events.
  */
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import BrowserPanel from '$lib/components/browser/BrowserPanel.svelte';
 
-class StubEventSource {
-	static instances: StubEventSource[] = [];
-	url: string;
-	closed = false;
-	readyState = 1;
-	handlers = new Map<string, Set<(e: { data?: string }) => void>>();
-	onerror: (() => void) | null = null;
-	constructor(url: string) {
-		this.url = url;
-		StubEventSource.instances.push(this);
-	}
-	addEventListener(type: string, cb: (e: { data?: string }) => void): void {
-		if (!this.handlers.has(type)) this.handlers.set(type, new Set());
-		this.handlers.get(type)!.add(cb);
-	}
-	close(): void {
-		this.closed = true;
-	}
-	emit(type: string, data?: string): void {
-		for (const cb of this.handlers.get(type) ?? []) cb({ data });
-	}
-	fireError(): void {
-		this.onerror?.();
-	}
-}
+import { GlassWireEventSource } from './helpers/floor-hub-event-source';
+import { resetGlassWireForTests } from '$lib/services/floor/glass-wire.svelte';
 
+/** The panel's live glass wire socket (ADR-0152 D2) — newest instance
+ *  after the callers' settle (a re-attach re-opens THE wire). */
+const wire = (): GlassWireEventSource => GlassWireEventSource.live().at(-1)!;
 const FrameImage = class {
 	onload: (() => void) | null = null;
 	_src = '';
@@ -140,7 +122,8 @@ const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>): Promise<Respo
 });
 
 beforeEach(() => {
-	StubEventSource.instances = [];
+	resetGlassWireForTests();
+	GlassWireEventSource.reset();
 	env.tabs = twoTabs;
 	env.openBody = null;
 	env.navigateStatus = 200;
@@ -155,7 +138,7 @@ beforeEach(() => {
 	env.elementOk = true;
 	vi.stubGlobal('Image', FrameImage as unknown as typeof Image);
 	vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch);
-	vi.stubGlobal('EventSource', StubEventSource as unknown as typeof EventSource);
+	vi.stubGlobal('EventSource', GlassWireEventSource as unknown as typeof EventSource);
 	vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn(), fillRect: vi.fn(), fillStyle: '' } as never);
 	fetchMock.mockClear();
 });
@@ -163,6 +146,7 @@ beforeEach(() => {
 afterEach(() => {
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
+	resetGlassWireForTests();
 	document.body.innerHTML = '';
 });
 
@@ -183,7 +167,7 @@ function mountPanel(props: Record<string, unknown> = {}) {
 }
 
 async function live(view: ReturnType<typeof mountPanel>) {
-	StubEventSource.instances[0].emit('frame', JSON.stringify({ jpeg: 'aGk=', metadata: {} }));
+	wire().fire('frame', JSON.stringify({ seq: 1, jpeg: 'aGk=', metadata: {} }));
 	await tick();
 	await tick();
 	flushSync();
@@ -315,19 +299,25 @@ describe('BrowserPanel mop 2 — activateTab arms', () => {
 		window.dispatchEvent(new KeyboardEvent('keydown', { altKey: true, code: 'Digit2' }));
 		await tick();
 		await tick();
-		// the stream re-attached at the boundary seq; status STAYS live —
-		// the switch never passes through a non-live lamp
-		const fresh = StubEventSource.instances.at(-1)!;
-		expect(fresh.url).toContain('fromSeq=9');
+		// the wire re-attached at the boundary seq (ADR-0152 D2: the glass
+		// sub's fromSeq IS the resume seq); status STAYS live — the switch
+		// never passes through a non-live lamp
+		const fresh = wire();
+		expect(GlassWireEventSource.instances[0].closed).toBeGreaterThan(0); // the old socket closed
+		expect(fresh.subs()).toEqual([{ glassId: SESSION_ID, fromSeq: 9 }]);
 		expect(statusOf(view)).toBe('live');
 		// the fresh stream's frame arm keeps it live
-		fresh.emit('frame', JSON.stringify({ jpeg: Buffer.from('next').toString('base64'), metadata: {} }));
+		fresh.fire('frame', JSON.stringify({ seq: 10, jpeg: Buffer.from('next').toString('base64'), metadata: {} }));
 		await tick();
 		await tick();
 		expect(statusOf(view)).toBe('live');
-		// the fresh stream's error arm (status is live, not closed) → failed
+		// the fresh stream's error arm (status is live, not closed) → failed.
+		// ADR-0152 D2: on a connection error the WIRE closes that socket,
+		// tells every listener { event: 'error' } (the lamp above) and ladders
+		// a reconnect after >= 1s real time — view.un() below tears it down.
 		fresh.fireError();
 		flushSync();
+		expect(fresh.closed).toBeGreaterThan(0);
 		expect(statusOf(view)).toBe('failed');
 		view.un();
 	});

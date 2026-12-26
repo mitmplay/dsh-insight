@@ -13,7 +13,9 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WorkspaceFilePanel from '$lib/components/workspace-file/WorkspaceFilePanel.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
 import { reactiveProps } from '../../helpers/reactive-props.svelte.js';
+import { HubEventSource } from '../../helpers/floor-hub-event-source';
 
 const glueCalls: Array<{ initial: string; language?: string; readOnly?: boolean }> = [];
 const glueDisposed: boolean[] = [];
@@ -60,34 +62,13 @@ vi.mock('$lib/components/common/settings-monaco', () => ({
 
 const writeText = vi.fn<(text: string) => Promise<void>>();
 
-/** Minimal EventSource stub (Index Pulse): records instances, lets tests
- *  fire generation events with data. */
-class StubEventSource {
-	static instances: StubEventSource[] = [];
-	url: string;
-	closed = false;
-	handlers = new Map<string, Set<(e: { data?: string }) => void>>();
-	onerror: (() => void) | null = null;
-	readyState = 1;
-	constructor(url: string) {
-		this.url = url;
-		StubEventSource.instances.push(this);
-	}
-	addEventListener(type: string, cb: (e: { data?: string }) => void): void {
-		if (!this.handlers.has(type)) this.handlers.set(type, new Set());
-		this.handlers.get(type)!.add(cb);
-	}
-	close(): void {
-		this.closed = true;
-	}
-	emit(type: string, data?: string): void {
-		for (const cb of this.handlers.get(type) ?? []) cb({ data });
-	}
-	fireError(readyState: number): void {
-		this.readyState = readyState;
-		this.onerror?.();
-	}
-}
+// ADR-0152 D1: the panel opens NO EventSource — it subscribes to the floor
+// hub, which owns ONE wire per context. These suites drive that wire
+// through the shared HubEventSource stub and select it by channel.
+/** The file panel's git-pulse sub: repos = [enclosing.repo]. */
+const FILE_PANEL_SUB = { channel: 'git-pulse', payload: { sessionId: 's1', root: '/ws/a', repos: ['/ws/a'] } };
+/** The hub wire carrying the git pulse — by channel, never by index. */
+const gitWire = (): HubEventSource => HubEventSource.forChannel('git-pulse');
 const fetchMock = vi.fn<typeof fetch>();
 
 function readBody(file: Record<string, unknown>) {
@@ -155,11 +136,14 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	fetchMock.mockReset();
 	writeText.mockReset();
 	glueCalls.length = 0;
 	glueDisposed.length = 0;
 	glueHandles.length = 0;
+	resetFloorStreamHubForTests();
+	HubEventSource.reset();
 	vi.unstubAllGlobals();
 });
 
@@ -583,17 +567,15 @@ describe('WorkspaceFilePanel — html documents (2026-09-10)', () => {
 });
 
 
-let esInstances: StubEventSource[] = [];
-
 /** Index Pulse: the file panel's changed flag and diff must follow git
  *  state LIVE - a ring re-answers the changed flag (a commit hides the
  *  diff button, an agent staged edit reveals it) and refreshes HEAD. */
 describe('WorkspaceFilePanel - Index Pulse live changed flag', () => {
 	beforeEach(() => {
-		esInstances = StubEventSource.instances = [];
+		HubEventSource.reset();
 		fetchMock.mockReset();
 		vi.stubGlobal('fetch', fetchMock);
-		vi.stubGlobal('EventSource', StubEventSource as unknown as typeof EventSource);
+		vi.stubGlobal('EventSource', HubEventSource as unknown as typeof EventSource);
 		fetchMock.mockImplementation((input: RequestInfo | URL) => {
 			const url = String(input);
 			if (url.includes('/api/dsh/workspace-file')) {
@@ -612,6 +594,9 @@ describe('WorkspaceFilePanel - Index Pulse live changed flag', () => {
 		});
 	});
 	afterEach(() => {
+		vi.useRealTimers();
+		resetFloorStreamHubForTests();
+		HubEventSource.reset();
 		vi.unstubAllGlobals();
 		document.body.innerHTML = '';
 	});
@@ -624,36 +609,54 @@ describe('WorkspaceFilePanel - Index Pulse live changed flag', () => {
 		document.body.appendChild(target);
 		const instance = mount(WorkspaceFilePanel, { target, props: { sessionId: 's1', path: 'README.md', root: '/ws/a', onclose } });
 		await new Promise((r) => setTimeout(r, 0)); flushSync();
-		expect(esInstances.length).toBe(1);
-		expect(esInstances[0].url).toContain('/api/workspace/git-events?');
-		expect(esInstances[0].url).toContain(encodeURIComponent('/ws/a'));
+		// ADR-0152 D1: ONE hub wire, no private EventSource — its ?subs= body
+		// carries the git-pulse sub with the enclosing repo.
+		expect(HubEventSource.instances).toHaveLength(1);
+		const wire = gitWire();
+		expect(wire.url.startsWith('/api/floor/stream?subs=')).toBe(true);
+		expect(wire.subs()).toContainEqual(FILE_PANEL_SUB);
 		const before = statusCalls();
-		esInstances[0].emit('generation', '3'); // baseline on connect
+		wire.emit('generation', '3'); // baseline on connect
 		await new Promise((r) => setTimeout(r, 0)); flushSync();
-		esInstances[0].emit('generation', '7'); // a real change
+		wire.emit('generation', '7'); // a real change
 		await new Promise((r) => setTimeout(r, 0)); flushSync();
 		expect(statusCalls()).toBeGreaterThan(before);
-		expect(esInstances[0].closed).toBe(false);
+		expect(wire.closed).toBe(false);
 		unmount(instance); target.remove();
 	});
 
-	it('the same generation twice is inert; a CONNECTING error keeps the stream', async () => {
+	it('the same generation twice is inert; a CONNECTING error is survived — the hub reconnects with the panel\'s sub intact', async () => {
 		const onclose = vi.fn();
 		const target = document.createElement('div');
 		document.body.appendChild(target);
 		const instance = mount(WorkspaceFilePanel, { target, props: { sessionId: 's1', path: 'README.md', root: '/ws/a', onclose } });
 		await new Promise((r) => setTimeout(r, 0)); flushSync();
-		const source = esInstances[0];
+		const source = gitWire();
 		source.emit('generation', '3'); // baseline
 		await new Promise((r) => setTimeout(r, 0)); flushSync();
 		const before = statusCalls();
 		source.emit('generation', '3'); // duplicate: inert
 		await new Promise((r) => setTimeout(r, 0)); flushSync();
 		expect(statusCalls()).toBe(before);
+		// ADR-0152 D1: a wire error is the HUB's — it closes the wire and its
+		// ladder reconnects after 1 s; the PANEL hears nothing and must keep
+		// its subscription (no unsubscribe, no re-subscribe storm).
+		vi.useFakeTimers();
+		const wiresAt = HubEventSource.with('git-pulse').length;
 		source.fireError(0); // CONNECTING
-		await new Promise((r) => setTimeout(r, 0)); flushSync();
-		expect(source.closed).toBe(false);
-		expect(esInstances.length).toBe(1);
+		expect(source.closed).toBe(true);
+		expect(HubEventSource.with('git-pulse')).toHaveLength(wiresAt);
+		await vi.advanceTimersByTimeAsync(1000);
+		const rejoined = gitWire();
+		expect(rejoined).not.toBe(source);
+		expect(rejoined.closed).toBe(false);
+		expect(rejoined.subs()).toContainEqual(FILE_PANEL_SUB);
+		expect(HubEventSource.with('git-pulse')).toHaveLength(wiresAt + 1); // one reconnect, no storm
+		// the subscription survived: a ring on the re-opened wire still refreshes
+		rejoined.emit('generation', '4');
+		await vi.advanceTimersByTimeAsync(0); flushSync();
+		await vi.advanceTimersByTimeAsync(0); flushSync();
+		expect(statusCalls()).toBeGreaterThan(before);
 		unmount(instance); target.remove();
 	});
 });
@@ -665,10 +668,10 @@ describe('WorkspaceFilePanel - Index Pulse live changed flag', () => {
  *  the visible stale note when a draft exists. */
 describe('WorkspaceFilePanel - live diff against the real content', () => {
 	beforeEach(() => {
-		StubEventSource.instances = [];
+		HubEventSource.reset();
 		fetchMock.mockReset();
 		vi.stubGlobal('fetch', fetchMock);
-		vi.stubGlobal('EventSource', StubEventSource as unknown as typeof EventSource);
+		vi.stubGlobal('EventSource', HubEventSource as unknown as typeof EventSource);
 		fetchMock.mockImplementation((input: RequestInfo | URL) => {
 			const url = String(input);
 			if (url.includes('/api/dsh/workspace-file')) {
@@ -691,6 +694,8 @@ describe('WorkspaceFilePanel - live diff against the real content', () => {
 	});
 
 	afterEach(() => {
+		resetFloorStreamHubForTests();
+		HubEventSource.reset();
 		vi.unstubAllGlobals();
 		document.body.innerHTML = '';
 	});
@@ -726,9 +731,9 @@ describe('WorkspaceFilePanel - live diff against the real content', () => {
 		await view.settle();
 		// operator edits the file on disk to 2026-09-14 (no index write), then rings
 		diskContent = 'date: 2026-09-14';
-		StubEventSource.instances[0].emit('generation', '5'); // baseline
+		gitWire().emit('generation', '5'); // baseline
 		await view.settle();
-		StubEventSource.instances[0].emit('generation', '6'); // the ring
+		gitWire().emit('generation', '6'); // the ring
 		await view.settle();
 		await new Promise((r) => setTimeout(r, 0));
 		await view.settle();
@@ -794,9 +799,9 @@ describe('WorkspaceFilePanel - live diff against the real content', () => {
 		const fileCalls = (): number =>
 			fetchMock.mock.calls.filter((c) => String(c[0]).includes('/api/dsh/workspace-file')).length;
 		const before = fileCalls();
-		StubEventSource.instances[0].emit('generation', '5'); // baseline first
+		gitWire().emit('generation', '5'); // baseline first
 		await view.settle();
-		StubEventSource.instances[0].emit('generation', '6'); // a real ring
+		gitWire().emit('generation', '6'); // a real ring
 		await view.settle();
 		await new Promise((r) => setTimeout(r, 0));
 		await view.settle();
@@ -810,9 +815,9 @@ describe('WorkspaceFilePanel - live diff against the real content', () => {
 		await view.settle();
 		glueHandles[glueHandles.length - 1].setValue('my unsaved draft');
 		await view.settle();
-		StubEventSource.instances[0].emit('generation', '5');
+		gitWire().emit('generation', '5');
 		await view.settle();
-		StubEventSource.instances[0].emit('generation', '6');
+		gitWire().emit('generation', '6');
 		await view.settle();
 		await new Promise((r) => setTimeout(r, 0));
 		await view.settle();
@@ -923,6 +928,7 @@ describe('WorkspaceFilePanel — ring-failure + subrepo arms (coverage pass 2026
 	}
 
 	it('a ring whose probes fail keeps the last honest state (git-status disabled, file read broken)', async () => {
+		vi.stubGlobal('EventSource', HubEventSource as unknown as typeof EventSource);
 		let diskText = 'v1';
 		fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
 			const url = String(input);
@@ -942,7 +948,7 @@ describe('WorkspaceFilePanel — ring-failure + subrepo arms (coverage pass 2026
 		});
 		const view = mountFile().view;
 		await view.settle();
-		const gen = (): StubEventSource => StubEventSource.instances[0]!;
+		const gen = (): HubEventSource => gitWire();
 		gen().emit('generation', '5'); // baseline
 		await view.settle();
 		diskText = 'v2';
@@ -956,9 +962,7 @@ describe('WorkspaceFilePanel — ring-failure + subrepo arms (coverage pass 2026
 	});
 
 	it('a SUBDIR file under a repo-carrying root resolves its enclosing repo; a repo-less root never opens a stream', async () => {
-		class Es2 extends StubEventSource {}
-		const mine = (): Es2[] => StubEventSource.instances.filter((s): s is Es2 => s instanceof Es2);
-		vi.stubGlobal('EventSource', Es2 as unknown as typeof EventSource);
+		vi.stubGlobal('EventSource', HubEventSource as unknown as typeof EventSource);
 		const fullStub = (map: Record<string, unknown>) => (input: RequestInfo | URL) => {
 			const url = String(input);
 			if (url.includes('/api/workspace/write-gate')) {
@@ -977,16 +981,19 @@ describe('WorkspaceFilePanel — ring-failure + subrepo arms (coverage pass 2026
 		await v1.settle();
 		await new Promise((r) => setTimeout(r, 0));
 		await v1.settle();
-		expect(mine().length).toBe(1);
-		expect(mine()[0].url).toContain('repo=' + encodeURIComponent('/ws/a/app'));
+		// ADR-0152 D1: the enclosing repo rides the git-pulse sub's payload (repos = [enclosing.repo])
+		expect(HubEventSource.with('git-pulse')).toHaveLength(1);
+		expect(gitWire().subs()).toContainEqual({ channel: 'git-pulse', payload: { sessionId: 's1', root: '/ws/a', repos: ['/ws/a/app'] } });
 		v1.cleanup();
+		expect(HubEventSource.live()).toHaveLength(0); // the panel owned the wire's only attach
 		// a root that is NOT a repo and carries no repos: no enclosing, no stream
 		vi.stubGlobal('fetch', vi.fn(fullStub({ ok: true, enabled: true, rootIsRepo: false, repos: {} })));
 		const v2 = mountPanel({ path: 'app/main.ts' });
 		await v2.settle();
 		await new Promise((r) => setTimeout(r, 0));
 		await v2.settle();
-		expect(mine().length).toBe(1); // no second stream
+		expect(HubEventSource.with('git-pulse')).toHaveLength(1); // no second stream
+		expect(HubEventSource.live()).toHaveLength(0);
 		v2.cleanup();
 	});
 

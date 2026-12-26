@@ -3,6 +3,10 @@
  * standard; extracted verbatim from BrowserPanel.svelte).
  *
  * Carries, unchanged:
+ *   - the frame wire in ONE place (ADR-0152 D2): the session SUBSCRIBES
+ *     to the tab's glass wire (floor/glass-wire.svelte.ts) — it constructs
+ *     no EventSource; frame / died / error arrive as tagged frames;
+ *     resume (fromSeq) is the subscription's payload;
  *   - the SSE lifecycle in ONE place (ADR-0029; round-5 bugfix: a
  *     server-side switch left the panel subscribed to the OLD relay), with
  *     the Ghost Glass death arms (RCA 2026-10-31): a 'died' event and a
@@ -26,6 +30,8 @@
  * shell's cold open writes the lamp (`status`, `reBound`, `dpr`) at mount —
  * mount-time wiring, like the seed of any other machine.
  */
+import { subscribeGlassWire, type GlassFrame } from '$lib/services/floor/glass-wire.svelte';
+
 export type GlassTab = { targetId: string; tabId: number; url: string; title: string; active: boolean };
 export type GlassStatus = 'opening' | 'connecting' | 'live' | 'failed' | 'closed';
 
@@ -56,7 +62,7 @@ export class GlassSession {
 	 *  keeps painting the old face while the strip highlights the new one. */
 	#lastSeenActive: string | null = null;
 
-	#es: EventSource | null = null;
+	#offGlass: (() => void) | null = null; // the glass wire subscription
 	/** The mirrored page's devicePixelRatio — frame images arrive in DEVICE
 	 *  pixels; input coords must be CSS px (D6). Read once per session via
 	 *  the /page route (the shell's cold open and the tab verbs write it). */
@@ -105,21 +111,52 @@ export class GlassSession {
 		});
 	}
 
-	/** Ghost Glass Fix 2 (RCA 2026-10-31): a 'died' SSE event is the server's
-	 *  death announcement — the panel flips to the closed lamp instantly (no
-	 *  2s poll wait, no ghost strip). Same handshake as the tabs 404 arm. */
-	#watchDeath(source: EventSource): void {
-		source.addEventListener('died', () => {
+	/** Ghost Glass Fix 2 (RCA 2026-10-31): the server's death announcement is
+	 *  a `died` frame — the panel flips to the closed lamp instantly (no
+	 *  2s poll wait, no ghost strip) and releases its subscription. Same
+	 *  handshake as the tabs 404 arm. */
+	#onGlassFrame(frame: GlassFrame, activate: boolean): void {
+		if (frame.event === 'died') {
 			this.status = 'closed';
 			this.tabs = [];
-			source.close();
-		});
+			this.#releaseGlass();
+			return;
+		}
+		if (frame.event === 'error') {
+			if (this.status !== 'closed') this.status = 'failed';
+			return;
+		}
+		this.status = 'live';
+		this.failReason = null;
+		this.draw({ jpeg: String(frame.jpeg ?? ''), metadata: (frame.metadata ?? {}) as Record<string, unknown> });
+		// the activate path alone carries the round-8b viewport relapse reset
+		if (activate && this.#getWrap() && this.viewport.w > 0 && Math.abs(this.viewport.w - this.#measure().w) > 8) this.#resetPosted();
+		this.#sync();
+		this.maybeRefreshTabs();
 	}
+
+	/** The ONE frame seam (ADR-0152 D2): subscribe the tab's glass wire at
+	 *  `fromSeq` — never a private EventSource. Re-attaching releases the
+	 *  previous subscription first (one subscription per session). */
+	#attachGlass(fromSeq: number, activate: boolean): void {
+		const sessionId = this.#getSessionId();
+		if (!sessionId) return;
+		this.#releaseGlass();
+		const base = this.#getApiBase();
+		this.#offGlass = subscribeGlassWire({ glassId: sessionId, fromSeq }, (frame) => this.#onGlassFrame(frame, activate), base);
+	}
+
+	/** Release the wire subscription (never the session). */
+	#releaseGlass(): void {
+		this.#offGlass?.();
+		this.#offGlass = null;
+	}
+
 
 	/** The ONE death seam: the lamp goes closed and the SSE is released. */
 	markClosed(): void {
 		this.status = 'closed';
-		this.#es?.close();
+		this.#releaseGlass();
 	}
 
 	async refreshTabs(): Promise<void> {
@@ -178,20 +215,7 @@ export class GlassSession {
 			if (boundary.jpeg) this.draw({ jpeg: boundary.jpeg, metadata: { boundary: true } });
 			const p = await fetch(this.#getApiBase() + '/api/browser/' + sessionId + '/page?targetId=' + encodeURIComponent(targetId));
 			if (p.ok) this.dpr = ((await p.json()) as { dpr?: number }).dpr ?? 1;
-			this.#es?.close();
-			this.#es = new EventSource(this.#getApiBase() + '/api/browser/' + sessionId + '/stream?fromSeq=' + boundary.seq);
-			this.#watchDeath(this.#es);
-			this.#es.addEventListener('frame', (ev) => {
-				this.status = 'live';
-				this.failReason = null;
-				this.draw(JSON.parse((ev as MessageEvent).data as string));
-				if (this.#getWrap() && this.viewport.w > 0 && Math.abs(this.viewport.w - this.#measure().w) > 8) this.#resetPosted();
-				this.#sync();
-				this.maybeRefreshTabs();
-			});
-			this.#es.onerror = () => {
-				if (this.status !== 'closed') this.status = 'failed';
-			};
+		this.#attachGlass(boundary.seq, true);
 			void this.refreshTabs();
 		} catch {
 			/* transient — the strip keeps the old face */
@@ -200,25 +224,11 @@ export class GlassSession {
 		}
 	}
 
-	/** One place owns the SSE lifecycle — mount, strip-activate, context-menu
+	/** One place owns the frame lifecycle — mount, strip-activate, context-menu
 	 *  open/close all re-attach through here (round-5 bugfix: a server-side
 	 *  switch left the panel subscribed to the OLD, paused relay = frozen). */
 	attachStream(fromSeq: number): void {
-		const sessionId = this.#getSessionId();
-		if (!sessionId) return;
-		this.#es?.close();
-		this.#es = new EventSource(this.#getApiBase() + '/api/browser/' + sessionId + '/stream?fromSeq=' + fromSeq);
-		this.#watchDeath(this.#es);
-		this.#es.addEventListener('frame', (ev) => {
-			this.status = 'live';
-			this.failReason = null;
-			this.draw(JSON.parse((ev as MessageEvent).data as string));
-			this.#sync();
-			this.maybeRefreshTabs();
-		});
-		this.#es.onerror = () => {
-			if (this.status !== 'closed') this.status = 'failed';
-		};
+		this.#attachGlass(fromSeq, false);
 	}
 
 	/** ADR-0042 D3: ONE client choreography for tab creation — the context
@@ -314,7 +324,7 @@ export class GlassSession {
 	 *  never the session — the persisted id re-binds on the next mount. Also
 	 *  stops the poll (with its effect root). */
 	destroy(): void {
-		this.#es?.close();
+		this.#releaseGlass();
 		if (this.#tabsPoll) clearInterval(this.#tabsPoll);
 		this.#stop?.();
 		this.#stop = null;

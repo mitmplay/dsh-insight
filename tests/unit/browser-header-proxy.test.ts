@@ -1,35 +1,20 @@
 /**
  * The Glass Proxies — header proxy controls through the panel (ADR-0031
  * D1/D2, W2 task 2.2-T). Mounts BrowserPanel (the header rides inside),
- * stubs fetch/EventSource like browser-panel.test.ts, and pins: search
- * coercion, input clears on the ANSWER (not on Enter), disabled-at-ends
- * flags from currentIndex/entryCount, the in-flight guard, and the
- * dead-session refusal surface.
+ * stubs fetch and the GLASS WIRE's EventSource (ADR-0152 D2 — the panel
+ * constructs no EventSource; it subscribes to the tab's glass wire, which
+ * opens ONE `/api/glass/stream?subs=` socket), and pins: search coercion,
+ * input clears on the ANSWER (not on Enter), disabled-at-ends flags from
+ * currentIndex/entryCount, the in-flight guard, and the dead-session
+ * refusal surface.
  */
 import { flushSync } from 'svelte';
 import { mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import BrowserPanel from '$lib/components/browser/BrowserPanel.svelte';
-
-class StubEventSource {
-	static instances: StubEventSource[] = [];
-	closed = false;
-	constructor(public url: string) {
-		StubEventSource.instances.push(this);
-	}
-	addEventListener(type: string, cb: (e: { data?: string }) => void): void {
-		(this.handlers[type] ??= new Set()).add(cb);
-	}
-	handlers: Record<string, Set<(e: { data?: string }) => void>> = {};
-	onerror: (() => void) | null = null;
-	close(): void {
-		this.closed = true;
-	}
-	emit(type: string, data?: string): void {
-		for (const cb of this.handlers[type] ?? []) cb({ data });
-	}
-}
+import { GlassWireEventSource } from './helpers/floor-hub-event-source';
+import { resetGlassWireForTests } from '$lib/services/floor/glass-wire.svelte';
 
 const FrameImage = class {
 	onload: (() => void) | null = null;
@@ -67,19 +52,21 @@ const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>): Promise<Respo
 });
 
 beforeEach(() => {
-	StubEventSource.instances = [];
+	resetGlassWireForTests();
+	GlassWireEventSource.reset();
 	navigateCalls.length = 0;
 	navigateStatus = 200;
 	navigateBody = { url: 'data:text/html,x', currentIndex: 1, entryCount: 3 };
 	vi.stubGlobal('Image', FrameImage as unknown as typeof Image);
 	vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch);
-	vi.stubGlobal('EventSource', StubEventSource as unknown as typeof EventSource);
+	vi.stubGlobal('EventSource', GlassWireEventSource as unknown as typeof EventSource);
 	fetchMock.mockClear();
 	vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn(), fillRect: vi.fn() } as never);
 });
 afterEach(() => {
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
+	resetGlassWireForTests();
 	document.body.innerHTML = '';
 });
 
@@ -106,7 +93,12 @@ function mountPanel() {
 
 async function goLive(target: HTMLElement): Promise<void> {
 	const b64 = Buffer.from('fakejpeg').toString('base64');
-	StubEventSource.instances[0].emit('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
+	// ADR-0152 D2: the cold open attaches the tab's glass wire at fromSeq 0 —
+	// ONE EventSource whose URL carries the glass subs body (no per-id stream).
+	const es = GlassWireEventSource.live().at(-1)!;
+	expect(es.url).toContain('/api/glass/stream?subs=');
+	expect(es.subs()).toEqual([{ glassId: SESSION_ID, fromSeq: 0 }]);
+	es.fire('frame', JSON.stringify({ seq: 1, jpeg: b64, metadata: {} }));
 	await settle();
 	expect(target.querySelector('[data-testid="browser-status"]')?.getAttribute('data-status')).toBe('live');
 }
@@ -187,7 +179,10 @@ describe('header proxy controls through the panel (2.2-T)', () => {
 		q(view.target, 'browser-reload').click();
 		await settle();
 		expect(view.target.querySelector('[data-testid="browser-status"]')?.getAttribute('data-status')).toBe('closed');
-		expect(StubEventSource.instances[0].closed).toBe(true);
+		// ADR-0152 D2: the closed lamp releases the wire subscription — the
+		// last glass detaching closes THE socket.
+		expect(GlassWireEventSource.live()).toHaveLength(0);
+		expect(GlassWireEventSource.instances.at(-1)!.closed).toBeGreaterThan(0);
 		view.un();
 	});
 });

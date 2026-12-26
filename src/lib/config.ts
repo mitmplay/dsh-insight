@@ -65,6 +65,28 @@ export const DEFAULT_JOBS_AUTOATTACH = true;
  *  500ms while a turn runs, 2000ms idle, no other intervals. */
 export const DEFAULT_POLL_RUNNING_MS = 500;
 export const DEFAULT_POLL_IDLE_MS = 2000;
+/** `conversation.pollStarveMs` default (ADR-0152 D3): a poll or cold fetch
+ *  that has not ANSWERED after this long sets the store's `starved` flag
+ *  (the floor says so) — never `error`. The cadences above are untouched. */
+export const DEFAULT_POLL_STARVE_MS = 10_000;
+
+/**
+ * The poll/cold-fetch deadline signal (ADR-0152 D3) — the ONE definition
+ * the orchestrator and the cold-load fallback share. Feature-detected:
+ * AbortSignal.timeout is absent in old browsers, and the deadline then
+ * simply does not exist (no throw, fetch runs undated). A signal that
+ * fires rejects the fetch with a DOMException named AbortError
+ * (TimeoutError in some engines) — callers classify that as STARVATION.
+ */
+export function pollStarveSignal(ms: number): AbortSignal | undefined {
+	const timeout = (AbortSignal as unknown as { timeout?: (ms: number) => AbortSignal }).timeout;
+	return typeof timeout === 'function' ? timeout.call(AbortSignal, ms) : undefined;
+}
+
+/** Did this rejection come from the deadline (not from a network failure)? */
+export function isPollDeadline(err: unknown): boolean {
+	return err instanceof DOMException && (err.name === 'AbortError' || err.name === 'TimeoutError');
+}
 
 /** `conversation.statsBar` — WHICH numbers the stats bar renders:
  *  - 'full-ledger' → the host's durable whole-log projections (sessionStats

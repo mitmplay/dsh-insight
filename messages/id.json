@@ -131,6 +131,7 @@
   "pendingAttachments": "Lampiran tertunda",
   "cannotAttachLocked": "Tidak bisa melampirkan saat input terkunci",
   "dropImagesToAttach": "Jatuhkan gambar untuk dilampirkan — hingga {n}, masing-masing {bytes}",
+  "floorStarvedBanner": "Menunggu koneksi — ini bisa karena server lambat atau antrean koneksi penuh. {n} tab DSI terbuka: tutup tab lainnya, atau Restart floor.",
   "ctxWindowTitle": "{used} / {limit} token — jendela dari katalog lokal (override: dsi-ctx-windows)",
   "ctxWindowUnknown": "Token konteks yang dikonsumsi permintaan model terakhir (ukuran jendela tidak diketahui)",
   "imagesKeptHint": "Gambar terlampir tetap ada di composer — hapus, atau pilih model yang mendukung gambar di pemilih di bawah.",

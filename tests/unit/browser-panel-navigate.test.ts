@@ -21,6 +21,8 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import BrowserPanel from '$lib/components/browser/BrowserPanel.svelte';
+import { GlassWireEventSource } from './helpers/floor-hub-event-source';
+import { resetGlassWireForTests } from '$lib/services/floor/glass-wire.svelte';
 // The spy wraps the REAL scalePoint — toViewportCx reaches it only when
 // wrap is bound, so "scalePoint never called" proves the !wrap early return.
 import { scalePoint } from '$lib/components/browser/mirror-input.ts';
@@ -31,34 +33,6 @@ vi.mock('$lib/components/browser/mirror-input.ts', async (importOriginal) => {
 });
 
 const scalePointSpy = vi.mocked(scalePoint);
-
-/** Minimal EventSource stub: records instances, lets tests fire events. */
-class StubEventSource {
-	static instances: StubEventSource[] = [];
-	url: string;
-	closed = false;
-	readyState = 1;
-	handlers = new Map<string, Set<(e: { data?: string }) => void>>();
-	onerror: (() => void) | null = null;
-	constructor(url: string) {
-		this.url = url;
-		StubEventSource.instances.push(this);
-	}
-	addEventListener(type: string, cb: (e: { data?: string }) => void): void {
-		if (!this.handlers.has(type)) this.handlers.set(type, new Set());
-		this.handlers.get(type)!.add(cb);
-	}
-	close(): void {
-		this.closed = true;
-	}
-	emit(type: string, data?: string): void {
-		for (const cb of this.handlers.get(type) ?? []) cb({ data });
-	}
-	fireError(readyState = 2): void {
-		this.readyState = readyState;
-		this.onerror?.();
-	}
-}
 
 const frameSize = { w: 800, h: 400 };
 const FrameImage = class {
@@ -117,7 +91,7 @@ const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>): Promise<Respo
 
 let rafCbs: Array<() => void>;
 beforeEach(() => {
-	StubEventSource.instances = [];
+	GlassWireEventSource.instances = [];
 	env.inputBodies = [];
 	env.navBodies = [];
 	env.navStatus = 200;
@@ -128,7 +102,7 @@ beforeEach(() => {
 	vi.stubGlobal('Image', FrameImage as unknown as typeof Image);
 	vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch);
 	fetchMock.mockClear();
-	vi.stubGlobal('EventSource', StubEventSource as unknown as typeof EventSource);
+	vi.stubGlobal('EventSource', GlassWireEventSource as unknown as typeof EventSource);
 	vi.stubGlobal(
 		'requestAnimationFrame',
 		vi.fn((cb: () => void) => {
@@ -140,6 +114,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	resetGlassWireForTests(); // ADR-0152 D2: the wire pins its state on globalThis
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 	document.body.innerHTML = '';
@@ -172,9 +147,9 @@ function statusOf(target: HTMLElement): string {
 
 /** Fire a frame and await its draw; the panel must be live afterwards. */
 async function goLive(view: { target: HTMLElement }): Promise<void> {
-	const source = StubEventSource.instances[0];
+	const source = GlassWireEventSource.instances[0];
 	const b64 = Buffer.from('fakejpeg').toString('base64');
-	source.emit('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
+	source.fire('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
 	await settle();
 	expect(statusOf(view.target)).toBe('live');
 }
@@ -302,7 +277,7 @@ describe('BrowserPanel — proxy() outcomes', () => {
 		submitInBar(view.target, 'https://gone.test/');
 		await settle();
 		expect(statusOf(view.target)).toBe('closed');
-		expect(StubEventSource.instances[0].closed).toBe(true);
+		expect(GlassWireEventSource.instances[0].closed).toBe(1);
 		view.un();
 	});
 

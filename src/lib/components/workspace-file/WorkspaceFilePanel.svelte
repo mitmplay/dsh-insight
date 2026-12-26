@@ -21,6 +21,7 @@
 	 * Refusals render the mapped failure line (never blank): not-found,
 	 * outside-workspace, too-large, not-text, not-regular-file.
 	 */
+	import { subscribeFloorChannel, type FloorPulseFrame } from '$lib/services/floor/stream-hub.svelte';
 	import { appConfig } from '$lib/services/config/app-config.svelte';
 	import { t } from '$lib/services/locale/locale-state.svelte';
 	import * as m from '$lib/paraglide/messages';
@@ -486,42 +487,42 @@
 		})();
 	});
 
-	// Index Pulse wiring: one EventSource per open file panel while the
-	// gate is open and the file lives in a repo. A generation ring (a real
-	// status change verified server-side) re-answers `changed` and, if the
-	// diff was already opened, refreshes the HEAD side. Same resilient
-	// pattern as the explorer: errors close only when truly CLOSED; the
-	// heartbeat covers deep-path churn the watchers cannot see.
-		// Baseline protocol (mirrors the explorer): the FIRST generation on a
-		// (re)connect is the current state, not a change - rows were fetched
-		// fresh; duplicates are inert. A bump during an outage differs and
-		// invalidates exactly once.
-		let lastGen: string | null = null;
-		$effect(() => {
+	// Index Pulse wiring (ADR-0152 D1): this panel SUBSCRIBES to the floor
+	// hub's git-pulse channel while the gate is open and the file lives in
+	// a repo — no private EventSource (the tab's permanent connections no
+	// longer grow with its panels; scripts/check-stream-sites.mjs is the
+	// gate). A generation ring (a real status change verified server-side)
+	// re-answers `changed` and, if the diff was already opened, refreshes
+	// the HEAD side. The hub owns reconnects; the heartbeat below covers
+	// deep-path churn the watchers cannot see.
+	// Baseline protocol (mirrors the explorer): the FIRST generation on a
+	// (re)connect is the current state, not a change - rows were fetched
+	// fresh; duplicates are inert. A bump during an outage differs and
+	// invalidates exactly once.
+	let lastGen: number | null = null;
+	$effect(() => {
 		if (gateOpen !== true || enclosing === null) return;
 		if (typeof EventSource === 'undefined') return; // non-browser env safety
-		const params =
-			'sessionId=' + encodeURIComponent(sessionId) +
-			'&root=' + encodeURIComponent(root) +
-			'&repo=' + encodeURIComponent(enclosing.repo);
-		const source = new EventSource('/api/workspace/git-events?' + params);
-		source.addEventListener('generation', (event) => {
-			const generation = (event as MessageEvent).data as string;
-			if (lastGen === null) {
-				lastGen = generation; // connect baseline
+		const repos = [enclosing.repo];
+		const unsubscribe = subscribeFloorChannel<FloorPulseFrame>('git-pulse', { sessionId, root, repos }, (frame) => {
+			if (frame.enabled === false) {
+				// the route's `enabled` event: the gate closed — manual
+				// Refresh until the heartbeat's probe re-opens the effect
+				unsubscribe();
 				return;
 			}
-			if (generation === lastGen) return;
-			lastGen = generation;
+			if (typeof frame.generation !== 'number') return;
+			if (lastGen === null) {
+				lastGen = frame.generation; // connect baseline
+				return;
+			}
+			if (frame.generation === lastGen) return;
+			lastGen = frame.generation;
 			void refreshChanged();
 			void refreshHead();
 			void refreshFile();
 		});
-		source.addEventListener('enabled', () => source.close());
-		source.onerror = () => {
-			if (source.readyState === 2) source.close(); // EventSource.CLOSED
-		};
-		return () => source.close();
+		return () => unsubscribe();
 	});
 
 	$effect(() => {

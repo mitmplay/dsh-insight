@@ -1,6 +1,11 @@
 /**
  * api-workspace — GET /api/workspace/git-events?sessionId=…&root=…&repo=…(&repo=…)
  *
+ * DEPRECATED FOR FLOOR PANELS since ADR-0152 D1 (2026-12-26): the Index
+ * Pulse panels subscribe the floor hub's `git-pulse` channel instead
+ * (stream-hub.server.ts attachGitPulse carries this route's contract).
+ * Kept for other callers; the route's behaviour is unchanged.
+ *
  * The Index Pulse's SSE stream (ADR 2026-09-13, D3/D5): one server-sent
  * events channel per explorer panel. The gate is resolved at connect —
  * closed means the plain git-status JSON contract ({ ok:true,

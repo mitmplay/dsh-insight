@@ -75,6 +75,11 @@ export function createConversationStore(sessionId: string) {
 	let running = $state(false);
 	let lastSeq = $state(-1);
 	let error = $state<UiError | null>(null);
+	/** ADR-0152 D3: the last poll (or cold fetch) hit its deadline — no
+	 *  answer came. A SYMPTOM flag, never an error: the floor shows the
+	 *  starved banner (slow server or a full connection queue) and the
+	 *  next completed poll clears it. setError/clearStarved never meet. */
+	let starved = $state(false);
 
 	// ── ADR-0007 (2026-08-25): access-mode state ─────────────────────────
 	/** Knob triple accumulated from every raw knob event seen (cold seed +
@@ -643,6 +648,18 @@ export function createConversationStore(sessionId: string) {
 					};
 	}
 
+	/** ADR-0152 D3: the deadline fired — announce starvation (never error). */
+	function setStarved(): void {
+		starved = true;
+		liveStoresRevision += 1;
+	}
+
+	/** ADR-0152 D3: a poll ANSWERED — the starvation is over. */
+	function clearStarved(): void {
+		starved = false;
+		liveStoresRevision += 1;
+	}
+
 	// ── POC-3 W2 (task 2.3): render rule — one chip per call ─────────────
 	/**
 	 * Paired-result suppression: a standalone tool-result whose callId
@@ -734,6 +751,11 @@ export function createConversationStore(sessionId: string) {
 		get error() {
 			return error;
 		},
+		get starved() {
+			return starved;
+		},
+		setStarved,
+		clearStarved,
 		replaceAll,
 		appendMany,
 		prependOlder,
@@ -746,7 +768,22 @@ export function createConversationStore(sessionId: string) {
 		setError
 	};
 	liveStores.set(sessionId, store);
+	liveStoresRevision += 1; // a new live store — the banner must look again
 	return store;
+}
+
+/** ADR-0152 D3: does ANY live conversation starve? The floor's banner
+ *  reads this — reactive over the registry (a $state Map, so a store
+ *  registered later is seen too) and every store's `starved` flag: it
+ *  flips the moment one poll hits its deadline and drops when the last
+ *  one answers. (The live registry IS the visible set: a store exists
+ *  exactly while a conversation panel holds it.) */
+export function anyLiveConversationStarved(): boolean {
+	void liveStoresRevision; // the dependency: registrations and starve/clear flips
+	for (const store of liveStores.values()) {
+		if (store.starved) return true;
+	}
+	return false;
 }
 
 // ── Live store registry (Loadinjected, 2026-09-07) ─────────────────────
@@ -758,7 +795,14 @@ export function createConversationStore(sessionId: string) {
 // session id; a closed source's store stays as the frozen logged record.
 // Not reactive itself: the registered stores' $state entries are what
 // track inside consumers' derivations.
+// ADR-0152 D3: the registry stays a plain Map (deep-reactive proxies over
+// store objects proved hazardous — the lane tab hung on load), and a
+// $state REVISION is bumped on every registration and every starve/clear.
+// anyLiveConversationStarved() reads it, so the banner's $derived tracks
+// "the set changed" as well as each store's flag — a store registered
+// AFTER the banner's last evaluation (every panel's is) is still seen.
 const liveStores = new Map<string, ConversationStore>();
+let liveStoresRevision = $state(0);
 
 /** The live conversation entries for a session, when a panel's store is
  *  mounted; null = no live copy (callers fall back to their snapshot). */

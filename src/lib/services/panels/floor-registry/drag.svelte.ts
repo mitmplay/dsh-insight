@@ -1,3 +1,5 @@
+	import { isPollDeadline, pollStarveSignal } from '$lib/config';
+	import { appConfig } from '$lib/services/config/app-config.svelte';
 /**
  * floor-registry/drag — the gutter-drag resize machine + afterglow, the
  * honest-slider settle, and the two absorbed legacy jobs (ADR-0022 W4).
@@ -237,9 +239,21 @@ export async function openFileLinkFromMarkdown(sessionId: string, rawHref: strin
  *  host code through the shared vocabulary; a body that fails without
  *  naming any error is an honest tail-failed. `null` is retired. */
 export async function fetchColdOverHttp(sessionId: string): Promise<ColdLoad | ColdFailure> {
-	const eventsRes = await fetch(
+	// ADR-0152 D3: the cold twin's fetches carry the SAME deadline as the polls.
+	// A deadline rejection is classified here like every other failure — it
+	// never escapes as a throw (the function's own contract).
+	const deadlineFetch = async (url: string): Promise<Response | null> => {
+		try {
+			return await fetch(url, { signal: pollStarveSignal(appConfig().conversation.pollStarveMs) });
+		} catch (err) {
+			if (isPollDeadline(err)) return null;
+			throw err;
+		}
+	};
+	const eventsRes = await deadlineFetch(
 		`/api/dsh/session/${encodeURIComponent(sessionId)}/events?full=1`
 	);
+	if (eventsRes === null) return tailFailed('the cold load hit its deadline — no answer within conversation.pollStarveMs');
 	if (!eventsRes.ok) return wireLost(`the cold twin's /events route answered HTTP ${eventsRes.status}`);
 	const events = (await eventsRes.json()) as {
 		ok: boolean;
@@ -264,10 +278,12 @@ export async function fetchColdOverHttp(sessionId: string): Promise<ColdLoad | C
 	// Tail hasMore: /history requires beforeSeq; anchor just under the
 	// tail — a non-empty older page means older history exists.
 	let hasMore = false;
-	const historyRes = await fetch(
+	// A deadline on the history page is a degraded answer, not a failure:
+	// the tail already loaded; hasMore simply stays false this round.
+	const historyRes = await deadlineFetch(
 		`/api/dsh/session/${encodeURIComponent(sessionId)}/history?beforeSeq=${lastSeq + 1}`
 	);
-	if (historyRes.ok) {
+	if (historyRes !== null && historyRes.ok) {
 		const history = (await historyRes.json()) as {
 			ok: boolean;
 			entries?: DsiEntry[];

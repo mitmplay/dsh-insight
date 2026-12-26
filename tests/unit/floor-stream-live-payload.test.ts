@@ -163,12 +163,18 @@ describe('floor stream hub — live payload sources', () => {
 		expect(openedSubs(lastEs())).toEqual([{ channel: 'terminal', payload: { resume: { s1: 4096 } } }]);
 
 		vi.useRealTimers(); // closeHub's bookkeeping runs on real timers again
-		// the joiner leaves first (the wire stays up — its leave is listener-only,
-		// a pre-existing property of the join path); the attach OWNER's leave
-		// is the last, and closes THE socket
+		// ADR-0152 D1 (the 1.1-T shared git-pulse pin): ONE detach rule for the
+		// owner and the joiner — whoever is the LAST listener of an attach
+		// takes the attach off the wire (before, a joiner's leave only dropped
+		// its listener and a shared attach outlived every listener: a wire,
+		// and a server-side watcher, with nobody on it). The joiner is the
+		// last here (the owner already left above) — its leave closes THE socket.
 		offB();
-		expect(openCount()).toBe(1);
-		offA();
+		expect(openCount()).toBe(0);
+		expect(lastEs().closed).toBe(true);
+		offA(); // already detached — a no-op, the socket stays closed
+		expect(lastEs().closed).toBe(true);
+		expect(openCount()).toBe(0);
 		expect(lastEs().closed).toBe(true);
 		expect(openCount()).toBe(0);
 	});

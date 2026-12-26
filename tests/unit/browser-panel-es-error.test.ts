@@ -17,34 +17,8 @@ import { mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import BrowserPanel from '$lib/components/browser/BrowserPanel.svelte';
-
-/** Minimal EventSource stub: records instances, lets tests fire events. */
-class StubEventSource {
-	static instances: StubEventSource[] = [];
-	url: string;
-	closed = false;
-	readyState = 1;
-	handlers = new Map<string, Set<(e: { data?: string }) => void>>();
-	onerror: (() => void) | null = null;
-	constructor(url: string) {
-		this.url = url;
-		StubEventSource.instances.push(this);
-	}
-	addEventListener(type: string, cb: (e: { data?: string }) => void): void {
-		if (!this.handlers.has(type)) this.handlers.set(type, new Set());
-		this.handlers.get(type)!.add(cb);
-	}
-	close(): void {
-		this.closed = true;
-	}
-	emit(type: string, data?: string): void {
-		for (const cb of this.handlers.get(type) ?? []) cb({ data });
-	}
-	fireError(readyState = 2): void {
-		this.readyState = readyState;
-		this.onerror?.();
-	}
-}
+import { GlassWireEventSource } from './helpers/floor-hub-event-source';
+import { resetGlassWireForTests } from '$lib/services/floor/glass-wire.svelte';
 
 /** EventSource stub whose CONSTRUCTOR throws — the stream attach fails. */
 class ThrowingEventSource {
@@ -125,7 +99,7 @@ const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>): Promise<Respo
 
 let rafCbs: Array<() => void>;
 beforeEach(() => {
-	StubEventSource.instances = [];
+	GlassWireEventSource.instances = [];
 	env.inputBodies = [];
 	env.inputStatus = 200;
 	env.openOk = true;
@@ -138,7 +112,7 @@ beforeEach(() => {
 	vi.stubGlobal('Image', FrameImage as unknown as typeof Image);
 	vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch);
 	fetchMock.mockClear();
-	vi.stubGlobal('EventSource', StubEventSource as unknown as typeof EventSource);
+	vi.stubGlobal('EventSource', GlassWireEventSource as unknown as typeof EventSource);
 	vi.stubGlobal(
 		'requestAnimationFrame',
 		vi.fn((cb: () => void) => {
@@ -150,6 +124,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	resetGlassWireForTests(); // ADR-0152 D2: the wire pins its state on globalThis
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 	document.body.innerHTML = '';
@@ -182,10 +157,10 @@ function statusOf(target: HTMLElement): string {
 }
 
 /** Fire a frame and await its draw; the panel must be live afterwards. */
-async function goLive(view: { target: HTMLElement }): Promise<StubEventSource> {
-	const source = StubEventSource.instances[0];
+async function goLive(view: { target: HTMLElement }): Promise<GlassWireEventSource> {
+	const source = GlassWireEventSource.instances[0];
 	const b64 = Buffer.from('fakejpeg').toString('base64');
-	source.emit('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
+	source.fire('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
 	await settle();
 	expect(statusOf(view.target)).toBe('live');
 	return source;
@@ -204,7 +179,7 @@ describe('BrowserPanel — SSE error-path branches (coverage addendum)', () => {
 		const view = mountPanel({ browserSessionId: 'warm-abc12345' });
 		await settle();
 		await goLive(view);
-		StubEventSource.instances[0].fireError(2);
+		GlassWireEventSource.instances[0].fireError();
 		flushSync();
 		expect(statusOf(view.target)).toBe('failed');
 		view.un();
@@ -218,10 +193,10 @@ describe('BrowserPanel — SSE error-path branches (coverage addendum)', () => {
 		env.navigateResponses.push({ status: 409 });
 		clickReload(view);
 		await settle();
-		expect(StubEventSource.instances[0].closed).toBe(true);
+		expect(GlassWireEventSource.instances[0].closed).toBe(1);
 		expect(statusOf(view.target)).toBe('closed');
 		// now the stream errors AFTER the close — the guard must hold 'closed'
-		StubEventSource.instances[0].fireError(2);
+		GlassWireEventSource.instances[0].fireError();
 		flushSync();
 		expect(statusOf(view.target)).toBe('closed');
 		view.un();
@@ -232,7 +207,7 @@ describe('BrowserPanel — SSE error-path branches (coverage addendum)', () => {
 		const view = mountPanel({ browserSessionId: 'warm-abc12345' });
 		await settle();
 		expect(statusOf(view.target)).toBe('failed');
-		expect(StubEventSource.instances).toHaveLength(0);
+		expect(GlassWireEventSource.instances).toHaveLength(0);
 		const failed = view.target.querySelector('[data-testid="browser-failed"]');
 		expect(failed).not.toBeNull();
 		expect(failed?.textContent).toContain('stream endpoint refused');
@@ -262,7 +237,7 @@ describe('BrowserPanel — SSE error-path branches (coverage addendum)', () => {
 		env.navigateResponses.push({ status: 404 });
 		clickReload(view);
 		await settle();
-		expect(StubEventSource.instances[0].closed).toBe(true);
+		expect(GlassWireEventSource.instances[0].closed).toBe(1);
 		expect(statusOf(view.target)).toBe('closed');
 		view.un();
 	});

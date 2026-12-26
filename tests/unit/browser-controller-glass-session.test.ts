@@ -6,31 +6,16 @@
  * poll-while-live. The mounted-panel pins are browser-panel.test.ts,
  * browser-panel-tabs, browser-panel-death-arm, browser-panel-es-error and
  * browser-panel-branch-mop / -mop2.
+ *
+ * ADR-0152 D2: the session constructs NO EventSource — it subscribes the
+ * tab's glass wire (floor/glass-wire.svelte.ts). EventSource is stubbed with
+ * the wire-speaking GlassWireEventSource helper: ONE socket per attach set,
+ * `?subs=[{ glassId, fromSeq }]` in the URL, frames via fire()/frame().
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GlassSession } from '$lib/components/browser/controller/glass-session.svelte';
-
-type Handler = (ev: { data?: string }) => void;
-
-class FakeES {
-	static instances: FakeES[] = [];
-	handlers = new Map<string, Set<Handler>>();
-	onerror: (() => void) | null = null;
-	closed = 0;
-	constructor(public url: string) {
-		FakeES.instances.push(this);
-	}
-	addEventListener(type: string, h: Handler) {
-		if (!this.handlers.has(type)) this.handlers.set(type, new Set());
-		this.handlers.get(type)!.add(h);
-	}
-	fire(type: string, data?: string) {
-		for (const h of this.handlers.get(type) ?? []) h({ data });
-	}
-	close() {
-		this.closed++;
-	}
-}
+import { GlassWireEventSource } from './helpers/floor-hub-event-source';
+import { resetGlassWireForTests } from '$lib/services/floor/glass-wire.svelte';
 
 class FakeImage {
 	static last: FakeImage | null = null;
@@ -62,9 +47,14 @@ let sessionId: string | null;
 let gs: GlassSession | null;
 
 const ok = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
+/** The wire's URL for glass s1 at a resume seq (ADR-0152 D2). */
+const wireUrl = (fromSeq: number) =>
+	'/api/glass/stream?subs=' + encodeURIComponent(JSON.stringify([{ channel: 'glass', payload: { glassId: 's1', fromSeq } }]));
 const flush = async () => {
 	for (let i = 0; i < 6; i++) await Promise.resolve();
 };
+/** A macrotask: the wire re-opens on a deferred 0 ms setTimeout after a set change. */
+const settle = () => new Promise<void>((r) => setTimeout(r, 0));
 
 beforeEach(() => {
 	calls = [];
@@ -76,9 +66,9 @@ beforeEach(() => {
 	sync = vi.fn<() => void>();
 	resetPosted = vi.fn<() => void>();
 	sessionId = 's1';
-	FakeES.instances = [];
+	GlassWireEventSource.reset();
 	FakeImage.last = null;
-	vi.stubGlobal('EventSource', FakeES);
+	vi.stubGlobal('EventSource', GlassWireEventSource);
 	vi.stubGlobal('Image', FakeImage);
 	vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
 		calls.push({ url, init });
@@ -89,6 +79,7 @@ beforeEach(() => {
 afterEach(() => {
 	gs?.destroy();
 	gs = null;
+	resetGlassWireForTests(); // ADR-0152 D2: the wire pins its state on globalThis
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
@@ -109,16 +100,18 @@ describe('GlassSession — the SSE lifecycle (ADR-0029)', () => {
 	it('attachStream opens ONE socket at fromSeq and releases the previous one', () => {
 		const s = make();
 		s.attachStream(0);
-		expect(FakeES.instances.map((e) => e.url)).toEqual(['/api/browser/s1/stream?fromSeq=0']);
+		expect(GlassWireEventSource.instances.map((e) => e.url)).toEqual([wireUrl(0)]);
+		expect(GlassWireEventSource.instances[0].subs()).toEqual([{ glassId: 's1', fromSeq: 0 }]);
 		s.attachStream(42);
-		expect(FakeES.instances).toHaveLength(2);
-		expect(FakeES.instances[1].url).toBe('/api/browser/s1/stream?fromSeq=42');
-		expect(FakeES.instances[0].closed).toBe(1);
+		expect(GlassWireEventSource.instances).toHaveLength(2);
+		expect(GlassWireEventSource.instances[1].url).toBe(wireUrl(42));
+		expect(GlassWireEventSource.instances[1].subs()).toEqual([{ glassId: 's1', fromSeq: 42 }]);
+		expect(GlassWireEventSource.instances[0].closed).toBe(1);
 	});
 
 	it('no session, no socket', () => {
 		make(() => null).attachStream(0);
-		expect(FakeES.instances).toHaveLength(0);
+		expect(GlassWireEventSource.instances).toHaveLength(0);
 	});
 
 	it('a frame sets the lamp live, clears the failure reason, draws, syncs the viewport', async () => {
@@ -126,7 +119,7 @@ describe('GlassSession — the SSE lifecycle (ADR-0029)', () => {
 		s.status = 'failed';
 		s.failReason = 'boom';
 		s.attachStream(0);
-		FakeES.instances[0].fire('frame', JSON.stringify({ jpeg: 'AAA', metadata: {} }));
+		GlassWireEventSource.instances[0].fire('frame', JSON.stringify({ jpeg: 'AAA', metadata: {} }));
 		await flush();
 		expect(s.status).toBe('live');
 		expect(s.failReason).toBeNull();
@@ -137,10 +130,10 @@ describe('GlassSession — the SSE lifecycle (ADR-0029)', () => {
 	it('an SSE error sets failed — unless the lamp is already closed', () => {
 		const s = make();
 		s.attachStream(0);
-		FakeES.instances[0].onerror!();
+		GlassWireEventSource.instances[0].fireError(); // the wire's onerror → every listener hears { event: 'error' }
 		expect(s.status).toBe('failed');
 		s.markClosed();
-		FakeES.instances[0].onerror!();
+		GlassWireEventSource.instances[0].fireError(); // a late error on the released socket
 		expect(s.status).toBe('closed');
 	});
 });
@@ -152,10 +145,10 @@ describe('GlassSession — the Ghost Glass death arms (RCA 2026-10-31)', () => {
 		await s.refreshTabs();
 		expect(s.tabs).toHaveLength(1);
 		s.attachStream(0);
-		FakeES.instances[0].fire('died');
+		GlassWireEventSource.instances[0].fire('died');
 		expect(s.status).toBe('closed');
 		expect(s.tabs).toEqual([]);
-		expect(FakeES.instances[0].closed).toBe(1);
+		expect(GlassWireEventSource.instances[0].closed).toBe(1);
 	});
 
 	it('markClosed is the one seam: lamp closed, socket released', () => {
@@ -163,7 +156,7 @@ describe('GlassSession — the Ghost Glass death arms (RCA 2026-10-31)', () => {
 		s.attachStream(0);
 		s.markClosed();
 		expect(s.status).toBe('closed');
-		expect(FakeES.instances[0].closed).toBe(1);
+		expect(GlassWireEventSource.instances[0].closed).toBe(1);
 	});
 });
 
@@ -210,20 +203,20 @@ describe('GlassSession — the tab strip mirror (ADR-0040 D5)', () => {
 		s.attachStream(0);
 		answers['/api/browser/s1/tabs'] = () => ok({ tabs: [tab('a', 1, true)] });
 		await s.refreshTabs();
-		expect(FakeES.instances).toHaveLength(1); // first read: nothing to compare
+		expect(GlassWireEventSource.instances).toHaveLength(1); // first read: nothing to compare
 		await s.refreshTabs();
-		expect(FakeES.instances).toHaveLength(1); // same active tab
+		expect(GlassWireEventSource.instances).toHaveLength(1); // same active tab
 		answers['/api/browser/s1/tabs'] = () => ok({ tabs: [tab('a', 1), tab('b', 2, true)] });
 		s.switching = true;
 		await s.refreshTabs();
-		expect(FakeES.instances).toHaveLength(1); // the panel's own activate re-attaches itself
+		expect(GlassWireEventSource.instances).toHaveLength(1); // the panel's own activate re-attaches itself
 		s.switching = false;
 		answers['/api/browser/s1/tabs'] = () => ok({ tabs: [tab('c', 3, true)] });
 		await s.refreshTabs();
-		expect(FakeES.instances).toHaveLength(2);
-		expect(FakeES.instances[1].url).toBe('/api/browser/s1/stream?fromSeq=0');
+		expect(GlassWireEventSource.instances).toHaveLength(2);
+		expect(GlassWireEventSource.instances[1].subs()).toEqual([{ glassId: 's1', fromSeq: 0 }]);
 		await s.refreshTabs();
-		expect(FakeES.instances).toHaveLength(2);
+		expect(GlassWireEventSource.instances).toHaveLength(2);
 	});
 });
 
@@ -252,8 +245,8 @@ describe('GlassSession — activateTab (ADR-0040 D4)', () => {
 		]);
 		expect(FakeImage.last!._src).toBe('data:image/jpeg;base64,BBB');
 		expect(s.dpr).toBe(1); // {} answer → default
-		expect(FakeES.instances[1].url).toBe('/api/browser/s1/stream?fromSeq=77');
-		expect(FakeES.instances[0].closed).toBe(1);
+		expect(GlassWireEventSource.instances[1].subs()).toEqual([{ glassId: 's1', fromSeq: 77 }]);
+		expect(GlassWireEventSource.instances[0].closed).toBe(1);
 		expect(s.switching).toBe(false);
 	});
 
@@ -274,11 +267,11 @@ describe('GlassSession — activateTab (ADR-0040 D4)', () => {
 		await s.activateTab('b');
 		// viewport from a 1000-px-wide frame over dpr 1 → 1000 vs a 400 box: relapse
 		s.viewport = { w: 1000, h: 500 };
-		expect(FakeES.instances).toHaveLength(1); // the activate's socket
-		FakeES.instances[0].fire('frame', '{}');
+		expect(GlassWireEventSource.instances).toHaveLength(1); // the activate's socket
+		GlassWireEventSource.instances[0].fire('frame', '{}');
 		expect(resetPosted).toHaveBeenCalledTimes(1);
 		s.attachStream(0);
-		FakeES.instances[1].fire('frame', '{}');
+		GlassWireEventSource.instances[1].fire('frame', '{}');
 		expect(resetPosted).toHaveBeenCalledTimes(1); // not on the plain path
 	});
 
@@ -290,7 +283,7 @@ describe('GlassSession — activateTab (ADR-0040 D4)', () => {
 		await s.activateTab('b');
 		expect(s.status).toBe('closed');
 		expect(onClosed).toHaveBeenCalledTimes(1);
-		expect(FakeES.instances[0].closed).toBe(1);
+		expect(GlassWireEventSource.instances[0].closed).toBe(1);
 		answers['/api/browser/s1/activate'] = () => new Response('', { status: 500 });
 		await s.activateTab('b');
 		vi.stubGlobal('fetch', () => Promise.reject(new Error('down')));
@@ -306,7 +299,7 @@ describe('GlassSession — openTab / closeTab (ADR-0042 D3)', () => {
 		answers['/api/browser/s1/opentab'] = () => ok({ targetId: 'n', seq: 9, jpeg: null });
 		await s.openTab('');
 		expect(calls[0]).toMatchObject({ url: '/api/browser/s1/opentab', init: { method: 'POST', body: '{}' } });
-		expect(FakeES.instances[0].url).toBe('/api/browser/s1/stream?fromSeq=9');
+		expect(GlassWireEventSource.instances[0].subs()).toEqual([{ glassId: 's1', fromSeq: 9 }]);
 		calls = [];
 		await s.openTab('https://x.test/');
 		expect(JSON.parse(String(calls[0].init?.body))).toEqual({ url: 'https://x.test/' });
@@ -317,7 +310,7 @@ describe('GlassSession — openTab / closeTab (ADR-0042 D3)', () => {
 		const s = make();
 		answers['/api/browser/s1/opentab'] = () => new Response('', { status: 500 });
 		await s.openTab('');
-		expect(FakeES.instances).toHaveLength(0);
+		expect(GlassWireEventSource.instances).toHaveLength(0);
 		calls = [];
 		await make(() => null).openTab('');
 		expect(calls).toHaveLength(0);
@@ -327,7 +320,7 @@ describe('GlassSession — openTab / closeTab (ADR-0042 D3)', () => {
 		const s = make();
 		await s.closeTab('b');
 		expect(calls[0]).toMatchObject({ url: '/api/browser/s1/closetab', init: { method: 'POST', body: JSON.stringify({ targetId: 'b' }) } });
-		expect(FakeES.instances[0].url).toBe('/api/browser/s1/stream?fromSeq=0');
+		expect(GlassWireEventSource.instances[0].subs()).toEqual([{ glassId: 's1', fromSeq: 0 }]);
 		await flush();
 		expect(calls.some((c) => c.url === '/api/browser/s1/tabs')).toBe(true);
 	});
@@ -416,4 +409,103 @@ describe('GlassSession — the strip poll', () => {
 		await flush();
 		expect(calls.filter((c) => c.url.endsWith('/tabs'))).toHaveLength(1);
 	});
+});
+
+/*
+ * ADR-0152 D2 (spec task 2.1-T): the session SUBSCRIBES the tab's glass wire —
+ * it never constructs the per-id /api/browser/[id]/stream EventSource any more.
+ * Both attach paths (the plain attachStream(N) and activateTab's boundary-seq
+ * re-attach) are pinned the same way, through a THROWING spy that refuses any
+ * EventSource whose url is not the wire's.
+ */
+describe('ADR-0152 D2 — the session subscribes the glass wire', () => {
+	/** Every url any EventSource constructor was asked for, in order. */
+	const asked: string[] = [];
+
+	/** A throwing spy: records the url and refuses anything but the wire — a
+	 *  resurrected per-id route fails the test AT ITS SOURCE, not downstream. */
+	class WireOnlyEventSource extends GlassWireEventSource {
+		constructor(url: string) {
+			asked.push(url);
+			if (!url.includes('/api/glass/stream?subs=')) {
+				throw new Error('non-wire EventSource — the per-id route is retired (ADR-0152 D2): ' + url);
+			}
+			super(url);
+		}
+	}
+
+	const PATHS = [
+		{
+			name: 'attachStream(N)',
+			fromSeq: 42,
+			run: async (s: GlassSession) => {
+				s.attachStream(42);
+			}
+		},
+		{
+			name: 'activateTab (the boundary seq)',
+			fromSeq: 77,
+			run: async (s: GlassSession) => {
+				s.tabs = [tab('a', 1, true), tab('b', 2)];
+				answers['/api/browser/s1/activate'] = () => ok({ seq: 77, jpeg: null, url: 'https://b.test/' });
+				await s.activateTab('b');
+			}
+		}
+	];
+
+	for (const p of PATHS) {
+		describe(p.name, () => {
+			beforeEach(() => {
+				asked.length = 0;
+				vi.stubGlobal('EventSource', WireOnlyEventSource as unknown as typeof EventSource);
+			});
+
+			it('(a) never opens the per-id route — the only EventSource is the wire', async () => {
+				const s = make();
+				await p.run(s);
+				expect(asked).toHaveLength(1);
+				expect(asked[0]).toContain('/api/glass/stream?subs=');
+				expect(asked[0]).not.toContain('/api/browser/s1/stream');
+			});
+
+			it('(b) the subs body is exactly [{ glassId: s1, fromSeq: N }] — fromSeq rides the subscription', async () => {
+				const s = make();
+				await p.run(s);
+				const wire = GlassWireEventSource.live().at(-1)!;
+				expect(wire.url).toBe(wireUrl(p.fromSeq));
+				expect(wire.subs()).toEqual([{ glassId: 's1', fromSeq: p.fromSeq }]);
+			});
+
+			it("(c) a frame draws and goes live; a 'died' frame closes, empties the strip, and the session unsubscribes — the wire's close() runs as the last attach", async () => {
+				const s = make();
+				answers['/api/browser/s1/tabs'] = () => ok({ tabs: [tab('a', 1, true)] });
+				await s.refreshTabs();
+				expect(s.tabs).toHaveLength(1);
+				await p.run(s);
+				const wire = GlassWireEventSource.live().at(-1)!;
+				wire.fire('frame', JSON.stringify({ seq: p.fromSeq + 1, jpeg: 'AAA', metadata: {} }));
+				await settle();
+				expect(s.status).toBe('live');
+				expect(FakeImage.last!._src).toBe('data:image/jpeg;base64,AAA');
+				wire.fire('died', JSON.stringify({ reason: 'reaped' }));
+				expect(s.status).toBe('closed');
+				expect(s.tabs).toEqual([]);
+				// the session let go — it was the wire's last attach, so the socket closed
+				expect(wire.closed).toBe(1);
+				expect(GlassWireEventSource.live()).toHaveLength(0);
+			});
+
+			it("(d) an error frame sets 'failed' — not 'closed' — and leaves the wire up", async () => {
+				const s = make();
+				await p.run(s);
+				const wire = GlassWireEventSource.live().at(-1)!;
+				// the server's refusal shape: a __glass__ frame reaches the listener as event 'error' + code
+				wire.onmessage!({ data: JSON.stringify({ channel: '__glass__', data: { glassId: 's1', code: 'NO_SESSION' } }) } as MessageEvent<string>);
+				expect(s.status).toBe('failed');
+				expect(s.status).not.toBe('closed');
+				expect(wire.closed).toBe(0);
+				expect(GlassWireEventSource.live()).toHaveLength(1);
+			});
+		});
+	}
 });

@@ -5,34 +5,18 @@
  * genuine transient fetch failure keeps the last strip rows (the old
  * 'transient' arm stays for real transients only).
  * Same stub shapes as browser-panel-tabs.test.ts.
+ * Frames ride the tab's glass wire (ADR-0152 D2): the panel constructs no
+ * EventSource — GlassWireEventSource stubs THE wire socket.
  */
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import BrowserPanel from '$lib/components/browser/BrowserPanel.svelte';
+import { GlassWireEventSource } from './helpers/floor-hub-event-source';
+import { resetGlassWireForTests } from '$lib/services/floor/glass-wire.svelte';
 
-class StubEventSource {
-	static instances: StubEventSource[] = [];
-	url: string;
-	closed = false;
-	readyState = 1;
-	handlers = new Map<string, Set<(e: { data?: string }) => void>>();
-	onerror: (() => void) | null = null;
-	constructor(url: string) {
-		this.url = url;
-		StubEventSource.instances.push(this);
-	}
-	addEventListener(type: string, cb: (e: { data?: string }) => void): void {
-		if (!this.handlers.has(type)) this.handlers.set(type, new Set());
-		this.handlers.get(type)!.add(cb);
-	}
-	close(): void {
-		this.closed = true;
-	}
-	emit(type: string, data?: string): void {
-		for (const cb of this.handlers.get(type) ?? []) cb({ data });
-	}
-}
+/** The glass wire's ONE socket (ADR-0152 D2) — the panel's only stream. */
+const wire = (): GlassWireEventSource => GlassWireEventSource.live().at(-1)!;
 
 const FrameImage = class {
 	onload: (() => void) | null = null;
@@ -83,19 +67,21 @@ const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>): Promise<Respo
 });
 
 beforeEach(() => {
-	StubEventSource.instances = [];
+	resetGlassWireForTests();
+	GlassWireEventSource.reset();
 	env.tabs = twoTabs;
 	env.tabsStatus = 200;
 	env.failTabs = false;
 	vi.stubGlobal('Image', FrameImage as unknown as typeof Image);
 	vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch);
-	vi.stubGlobal('EventSource', StubEventSource as unknown as typeof EventSource);
+	vi.stubGlobal('EventSource', GlassWireEventSource as unknown as typeof EventSource);
 	vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn(), fillRect: vi.fn(), fillStyle: '' } as never);
 });
 
 afterEach(() => {
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
+	resetGlassWireForTests();
 	document.body.innerHTML = '';
 });
 
@@ -114,9 +100,9 @@ const nextPoll = (): Promise<void> => new Promise((r) => setTimeout(r, 2300));
 
 /** Fire a frame so the panel flips to 'live' — the poll only runs live. */
 async function goLive(): Promise<void> {
-	const source = StubEventSource.instances[0];
+	const source = wire();
 	const b64 = Buffer.from('fakejpeg').toString('base64');
-	source.emit('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
+	source.fire('frame', JSON.stringify({ seq: 1, jpeg: b64, metadata: {} }));
 	await tick();
 	await tick();
 	flushSync();
@@ -142,7 +128,10 @@ describe('BrowserPanel tabs death-arm (Ghost Glass Fix 1)', () => {
 		expect(lamp, 'closed lamp must render').toBeTruthy();
 		expect(target.querySelector('[data-testid="browser-failed"]')).toBeNull();
 		// the SSE is detached (nothing left to stream)
-		expect(StubEventSource.instances.every((s) => s.closed)).toBe(true);
+		// ADR-0152 D2: the death arm releases the wire subscription — the
+		// last glass detaching closes THE socket, and nothing re-opens it.
+		expect(GlassWireEventSource.live()).toHaveLength(0);
+		expect(GlassWireEventSource.instances.every((s) => s.closed > 0)).toBe(true);
 		// the panel stays MOUNTED with its lamp — it does not remove itself
 		expect(onclosed).not.toHaveBeenCalled();
 		un();
@@ -187,7 +176,7 @@ describe('BrowserPanel SSE death event (Ghost Glass Fix 2)', () => {
 		flushSync();
 		await goLive();
 		expect(target.querySelectorAll('[data-testid="browser-tab"]')).toHaveLength(2);
-		StubEventSource.instances[0].emit('died', JSON.stringify({ reason: 'reaped' }));
+		wire().fire('died', JSON.stringify({ reason: 'reaped' }));
 		await tick();
 		flushSync();
 		expect(target.querySelectorAll('[data-testid="browser-tab"]')).toHaveLength(0);

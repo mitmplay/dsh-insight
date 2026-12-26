@@ -131,6 +131,7 @@
   "pendingAttachments": "Adjuntos pendientes",
   "cannotAttachLocked": "No se puede adjuntar mientras la entrada está bloqueada",
   "dropImagesToAttach": "Suelta imágenes para adjuntar — hasta {n}, {bytes} cada una",
+  "floorStarvedBanner": "Esperando una conexión — puede ser un servidor lento o una cola de conexiones llena. {n} pestaña(s) de DSI abiertas: cierra las demás o reinicia el floor.",
   "ctxWindowTitle": "{used} / {limit} tokens — ventana del catálogo local (override: dsi-ctx-windows)",
   "ctxWindowUnknown": "Tokens de contexto consumidos por la última solicitud al modelo (tamaño de ventana desconocido)",
   "imagesKeptHint": "Las imágenes adjuntas se conservan en el compositor — quítalas, o elige un modelo con capacidad de imágenes en el selector de abajo.",

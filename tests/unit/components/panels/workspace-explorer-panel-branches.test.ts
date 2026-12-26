@@ -13,6 +13,8 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WorkspaceExplorerPanel from '$lib/components/workspace-explorer/WorkspaceExplorerPanel.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
+import { HubEventSource } from '../../helpers/floor-hub-event-source';
 import ExplorerTabHost from './ExplorerTabHost.svelte';
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -31,37 +33,11 @@ const listing = (entries: Array<{ name: string; type: 'file' | 'directory' | 'ot
 });
 const json = (reply: unknown, status = 200): Response => new Response(JSON.stringify(reply), { status });
 
-/** EventSource double with a drivable readyState and an error trigger. */
-class FakeEventSource {
-	static instances: FakeEventSource[] = [];
-	url: string;
-	readyState = 0;
-	closed = false;
-	listeners = new Map<string, ((event: MessageEvent) => void)[]>();
-	onerror: (() => void) | null = null;
-	constructor(url: string) {
-		this.url = url;
-		FakeEventSource.instances.push(this);
-	}
-	addEventListener(type: string, fn: (event: MessageEvent) => void): void {
-		const list = this.listeners.get(type) ?? [];
-		list.push(fn);
-		this.listeners.set(type, list);
-	}
-	close(): void {
-		this.closed = true;
-	}
-	emit(type: string, data: string): void {
-		for (const fn of this.listeners.get(type) ?? []) fn({ data } as MessageEvent);
-	}
-	fail(readyState: number): void {
-		this.readyState = readyState;
-		this.onerror?.();
-	}
-}
-
-const gitPulse = (): FakeEventSource => FakeEventSource.instances.find((s) => s.url.includes('git-events'))!;
-const filePulse = (): FakeEventSource => FakeEventSource.instances.find((s) => s.url.includes('file-events'))!;
+// ADR-0152 D1: the panel opens NO EventSource — both pulses subscribe to
+// the floor hub, which owns ONE wire per context. The tests drive that
+// wire through the shared HubEventSource stub and select it by channel.
+const gitPulse = (): HubEventSource => HubEventSource.forChannel('git-pulse');
+const filePulse = (): HubEventSource => HubEventSource.forChannel('file-pulse');
 
 function mountPanel(overrides: Record<string, unknown> = {}) {
 	const cb = {
@@ -110,7 +86,7 @@ beforeEach(() => {
 	gitStatusFail = null;
 	fileReply = { ok: true, file: { content: 'a\nb\n' } };
 	treeGate = null;
-	FakeEventSource.instances = [];
+	HubEventSource.reset();
 	allCalls.length = 0;
 	vi.stubGlobal('fetch', (input: RequestInfo | URL) => {
 		const url = String(input);
@@ -133,8 +109,10 @@ beforeEach(() => {
 
 afterEach(() => {
 	fetchMock.mockReset();
-	vi.unstubAllGlobals();
 	vi.useRealTimers();
+	resetFloorStreamHubForTests();
+	HubEventSource.reset();
+	vi.unstubAllGlobals();
 	Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
 });
 
@@ -209,15 +187,15 @@ describe('WorkspaceExplorerPanel branches — changed-path tints and signatures'
 	});
 
 	it('a refetch with a flipped truncated flag is a different signature and lands', async () => {
-		vi.stubGlobal('EventSource', FakeEventSource as never);
+		vi.stubGlobal('EventSource', HubEventSource as unknown as typeof EventSource);
 		fetchMock
 			.mockImplementationOnce(async () => json(listing([{ name: 'a', type: 'file' }])))
 			.mockImplementationOnce(async () => json(listing([{ name: 'a', type: 'file' }], true)));
 		const view = mountPanel();
 		await settle();
 		expect(view.q('[data-testid="tree-file"]')?.textContent).toContain('a');
-		filePulse().emit('generation', 'g1');
-		filePulse().emit('generation', 'g2'); // ring → root refetch → truncated:true lands
+		filePulse().emit('generation', '1', 'file-pulse');
+		filePulse().emit('generation', '2', 'file-pulse'); // ring → root refetch → truncated:true lands
 		await settle();
 		expect(treeCalls()).toBe(2);
 		// the flipped flag is a different levelSignature → the level lands (rows re-render, file still there)
@@ -243,7 +221,7 @@ describe('WorkspaceExplorerPanel branches — changed-path tints and signatures'
 
 describe('WorkspaceExplorerPanel branches — fetchLevel in-flight queue', () => {
 	it('a ring landing mid-flight queues ONE refetch, run when the flight lands', async () => {
-		vi.stubGlobal('EventSource', FakeEventSource as never);
+		vi.stubGlobal('EventSource', HubEventSource as unknown as typeof EventSource);
 		fetchMock.mockImplementation(async () => json(listing([])));
 		let release!: () => void;
 		treeGate = new Promise<void>((r) => { release = r; });
@@ -251,8 +229,8 @@ describe('WorkspaceExplorerPanel branches — fetchLevel in-flight queue', () =>
 		await settle(); // root fetch parked behind the gate; the file pulse is open
 		expect(treeCalls()).toBe(1);
 		const pulse = filePulse();
-		pulse.emit('generation', 'g1'); // baseline
-		pulse.emit('generation', 'g2'); // ring → fetchLevel('') while in flight → queued
+		pulse.emit('generation', '1', 'file-pulse'); // baseline
+		pulse.emit('generation', '2', 'file-pulse'); // ring → fetchLevel('') while in flight → queued
 		await settle();
 		expect(treeCalls()).toBe(1); // no second flight before the first lands
 		release();
@@ -282,53 +260,94 @@ describe('WorkspaceExplorerPanel branches — D6 flush re-park', () => {
 });
 
 describe('WorkspaceExplorerPanel branches — file pulse rings and fatal errors', () => {
-	it('baseline, same-generation and new-generation rings; only the new one refetches the root', async () => {
-		vi.stubGlobal('EventSource', FakeEventSource as never);
+	it('baseline, same-generation and new-generation rings; only the new one refetches the root; a wire error is survived, a refusal is sticky', async () => {
+		vi.stubGlobal('EventSource', HubEventSource as unknown as typeof EventSource);
 		fetchMock.mockImplementation(async () => json(listing([])));
 		const view = mountPanel({ sessionId: null });
 		await settle();
 		const pulse = filePulse();
-		expect(pulse.url).toContain('file-events?sessionId=&root=' + encodeURIComponent('/ws'));
+		// ADR-0152 D1: the file pulse is a { root } sub on the hub wire (no sessionId leg)
+		expect(pulse.url.startsWith('/api/floor/stream?subs=')).toBe(true);
+		expect(pulse.subs()).toContainEqual({ channel: 'file-pulse', payload: { root: '/ws' } });
 		const before = treeCalls();
-		pulse.emit('generation', 'g1');
-		pulse.emit('generation', 'g1');
+		pulse.emit('generation', '1', 'file-pulse');
+		pulse.emit('generation', '1', 'file-pulse');
 		await settle();
 		expect(treeCalls()).toBe(before);
-		pulse.emit('generation', 'g2');
+		pulse.emit('generation', '2', 'file-pulse');
 		await settle();
 		expect(treeCalls()).toBe(before + 1);
-		// A CONNECTING error survives; a CLOSED error is the sticky refusal.
-		pulse.fail(0);
-		expect(pulse.closed).toBe(false);
-		pulse.fail(2);
+		// ADR-0152 D1: a wire error (CONNECTING) is the HUB's — it closes the
+		// wire and its ladder re-opens it with the panel's sub intact; the
+		// panel survives it (no unsubscribe).
+		vi.useFakeTimers();
+		pulse.fireError(0);
 		expect(pulse.closed).toBe(true);
+		expect(HubEventSource.live()).toHaveLength(0);
+		await vi.advanceTimersByTimeAsync(1000);
+		const rejoined = filePulse();
+		expect(rejoined.closed).toBe(false);
+		expect(rejoined.subs()).toContainEqual({ channel: 'file-pulse', payload: { root: '/ws' } });
+		// The refusal ({ enabled:false } as the first frame — the server's
+		// answer for a bad root) is sticky: the panel unsubscribes, THE wire
+		// closes (it was the only attach) and never re-opens.
+		rejoined.emit('enabled', 'false', 'file-pulse');
+		expect(rejoined.closed).toBe(true);
+		expect(HubEventSource.live()).toHaveLength(0);
+		await vi.advanceTimersByTimeAsync(90_000);
+		expect(HubEventSource.with('file-pulse')).toHaveLength(2); // mount wire + the ONE reconnect; no refusal loop
 		view.cleanup();
 	});
 
-	it('the git pulse: a fatal CLOSED error is refused and closed; a transient error is not', async () => {
-		vi.stubGlobal('EventSource', FakeEventSource as never);
+	it('the git pulse: a transient wire error is survived by the hub ladder; the gated answer unsubscribes; a fatal error closes the wire and reconnects ONCE', async () => {
+		vi.stubGlobal('EventSource', HubEventSource as unknown as typeof EventSource);
 		gitMapReply = openGate;
 		fetchMock.mockImplementation(async () => json(listing([])));
 		const view = mountPanel();
 		await settle();
 		const pulse = gitPulse();
-		expect(pulse.url).toContain('git-events?sessionId=s1');
-		pulse.fail(0);
-		expect(pulse.closed).toBe(false);
-		pulse.emit('enabled', ''); // an enabled:false event closes the stream
+		// ADR-0152 D1: the git pulse rides the hub wire as a { sessionId, root, repos } sub
+		expect(pulse.url.startsWith('/api/floor/stream?subs=')).toBe(true);
+		const gitSub = pulse.subs().find((s) => s.channel === 'git-pulse')!;
+		expect(gitSub.payload).toEqual({ sessionId: 's1', root: '/ws', repos: ['/ws', '/ws/pkgs/x'] });
+		vi.useFakeTimers();
+		// transient: the hub closes and re-opens the wire — the panel's sub survives
+		pulse.fireError(0);
 		expect(pulse.closed).toBe(true);
+		await vi.advanceTimersByTimeAsync(1000);
+		const rejoined = gitPulse();
+		expect(rejoined.closed).toBe(false);
+		expect(rejoined.subs()).toContainEqual(gitSub);
+		// the gate's closed answer: the panel unsubscribes — the git sub leaves
+		// the wire the hub re-opens for the surviving file pulse, never to return
+		rejoined.emit('enabled', 'false');
+		await vi.advanceTimersByTimeAsync(0);
+		await flushSync();
+		expect(rejoined.closed).toBe(true);
+		expect(HubEventSource.live()).toHaveLength(1);
+		expect(HubEventSource.forChannel('file-pulse').subs()).toEqual([{ channel: 'file-pulse', payload: { root: '/ws' } }]);
+		await vi.advanceTimersByTimeAsync(90_000);
+		expect(HubEventSource.with('git-pulse')).toHaveLength(2); // mount wire + the one reconnect; no reopen loop
 		view.cleanup();
+		expect(HubEventSource.live()).toHaveLength(0);
+		vi.useRealTimers();
 
 		const second = mountPanel();
 		await settle();
+		vi.useFakeTimers();
 		const p2 = gitPulse();
-		p2.fail(2); // sticky refusal — closed, no reopen
+		const gitWiresBefore = HubEventSource.with('git-pulse').length;
+		p2.fireError(2); // fatal: the hub closes the wire...
 		expect(p2.closed).toBe(true);
+		expect(HubEventSource.live()).toHaveLength(0);
+		await vi.advanceTimersByTimeAsync(10_000); // ...and its ladder reconnects exactly ONCE — no storm
+		expect(HubEventSource.with('git-pulse')).toHaveLength(gitWiresBefore + 1);
+		expect(HubEventSource.live()).toHaveLength(1);
 		second.cleanup();
 	});
 
 	it('a visibilitychange while stale refetches the root; a fresh one does not', async () => {
-		vi.stubGlobal('EventSource', FakeEventSource as never); // deterministic: no real stream under happy-dom
+		vi.stubGlobal('EventSource', HubEventSource as unknown as typeof EventSource); // deterministic: no real stream under happy-dom
 		fetchMock.mockImplementation(async () => json(listing([])));
 		const view = mountPanel();
 		await settle();

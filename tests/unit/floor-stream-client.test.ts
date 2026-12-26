@@ -146,3 +146,59 @@ describe('floor stream hub — the page ONE EventSource (2.1-T)', () => {
 		expect(mine).toEqual([{ type: 'output', jobId: 'j1' }]);
 	});
 });
+
+// ── ADR-0152 D1 (task 1.1-T): the pulses share the ONE wire ─────────
+
+describe('floor stream hub — git-pulse over the ONE wire (ADR-0152 D1, 1.1-T)', () => {
+	const PAYLOAD = { sessionId: 's1', root: '/ws', repos: ['/ws'] };
+
+	beforeEach(() => {
+		MockEventSource.instances = [];
+		vi.stubGlobal('EventSource', MockEventSource);
+		resetFloorStreamHubForTests();
+	});
+	afterEach(() => {
+		resetFloorStreamHubForTests();
+		vi.unstubAllGlobals();
+	});
+
+	it('two subscribers on one (git-pulse, payload) key share ONE attach; unsubscribe one, the other still receives', async () => {
+		const a = vi.fn();
+		const b = vi.fn();
+		const offA = subscribeFloorChannel('git-pulse', PAYLOAD, a);
+		const offB = subscribeFloorChannel('git-pulse', PAYLOAD, b);
+		await tick();
+		expect(openCount()).toBe(1); // ONE wire for both
+		const subs = openedSubs(lastEs());
+		expect(subs.filter((s) => s.channel === 'git-pulse')).toEqual([{ channel: 'git-pulse', payload: PAYLOAD }]);
+		lastEs().frame('git-pulse', { generation: 1, root: '/ws' });
+		expect(a).toHaveBeenCalledTimes(1);
+		expect(b).toHaveBeenCalledTimes(1);
+		offA();
+		await tick();
+		expect(openCount()).toBe(1); // still one wire, no re-open — the attach is shared
+		expect(MockEventSource.instances).toHaveLength(1);
+		lastEs().frame('git-pulse', { generation: 2, root: '/ws' });
+		expect(a).toHaveBeenCalledTimes(1); // the gone subscriber hears nothing
+		expect(b).toHaveBeenCalledTimes(2);
+		offB();
+		expect(lastEs().closed).toBe(true); // the last one closes THE socket
+	});
+
+	it('a pulse frame reaches only the attach whose payload root agrees (two roots, one wire)', async () => {
+		const ws = vi.fn();
+		const other = vi.fn();
+		const offWs = subscribeFloorChannel('git-pulse', PAYLOAD, ws);
+		const offOther = subscribeFloorChannel('git-pulse', { sessionId: 's1', root: '/other', repos: ['/other'] }, other);
+		await tick();
+		expect(openCount()).toBe(1);
+		lastEs().frame('git-pulse', { generation: 7, root: '/other' });
+		expect(other).toHaveBeenCalledTimes(1);
+		expect(ws).not.toHaveBeenCalled(); // never /ws's attach
+		lastEs().frame('git-pulse', { generation: 7, root: '/ws' });
+		expect(ws).toHaveBeenCalledTimes(1);
+		expect(other).toHaveBeenCalledTimes(1);
+		offWs();
+		offOther();
+	});
+});

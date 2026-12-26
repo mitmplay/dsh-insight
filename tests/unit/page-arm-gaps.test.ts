@@ -2,7 +2,8 @@
  * page-arm-gaps — the branch arms the page suites had not reached
  * (coverage gap pass 2026-10-26). Same harness conventions as
  * page-branch-mop3.test.ts (reactiveTestPage + settle, stubbed fetch,
- * stubbed EventSource). Arms covered here:
+ * stubbed EventSource — the glass panel's frames ride the tab's glass wire,
+ * ADR-0152 D2, stubbed by GlassWireEventSource). Arms covered here:
  *  - restoreBrowserGlasses' catch arm (the probe fetch REJECTS).
  *  - the per-slot restore gates: folded entries and sessionId-less
  *    entries never auto-open.
@@ -28,35 +29,13 @@ import {
 } from '$lib/services/panels/panel-registry';
 import { resetSpineFeedForTests } from '$lib/services/conversation/spine-feed.svelte';
 import { getWorkspaceState } from '$lib/services/conversation/workspace-context.svelte';
+import { GlassWireEventSource } from './helpers/floor-hub-event-source';
+import { resetGlassWireForTests } from '$lib/services/floor/glass-wire.svelte';
 
-class StubEventSource {
-	static instances: StubEventSource[] = [];
-	url: string;
-	closed = false;
-	readyState = 1;
-	frames = new Map<string, (ev: MessageEvent) => void>();
-	onerror: ((ev: unknown) => void) | null = null;
-	constructor(url: string) {
-		this.url = url;
-		StubEventSource.instances.push(this);
-	}
-	addEventListener(type: string, cb: (ev: MessageEvent) => void): void {
-		this.frames.set(type, cb);
-	}
-	/** Test seam: push an SSE frame (the screencast 'frame' event). */
-	fire(type: string, data: unknown): void {
-		const cb = this.frames.get(type);
-		if (!cb) return;
-		try {
-			cb({ data: JSON.stringify(data) } as MessageEvent);
-		} catch {
-			/* happy-dom canvas ops can throw — status was already set */
-		}
-	}
-	close(): void {
-		this.closed = true;
-	}
-}
+/** The GLASS wire's live socket (ADR-0152 D2) — a page may hold other
+ *  wires, so the glass one is picked by its URL, never by position. */
+const glassWire = (): GlassWireEventSource | undefined =>
+	GlassWireEventSource.live().filter((es) => es.url.includes('/api/glass/stream')).at(-1);
 
 const SESSION_ROW = {
 	sessionId: 's-floor',
@@ -160,7 +139,9 @@ async function mountBare(prefs: Record<string, unknown>) {
 
 beforeEach(() => {
 	installFetch();
-	vi.stubGlobal('EventSource', StubEventSource);
+	resetGlassWireForTests();
+	GlassWireEventSource.reset();
+	vi.stubGlobal('EventSource', GlassWireEventSource as unknown as typeof EventSource);
 	localStorage.clear();
 	probeMode = 'ok';
 	probeSessions = [];
@@ -170,6 +151,7 @@ beforeEach(() => {
 afterEach(() => {
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
+	resetGlassWireForTests();
 	resetSpineFeedForTests();
 	resetPanelRegistryForTests();
 	localStorage.clear();
@@ -288,7 +270,7 @@ describe('+page.svelte — the browser slot effect + close ladder', () => {
 		const { target, instance } = await mountBare({ panels: conv, selectedPanelId: 'p1', panelWidth: 600, zoom: 1 });
 		await waitFor('[data-testid="panel-browser-slot"]', target);
 		// A live frame enables the proxy verbs (the reload gate).
-		StubEventSource.instances.at(-1)?.fire('frame', { jpeg: '' });
+		glassWire()?.fire('frame', JSON.stringify({ jpeg: '' }));
 		await settle();
 		const reload = target.querySelector<HTMLButtonElement>('[data-testid="browser-reload"]');
 		expect(reload).not.toBeNull();

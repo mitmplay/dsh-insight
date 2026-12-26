@@ -10,7 +10,7 @@
  */
 
 import type { DsiEntry, PendingAnswer, AnsweredSettlement } from '$lib/types';
-import { DEFAULT_POLL_IDLE_MS, DEFAULT_POLL_RUNNING_MS } from '$lib/config';
+import { DEFAULT_POLL_IDLE_MS, DEFAULT_POLL_RUNNING_MS, isPollDeadline, pollStarveSignal } from '$lib/config';
 import { appConfig } from '$lib/services/config/app-config.svelte';
 import type { DshRawEvent } from './dsh-events';
 import type { DsiPermission } from './permission-state';
@@ -34,6 +34,9 @@ export interface OrchestratorDeps {
 	 *  defaults — read once per orchestrator, at creation). */
 	runningMs?: number;
 	idleMs?: number;
+	/** The starvation deadline (ADR-0152 D3) — tests override; production
+	 *  reads conversation.pollStarveMs once, beside the cadences. */
+	starveMs?: number;
 	/** setTimeout/clearTimeout injection for fake-clock tests. */
 	setTimer?: (fn: () => void, ms: number) => unknown;
 	clearTimer?: (t: unknown) => void;
@@ -43,6 +46,13 @@ export function createPollingOrchestrator(store: ConversationStore, deps: Orches
 	const fetchFn = deps.fetchFn ?? fetch;
 	const runningMs = deps.runningMs ?? appConfig().conversation.pollRunningMs;
 	const idleMs = deps.idleMs ?? appConfig().conversation.pollIdleMs;
+	const starveMs = deps.starveMs ?? appConfig().conversation.pollStarveMs;
+	/** The deadline on every poll/resync fetch (ADR-0152 D3). An unanswered
+	 *  fetch rejects with the deadline's AbortError → the store STARVES
+	 *  (setStarved, never setError) and the loop re-schedules as usual; any
+	 *  completed response clears it. Undefined where the platform has no
+	 *  AbortSignal.timeout — then the fetch simply runs undated. */
+	const deadline = (): AbortSignal | undefined => pollStarveSignal(starveMs);
 	const setTimer = deps.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
 	const clearTimer = deps.clearTimer ?? ((t: unknown) => clearTimeout(t as ReturnType<typeof setTimeout>));
 
@@ -58,7 +68,8 @@ export function createPollingOrchestrator(store: ConversationStore, deps: Orches
 			const url =
 				`/api/dsh/session/${encodeURIComponent(store.sessionId)}/events?since=${store.lastSeq}` +
 				(acked.length > 0 ? `&acked=${encodeURIComponent(acked.join(','))}` : '');
-			const res = await fetchFn(url);
+			const res = await fetchFn(url, { signal: deadline() });
+			store.clearStarved(); // answered — the starvation (if any) is over
 			if (!res.ok) {
 				store.setError(`poll failed (${res.status})`);
 			} else {
@@ -91,7 +102,8 @@ export function createPollingOrchestrator(store: ConversationStore, deps: Orches
 				}
 			}
 		} catch (err) {
-			store.setError(err instanceof Error ? err.message : String(err));
+			if (isPollDeadline(err)) store.setStarved(); // ADR-0152 D3: the deadline announces, never errors
+			else store.setError(err instanceof Error ? err.message : String(err));
 		}
 		schedule();
 	}
@@ -126,7 +138,8 @@ export function createPollingOrchestrator(store: ConversationStore, deps: Orches
 	async function resync(): Promise<void> {
 		try {
 			const url = `/api/dsh/session/${encodeURIComponent(store.sessionId)}/events?since=-1&full=1`;
-			const res = await fetchFn(url);
+			const res = await fetchFn(url, { signal: deadline() });
+			store.clearStarved(); // answered — the starvation (if any) is over
 			if (!res.ok) {
 				store.setError(`resync failed (${res.status})`);
 				return;
@@ -183,7 +196,8 @@ export function createPollingOrchestrator(store: ConversationStore, deps: Orches
 				store.setError('resync returned an error');
 			}
 		} catch (err) {
-			store.setError(err instanceof Error ? err.message : String(err));
+			if (isPollDeadline(err)) store.setStarved(); // ADR-0152 D3: the deadline announces, never errors
+			else store.setError(err instanceof Error ? err.message : String(err));
 		}
 	}
 

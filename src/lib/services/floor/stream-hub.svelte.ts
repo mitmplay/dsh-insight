@@ -24,6 +24,12 @@
  *   registers, opens nothing; a platform that later provides EventSource
  *   gets the connection on the next subscribe.
  *
+ * Pulses (ADR-0152 D1): the Index Pulse panels subscribe git-pulse /
+ * file-pulse here instead of private EventSources — the tab's permanent
+ * connections stop growing with its panels. Pulse frames carry their
+ * root, and a frame reaches only the attaches whose payload root agrees
+ * (two pulses on different roots share the wire, never each other's rings).
+ *
  * Wire: frames are ONE unnamed SSE data line each,
  *   { channel, data } — the ack frames ({ ack: true }) and __floor__
  *   error frames are consumed here, never dispatched to consumers.
@@ -36,6 +42,16 @@
 export interface FloorClientFrame {
 	channel: string;
 	data: unknown;
+}
+
+/** A git-pulse / file-pulse frame's data leg (the server's attach shape):
+ *  the connect baseline and each ring are { generation, root }; a closed
+ *  git gate or a refused root is { enabled: false, root } as the FIRST
+ *  frame — the panel's manual-Refresh world. */
+export interface FloorPulseFrame {
+	generation?: number;
+	enabled?: boolean;
+	root?: string;
 }
 
 /** A wire payload is a plain value or a zero-arg getter resolved at every
@@ -169,13 +185,21 @@ function openHub(): void {
 	function routeFrame(frame: FloorClientFrame): void {
 		for (const attach of st.attach.values()) {
 			if (attach.channel !== frame.channel) continue;
-			const payload = attach.payload as { jobId?: unknown } | undefined;
-			const data = frame.data as { jobId?: unknown } | null;
+			const payload = attach.payload as { jobId?: unknown; root?: unknown } | undefined;
+			const data = frame.data as { jobId?: unknown; root?: unknown } | null;
+			const payloadIsObject = payload !== undefined && payload !== null && typeof payload === 'object';
+			const dataIsObject = data !== null && typeof data === 'object';
 			if (
-				payload !== undefined && payload !== null && typeof payload === 'object' && typeof payload.jobId === 'string' &&
-				data !== null && typeof data === 'object' && typeof data.jobId === 'string' && data.jobId !== payload.jobId
+				payloadIsObject && typeof payload.jobId === 'string' &&
+				dataIsObject && typeof data.jobId === 'string' && data.jobId !== payload.jobId
 			) {
 				continue; // a foreign job's frame — never delivered to this attach
+			}
+			if (
+				payloadIsObject && typeof payload.root === 'string' &&
+				dataIsObject && typeof data.root === 'string' && data.root !== payload.root
+			) {
+				continue; // a pulse for another root (ADR-0152 D1) — never delivered to this attach
 			}
 			for (const listener of [...attach.listeners]) {
 				try {
@@ -234,24 +258,15 @@ export function subscribeFloorChannel<T = unknown>(
 ): () => void {
 	const st = state();
 	const key = subKey(channel, resolvePayload(payload));
-	const attach = st.attach.get(key);
-	if (attach !== undefined) {
-		// already on the wire — just join the attach
-		attach.listeners.add(onData as (data: unknown) => void);
-		return () => {
-			const cur = state();
-			const a = cur.attach.get(key);
-			if (a === undefined) return;
-			a.listeners.delete(onData as (data: unknown) => void);
-		};
-	}
-	st.attach.set(key, { channel, payload, listeners: new Set([onData as (data: unknown) => void]) });
-	if (st.es === null && st.wireTimer === null) {
-		openHub(); // the first attach rides THE wire — one connection, now
-	} else {
-		scheduleWireRefresh(); // live wire: the subs body changed — one deferred re-open
-	}
-	return () => {
+	// one detach rule for BOTH the attach's first subscriber and the ones
+	// that joined it: drop this listener; when the LAST listener of an
+	// attach leaves, the attach leaves the wire (the server releases its
+	// watcher/registry subscription with the subs body) — the last attach
+	// of ALL channels closes THE socket. (Before ADR-0152 a joining
+	// subscriber's unsubscribe only dropped its listener, so a shared
+	// attach outlived every listener — a wire, and a server-side watcher,
+	// with nobody on it; found by the 1.1-T shared git-pulse pin.)
+	const detach = (): void => {
 		const cur = state();
 		const a = cur.attach.get(key);
 		if (a === undefined) return;
@@ -265,6 +280,19 @@ export function subscribeFloorChannel<T = unknown>(
 			}
 		}
 	};
+	const attach = st.attach.get(key);
+	if (attach !== undefined) {
+		// already on the wire — just join the attach
+		attach.listeners.add(onData as (data: unknown) => void);
+		return detach;
+	}
+	st.attach.set(key, { channel, payload, listeners: new Set([onData as (data: unknown) => void]) });
+	if (st.es === null && st.wireTimer === null) {
+		openHub(); // the first attach rides THE wire — one connection, now
+	} else {
+		scheduleWireRefresh(); // live wire: the subs body changed — one deferred re-open
+	}
+	return detach;
 }
 
 /**

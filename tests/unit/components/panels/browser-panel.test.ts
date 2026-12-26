@@ -15,34 +15,8 @@ import { mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import BrowserPanel from '$lib/components/browser/BrowserPanel.svelte';
-
-/** Minimal EventSource stub: records instances, lets tests fire events. */
-class StubEventSource {
-	static instances: StubEventSource[] = [];
-	url: string;
-	closed = false;
-	readyState = 1;
-	handlers = new Map<string, Set<(e: { data?: string }) => void>>();
-	onerror: (() => void) | null = null;
-	constructor(url: string) {
-		this.url = url;
-		StubEventSource.instances.push(this);
-	}
-	addEventListener(type: string, cb: (e: { data?: string }) => void): void {
-		if (!this.handlers.has(type)) this.handlers.set(type, new Set());
-		this.handlers.get(type)!.add(cb);
-	}
-	close(): void {
-		this.closed = true;
-	}
-	emit(type: string, data?: string): void {
-		for (const cb of this.handlers.get(type) ?? []) cb({ data });
-	}
-	fireError(readyState = 2): void {
-		this.readyState = readyState;
-		this.onerror?.();
-	}
-}
+import { GlassWireEventSource } from '../../helpers/floor-hub-event-source';
+import { resetGlassWireForTests } from '$lib/services/floor/glass-wire.svelte';
 
 // jsdom never decodes data: URLs — replace Image wholesale so onload fires.
 // Dimensions are static per test (set before firing the frame event).
@@ -66,6 +40,11 @@ const FrameImage = class {
 };
 
 const SESSION_ID = 'sess-1234567890abcdef';
+
+/** The wire's URL for one glass (ADR-0152 D2): no per-id route — the
+ *  `?subs=` body carries { glassId, fromSeq } and apiBase prefixes it. */
+const wireUrl = (glassId: string, fromSeq: number, apiBase = '') =>
+	apiBase + '/api/glass/stream?subs=' + encodeURIComponent(JSON.stringify([{ channel: 'glass', payload: { glassId, fromSeq } }]));
 
 interface FetchEnv {
 	inputBodies: Record<string, unknown>[];
@@ -105,7 +84,7 @@ const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>): Promise<Respo
 
 let rafCbs: Array<() => void>;
 beforeEach(() => {
-	StubEventSource.instances = [];
+	GlassWireEventSource.instances = [];
 	env.inputBodies = [];
 	env.inputStatus = 200;
 	env.openOk = true;
@@ -117,7 +96,7 @@ beforeEach(() => {
 	vi.stubGlobal('Image', FrameImage as unknown as typeof Image);
 	vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch);
 	fetchMock.mockClear();
-	vi.stubGlobal('EventSource', StubEventSource as unknown as typeof EventSource);
+	vi.stubGlobal('EventSource', GlassWireEventSource as unknown as typeof EventSource);
 	vi.stubGlobal(
 		'requestAnimationFrame',
 		vi.fn((cb: () => void) => {
@@ -131,6 +110,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	resetGlassWireForTests(); // ADR-0152 D2: the wire pins its state on globalThis
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 	document.body.innerHTML = '';
@@ -180,10 +160,10 @@ function statusOf(target: HTMLElement): string {
 }
 
 /** Fire a frame and await its draw; the panel must be live afterwards. */
-async function goLive(view: { target: HTMLElement }): Promise<StubEventSource> {
-	const source = StubEventSource.instances[0];
+async function goLive(view: { target: HTMLElement }): Promise<GlassWireEventSource> {
+	const source = GlassWireEventSource.instances[0];
 	const b64 = Buffer.from('fakejpeg').toString('base64');
-	source.emit('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
+	source.fire('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
 	await settle();
 	expect(statusOf(view.target)).toBe('live');
 	return source;
@@ -196,8 +176,9 @@ describe('BrowserPanel — open + stream attach (ADR-0029)', () => {
 		const urls = fetchMock.mock.calls.map((c) => String(c[0]));
 		expect(urls).toContain('/api/browser');
 		expect(urls).toContain('/api/browser/' + SESSION_ID + '/page');
-		expect(StubEventSource.instances).toHaveLength(1);
-		expect(StubEventSource.instances[0].url).toBe('/api/browser/' + SESSION_ID + '/stream?fromSeq=0');
+		expect(GlassWireEventSource.instances).toHaveLength(1);
+		expect(GlassWireEventSource.instances[0].url).toBe(wireUrl(SESSION_ID, 0));
+		expect(GlassWireEventSource.instances[0].subs()).toEqual([{ glassId: SESSION_ID, fromSeq: 0 }]);
 		expect(statusOf(view.target)).toBe('connecting');
 		// the status strip shows the registry id prefix
 		expect(view.target.querySelector('[data-testid="browser-status"]')?.textContent).toContain('sess-123');
@@ -209,14 +190,15 @@ describe('BrowserPanel — open + stream attach (ADR-0029)', () => {
 		await settle();
 		const urls = fetchMock.mock.calls.map((c) => String(c[0]));
 		expect(urls.some((u) => u.endsWith('/api/browser'))).toBe(false);
-		expect(StubEventSource.instances[0].url).toBe('/api/browser/warm-abc12345/stream?fromSeq=0');
+		expect(GlassWireEventSource.instances[0].url).toBe(wireUrl('warm-abc12345', 0));
 		view.un();
 	});
 
 	it('apiBase is the test seam: every route carries the prefix', async () => {
 		const view = mountPanel({ browserSessionId: 'warm-abc12345', apiBase: 'http://hop.test' });
 		await settle();
-		expect(StubEventSource.instances[0].url).toBe('http://hop.test/api/browser/warm-abc12345/stream?fromSeq=0');
+		expect(GlassWireEventSource.instances[0].url).toBe(wireUrl('warm-abc12345', 0, 'http://hop.test'));
+		expect(GlassWireEventSource.instances[0].subs()).toEqual([{ glassId: 'warm-abc12345', fromSeq: 0 }]);
 		view.un();
 	});
 
@@ -225,7 +207,7 @@ describe('BrowserPanel — open + stream attach (ADR-0029)', () => {
 		const view = mountPanel();
 		await settle();
 		expect(statusOf(view.target)).toBe('failed');
-		expect(StubEventSource.instances).toHaveLength(0);
+		expect(GlassWireEventSource.instances).toHaveLength(0);
 		const failed = view.target.querySelector('[data-testid="browser-failed"]');
 		expect(failed).not.toBeNull();
 		expect(failed?.textContent).toContain('open failed: 500');
@@ -251,7 +233,7 @@ describe('BrowserPanel — open + stream attach (ADR-0029)', () => {
 	it('SSE error flips the panel to failed', async () => {
 		const view = mountPanel({ browserSessionId: 'warm-abc12345' });
 		await settle();
-		StubEventSource.instances[0].fireError();
+		GlassWireEventSource.instances[0].fireError();
 		flushSync();
 		expect(statusOf(view.target)).toBe('failed');
 		view.un();
@@ -385,7 +367,7 @@ describe('BrowserPanel — operator input mapping (D6)', () => {
 		vi.spyOn(glass, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 200, height: 100 } as DOMRect);
 		canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 5, clientY: 5, bubbles: true }));
 		await settle();
-		expect(StubEventSource.instances[0].closed).toBe(true);
+		expect(GlassWireEventSource.instances[0].closed).toBe(1);
 		expect(statusOf(view.target)).toBe('closed');
 		view.un();
 	});
@@ -454,7 +436,7 @@ describe('BrowserPanel — the fold (ADR-0037 D1/D2)', () => {
 		btn.click(); // in the real flow the FIRST onclose removes the panel — no double fire
 		await settle();
 		expect(env.closeCalls).toEqual([]); // THE FOLD: the session stays alive
-		expect(StubEventSource.instances[0].closed).toBe(false); // detach is the unmount's job — the fold only reports upward
+		expect(GlassWireEventSource.instances[0].closed).toBe(0); // detach is the unmount's job — the fold only reports upward
 		expect(closed).toBe(1);
 		view.un();
 	});
@@ -601,7 +583,7 @@ describe('BrowserPanel — guard branches (coverage addendum)', () => {
 		await goLive(view);
 		// fire a SECOND frame but tear down before its Image onload macrotask runs
 		const b64 = Buffer.from('late-jpeg').toString('base64');
-		StubEventSource.instances[0].emit('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
+		GlassWireEventSource.instances[0].fire('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
 		view.un();
 		await settle(); // onload fires against a nulled canvas binding
 	});
@@ -645,8 +627,7 @@ describe('BrowserPanel — guard branches (coverage addendum)', () => {
 		expect(statusOf(view.target)).toBe('failed');
 		const failed = view.target.querySelector('[data-testid="browser-failed"]');
 		expect(failed?.textContent).toContain('page route down');
-		expect(StubEventSource.instances).toHaveLength(0); // the stream never attached
+		expect(GlassWireEventSource.instances).toHaveLength(0); // the stream never attached
 		view.un();
 	});
 });
-

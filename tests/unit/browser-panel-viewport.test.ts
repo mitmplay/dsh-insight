@@ -10,7 +10,9 @@
  *   L63 settle gate (every REAL change re-arms the 180ms quiet window —
  *       a continuous gesture yields exactly ONE /viewport POST at settle,
  *       the LAST size wins)
- * fetch and EventSource are stubbed; ResizeObserver is captured so the
+ * fetch and the GLASS WIRE's EventSource are stubbed (ADR-0152 D2 — the
+ * panel constructs no EventSource; its frames arrive over the tab's glass
+ * wire, stubbed by GlassWireEventSource); ResizeObserver is captured so the
  * observation callback is fired manually and deterministically.
  */
 import { flushSync } from 'svelte';
@@ -22,29 +24,8 @@ import { pagePrefs } from '$lib/services/workspace/page-prefs.svelte';
 
 const SETTLE_MS = 180; // ADR-0048 D1 — the quiet window
 
-/** Minimal EventSource stub: records instances, lets tests fire events. */
-class StubEventSource {
-	static instances: StubEventSource[] = [];
-	url: string;
-	closed = false;
-	readyState = 1;
-	handlers = new Map<string, Set<(e: { data?: string }) => void>>();
-	onerror: (() => void) | null = null;
-	constructor(url: string) {
-		this.url = url;
-		StubEventSource.instances.push(this);
-	}
-	addEventListener(type: string, cb: (e: { data?: string }) => void): void {
-		if (!this.handlers.has(type)) this.handlers.set(type, new Set());
-		this.handlers.get(type)!.add(cb);
-	}
-	close(): void {
-		this.closed = true;
-	}
-	emit(type: string, data?: string): void {
-		for (const cb of this.handlers.get(type) ?? []) cb({ data });
-	}
-}
+import { GlassWireEventSource } from './helpers/floor-hub-event-source';
+import { resetGlassWireForTests } from '$lib/services/floor/glass-wire.svelte';
 
 // happy-dom never decodes data: URLs — replace Image wholesale so onload
 // fires. The frame dimensions double as the viewport (dpr stays 1).
@@ -104,14 +85,16 @@ function viewportCalls(): { url: string; body: Record<string, unknown> }[] {
 
 beforeEach(() => {
 	pagePrefs.zoom = 1; // isolate the singleton from the previous test's zoom
-	StubEventSource.instances = [];
+	resetGlassWireForTests();
+	GlassWireEventSource.reset();
 	roInstances = [];
+	frameSeq = 1;
 	frameSize.w = 800;
 	frameSize.h = 400;
 	rafCbs = [];
 	vi.stubGlobal("Image", FrameImage as unknown as typeof Image);
 	vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
-	vi.stubGlobal("EventSource", StubEventSource as unknown as typeof EventSource);
+	vi.stubGlobal("EventSource", GlassWireEventSource as unknown as typeof EventSource);
 	vi.stubGlobal("ResizeObserver", StubResizeObserver as unknown as typeof ResizeObserver);
 	vi.stubGlobal(
 		"requestAnimationFrame",
@@ -137,6 +120,7 @@ beforeEach(() => {
 afterEach(() => {
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
+	resetGlassWireForTests();
 	document.body.innerHTML = '';
 });
 
@@ -177,18 +161,24 @@ async function settle(times = 4): Promise<void> {
 	flushSync();
 }
 
+/** The panel's ONE glass wire socket (ADR-0152 D2) — these tests never
+ *  re-attach, so the first instance is the live one. */
+const wire = (): GlassWireEventSource => GlassWireEventSource.live()[0];
+
 /** Fire a frame and await its draw; the panel must be live afterwards. */
-async function goLive(view: { target: HTMLElement }): Promise<StubEventSource> {
-	const source = StubEventSource.instances[0];
+async function goLive(view: { target: HTMLElement }): Promise<GlassWireEventSource> {
+	const source = wire();
 	const b64 = Buffer.from('fakejpeg').toString('base64');
-	source.emit('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
+	source.fire('frame', JSON.stringify({ seq: 1, jpeg: b64, metadata: {} }));
 	await settle();
 	expect(view.target.querySelector('[data-testid="browser-status"]')?.getAttribute('data-status')).toBe('live');
 	return source;
 }
 
-function fireFrame(source: StubEventSource, tag: string): void {
-	source.emit('frame', JSON.stringify({ jpeg: Buffer.from(tag).toString('base64'), metadata: {} }));
+let frameSeq = 1;
+function fireFrame(source: GlassWireEventSource, tag: string): void {
+	frameSeq += 1;
+	source.fire('frame', JSON.stringify({ seq: frameSeq, jpeg: Buffer.from(tag).toString('base64'), metadata: {} }));
 }
 
 /** Await past the settle window. */
@@ -339,7 +329,7 @@ describe('BrowserPanel — the zoom-honest measure (ADR-0041 D1/D2)', () => {
 		sizeWrap(view.target, 500, 1000, 410, 821);
 		frameSize.w = 410;
 		frameSize.h = 821;
-		const source = StubEventSource.instances[0];
+		const source = wire();
 		fireFrame(source, 'zoomed');
 		await settle();
 		const canvas = view.target.querySelector('canvas') as HTMLCanvasElement;

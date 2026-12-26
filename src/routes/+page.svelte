@@ -28,6 +28,7 @@
 	import PanelColumn from '$lib/components/panels/PanelColumn.svelte';
 	import PanelLoupe from '$lib/components/panels/PanelLoupe.svelte';
 	import FloorToast from '$lib/components/panels/FloorToast.svelte';
+	import FloorStarvedBanner from '$lib/components/panels/FloorStarvedBanner.svelte';
 	// W4 (ADR-0062 D6): the rail ships as the package's RailColumn.
 	import { RailColumn as StickyColumnContainer } from '@deepseek-insight/container-base';
 	import EmptyFloor from '$lib/components/panels/EmptyFloor.svelte';
@@ -552,6 +553,9 @@
 	     (bind:this → trayContainer down through AppSidebar into the
 	     sidebar-hosted ControlBar, 2026-10-22). -->
 	<div class="floor" bind:this={floorEl}>
+		<!-- ADR-0152 D3: the starvation banner, above the panel columns —
+		     renders ONLY while a live conversation poll starved. -->
+		<FloorStarvedBanner />
 		<!-- railWidth rides the zoom frame's geometry fingerprint: mounting,
 		     unmounting, or resizing the in-zoom rail re-measures the frame
 		     (OCI `leading ? railWidth : ''`). -->

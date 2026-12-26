@@ -1,3 +1,20 @@
+## 0.27.2
+
+Bumped from 0.27.1 — the hub is finished: every stream a tab opens is the hub's (git and file pulses included), glass frames ride ONE wire per tab instead of one socket per mirror, and a starving floor says so out loud instead of hanging on "Loading…".
+
+### Features
+- **One glass wire per tab (ADR-0152 D2, The Hub Left Half-Built)** — every glass mirror used to hold its own SSE to `/api/browser/[id]/stream`, so a tab with N glasses spent N of Chrome's six connections per site. New `src/lib/services/floor/glass-wire.svelte.ts` (refcount per glassId, ONE deferred re-open per set change, ONE 1 s→8 s reconnect ladder resuming from the newest seq seen, listener-bomb tolerance, EventSource-missing safety, globalThis pin) over the new route `src/routes/api/glass/stream/+server.ts` and `glass-wire.server.ts` (`openGlassSubscriptions`: refusal, fromSeq resume, active re-bind, the died announcement, reaper liveness). The attach logic lives in the service because SvelteKit rejects named exports from `+server.ts` (live-gate finding) — `218a4db4`, `9a93abcb`. Pinned by `tests/unit/glass-wire.test.ts`, `tests/unit/browser-controller-glass-session.test.ts`, `tests/unit/browser-header-proxy.test.ts`; `scripts/check-stream-sites.mjs` allowlists exactly the two wire modules (`tests/unit/check-stream-sites.test.ts`).
+- **The floor hub owns git and file pulses (ADR-0152 D1)** — `git-events` / `file-events` are hub channels (`stream-hub.server.ts`, `stream-hub.svelte.ts`); `WorkspaceFilePanel` and `WorkspaceExplorerPanel` subscribe through the hub and never connect on their own (`tests/unit/workspace-panels-pulse.test.ts`: a throwing `EventSource` global proves it; a generation ring after the baseline triggers the same refreshes the old per-panel listeners did) — `d22f0f0d`.
+- **Starvation speaks (ADR-0152 D3)** — a poll deadline in the conversation store sets `starved` (never `error`) at `pollStarveMs` and the next answering poll clears it (`tests/unit/polling-starve.test.ts`); a new `tab-beacon.svelte.ts` counts open DSI tabs over `BroadcastChannel` (15 s silence → back to 1, no channel → 1, `tests/unit/tab-beacon.test.ts`); `FloorStarvedBanner.svelte` renders the beacon's count in the catalogued `floorStarvedBanner` copy (en/zh/es/id, `tests/unit/floor-starved-banner.test.ts`) — `218a4db4`, `eedd01e6`.
+
+### Bug fixes
+- **The starved banner missed stores registered after it mounted** — it subscribed only to the live stores present at mount, so a panel opened later starved silently; it now tracks late registrations (ADR-0152 D3 live-gate finding) — `eedd01e6`.
+- **Glass-wire coverage: the per-file 80% gate was red on two files** — `api/glass/stream/+server.ts` (branches 50%) and `glass-wire.svelte.ts` (branches 72.3%, no dedicated suite). Five new suites, 56 tests: the route's closed-guard / enqueue-catch / request-abort / body-cancel arms and `data: <JSON>\n\n` framing (`tests/unit/glass-stream-route-arms.test.ts`); the client wire's frame validation and seq resume floor (`glass-wire-client-frame-arms.test.ts`), reconnect ladder and deferred refresh (`glass-wire-client-reconnect.test.ts`), subscribe/detach lifecycle, refcount and apiBase capture (`glass-wire-client-subscribe.test.ts`); `glass-wire.server.ts`'s remaining branches 80 → 96% (`glass-wire-server-branches.test.ts`). Gate: 0 files under 80%.
+
+### Docs & decisions
+- ADR-0152 The Hub Left Half-Built — RCA (The Floor That Starved Behind Its Own Streams), ADR D1–D4, spec folder, lane merged with DoD D1–D12 verified — `d22f0f0d`, `218a4db4`, `9a93abcb`, `eedd01e6`, `0a9b675e`, `f83be5c3`.
+- ADR-0151 marked Accepted with the planner's DoD verification and the executor-deviation amendments — `298d931b`.
+
 ## 0.27.1
 
 Bumped from 0.27.0 — the door the bootstrap builds: `dsi dsh --sync` now writes the browse and glass rows itself, and a percent-encoded file link opens like a raw one.

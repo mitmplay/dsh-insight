@@ -131,6 +131,7 @@
   "pendingAttachments": "待处理附件",
   "cannotAttachLocked": "输入已锁定，无法附加",
   "dropImagesToAttach": "拖放图片以附加 — 最多 {n}，每张 {bytes}",
+  "floorStarvedBanner": "正在等待连接——可能是服务器响应缓慢，也可能是连接队列已满。当前打开了 {n} 个 DSI 标签页：请关闭其他标签页，或重启 floor。",
   "ctxWindowTitle": "{used} / {limit} tokens — 窗口来自本地目录（覆盖：dsi-ctx-windows）",
   "ctxWindowUnknown": "上次模型请求消耗的上下文 token（窗口大小未知）",
   "imagesKeptHint": "附加的图片保留在输入框中 — 请移除它们，或在下方选择器中选择支持图片的模型。",

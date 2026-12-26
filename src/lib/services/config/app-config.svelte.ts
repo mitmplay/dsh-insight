@@ -40,6 +40,7 @@ import {
 	resolvePanelPresets,
 	type PanelPresets,
 	DEFAULT_POLL_IDLE_MS,
+	DEFAULT_POLL_STARVE_MS,
 	DEFAULT_POLL_RUNNING_MS,
 	DEFAULT_HEARTBEAT_TYPE,
 	DEFAULT_STATS_BAR_MODE,
@@ -84,6 +85,8 @@ export interface AppConfig {
 		pollRunningMs: number;
 		/** Delta-poll cadence while idle (BC-7). */
 		pollIdleMs: number;
+		/** A poll unanswered after this long sets `starved` (ADR-0152 D3). */
+		pollStarveMs: number;
 		/** Which stats-bar numbers to render ('full-ledger' | 'partial'). */
 		statsBar: StatsBarMode;
 		/** Fold tool/message runs behind a turn-process disclosure row (ADR-0010 D2). */
@@ -167,6 +170,7 @@ function freshDefault(): AppConfig {
 		conversation: {
 			pollRunningMs: DEFAULT_POLL_RUNNING_MS,
 			pollIdleMs: DEFAULT_POLL_IDLE_MS,
+			pollStarveMs: DEFAULT_POLL_STARVE_MS,
 			statsBar: DEFAULT_STATS_BAR_MODE,
 			collapsable: DEFAULT_CONVERSATION_COLLAPSABLE,
 			progressiveFold: DEFAULT_CONVERSATION_PROGRESSIVE_FOLD,
@@ -270,6 +274,12 @@ function applyConfig(body: Record<string, unknown>): void {
 		100,
 		60_000,
 		config.conversation.pollIdleMs
+	);
+	config.conversation.pollStarveMs = intWithin(
+		conversation.pollStarveMs,
+		1000,
+		120_000,
+		config.conversation.pollStarveMs
 	);
 	config.conversation.statsBar = resolveStatsBarMode(conversation.statsBar);
 	Object.assign(config.conversation, resolveConversationFlags(conversation));

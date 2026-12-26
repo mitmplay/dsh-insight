@@ -11,6 +11,8 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WorkspaceExplorerPanel from '$lib/components/workspace-explorer/WorkspaceExplorerPanel.svelte';
+import { resetFloorStreamHubForTests } from '$lib/services/floor/stream-hub.svelte';
+import { HubEventSource } from '../../helpers/floor-hub-event-source';
 
 const fetchMock = vi.fn<typeof fetch>();
 const allCalls: string[] = [];
@@ -35,25 +37,6 @@ function json(reply: unknown, status = 200): Response {
 	return new Response(JSON.stringify(reply), { status });
 }
 
-/** Minimal EventSource double: records listeners, never connects. */
-class FakeEventSource {
-	static last: FakeEventSource | null = null;
-	url: string;
-	listeners = new Map<string, ((event: MessageEvent) => void)[]>();
-	constructor(url: string) {
-		this.url = url;
-		FakeEventSource.last = this;
-	}
-	addEventListener(type: string, fn: (event: MessageEvent) => void): void {
-		const list = this.listeners.get(type) ?? [];
-		list.push(fn);
-		this.listeners.set(type, list);
-	}
-	close(): void {}
-	emit(type: string, data: string): void {
-		for (const fn of this.listeners.get(type) ?? []) fn({ data } as MessageEvent);
-	}
-}
 
 interface MountOverrides {
 	[prop: string]: unknown;
@@ -132,8 +115,10 @@ beforeEach(() => {
 
 afterEach(() => {
 	fetchMock.mockReset();
-	vi.unstubAllGlobals();
 	vi.useRealTimers();
+	resetFloorStreamHubForTests();
+	HubEventSource.reset();
+	vi.unstubAllGlobals();
 });
 
 // ── Settings Tree ADR D2: a home explorer rides /api/settings-home/tree,
@@ -295,36 +280,37 @@ describe('WorkspaceExplorerPanel edges — split drag owner', () => {
 	});
 });
 
-// ── The EventSource pulse: baseline ring, generation ring, heartbeat
+// ── The hub git-pulse (ADR-0152 D1): baseline ring, generation ring, heartbeat
 
-describe('WorkspaceExplorerPanel edges — git pulse (EventSource)', () => {
+describe('WorkspaceExplorerPanel edges — git pulse (floor hub wire)', () => {
 	function openGate(view: ReturnType<typeof mountPanel>): void {
 		// gate answers OPEN on the second probe (root first) — the panel
 		// effect probes root + expanded; a single-level desk is enough.
 	}
 	it('a generation ring invalidates the git caches; a same-generation ring is a no-op', async () => {
-		vi.stubGlobal('EventSource', FakeEventSource as never);
+		vi.stubGlobal('EventSource', HubEventSource as unknown as typeof EventSource);
 		gitMapReply = { ok: true, enabled: true, rootIsRepo: true, repos: { '.': true } };
 		fetchMock.mockResolvedValue(json(listing([])));
 		const view = mountPanel({ changesRepos: ['.'] });
 		await settle();
-		const source = FakeEventSource.last;
-		expect(source).not.toBeNull();
+		// ADR-0152 D1: ONE hub wire, selected by its git-pulse sub (never by index)
+		const source = HubEventSource.forChannel('git-pulse');
+		expect(source.url.startsWith('/api/floor/stream?subs=')).toBe(true);
 		const gitCalls = (): number => allCalls.filter((u) => u.includes('git-map')).length;
 		const probesAtStart = gitCalls();
-		source!.emit('generation', 'g1'); // baseline — no re-probe
+		source.emit('generation', '1'); // baseline — no re-probe
 		await settle();
-		source!.emit('generation', 'g1'); // same generation — no re-probe
+		source.emit('generation', '1'); // same generation — no re-probe
 		await settle();
 		expect(gitCalls()).toBe(probesAtStart);
-		source!.emit('generation', 'g2'); // new generation → invalidate + re-probe
+		source.emit('generation', '2'); // new generation → invalidate + re-probe
 		await settle();
 		expect(gitCalls()).toBeGreaterThan(probesAtStart);
 		view.cleanup();
 	});
 
 	it('the visible-tab heartbeat re-probes on interval; a hidden tab skips', async () => {
-		vi.stubGlobal('EventSource', FakeEventSource as never);
+		vi.stubGlobal('EventSource', HubEventSource as unknown as typeof EventSource);
 		gitMapReply = { ok: true, enabled: true, rootIsRepo: true, repos: { '.': true } };
 		fetchMock.mockResolvedValue(json(listing([])));
 		const view = mountPanel({ changesRepos: ['.'] });

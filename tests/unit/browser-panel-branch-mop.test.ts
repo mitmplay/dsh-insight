@@ -13,30 +13,9 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import BrowserPanel from '$lib/components/browser/BrowserPanel.svelte';
+import { GlassWireEventSource } from './helpers/floor-hub-event-source';
+import { resetGlassWireForTests } from '$lib/services/floor/glass-wire.svelte';
 import BrowserTab from '$lib/components/browser/BrowserTab.svelte';
-
-class StubEventSource {
-	static instances: StubEventSource[] = [];
-	url: string;
-	closed = false;
-	readyState = 1;
-	handlers = new Map<string, Set<(e: { data?: string }) => void>>();
-	onerror: (() => void) | null = null;
-	constructor(url: string) {
-		this.url = url;
-		StubEventSource.instances.push(this);
-	}
-	addEventListener(type: string, cb: (e: { data?: string }) => void): void {
-		if (!this.handlers.has(type)) this.handlers.set(type, new Set());
-		this.handlers.get(type)!.add(cb);
-	}
-	close(): void {
-		this.closed = true;
-	}
-	emit(type: string, data?: string): void {
-		for (const cb of this.handlers.get(type) ?? []) cb({ data });
-	}
-}
 
 const FrameImage = class {
 	static made = 0;
@@ -129,7 +108,7 @@ const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>): Promise<Respo
 });
 
 beforeEach(() => {
-	StubEventSource.instances = [];
+	GlassWireEventSource.instances = [];
 	FrameImage.made = 0;
 	calls.length = 0;
 	env.tabsStatus = 200;
@@ -155,7 +134,7 @@ beforeEach(() => {
 	env.navigateAnswer = { currentIndex: 0, entryCount: 1 };
 	vi.stubGlobal('Image', FrameImage as unknown as typeof Image);
 	vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch);
-	vi.stubGlobal('EventSource', StubEventSource as unknown as typeof EventSource);
+	vi.stubGlobal('EventSource', GlassWireEventSource as unknown as typeof EventSource);
 	vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
 		drawImage: vi.fn(),
 		fillRect: vi.fn(),
@@ -172,6 +151,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	resetGlassWireForTests(); // ADR-0152 D2: the wire pins its state on globalThis
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
@@ -210,7 +190,7 @@ function mountPanel(props: Record<string, unknown> = {}) {
 async function mountLive(props: Record<string, unknown> = {}) {
 	const h = mountPanel(props);
 	stubRect(glass());
-	StubEventSource.instances[0].emit('frame', JSON.stringify({ jpeg: 'aGk=', metadata: {} }));
+	GlassWireEventSource.instances[0].fire('frame', JSON.stringify({ jpeg: 'aGk=', metadata: {} }));
 	await tick();
 	await tick();
 	flushSync();
@@ -360,9 +340,9 @@ describe('BrowserPanel — activateTab arms', () => {
 	it('activate 500 (not ok, not 409) returns early — no repaint, no SSE re-attach', async () => {
 		env.activateStatus = 500;
 		const { un } = await mountLive();
-		const before = StubEventSource.instances.length;
+		const before = GlassWireEventSource.instances.length;
 		(document.querySelectorAll('[data-testid="browser-tab"]')[1] as HTMLButtonElement).click();
-		expect(StubEventSource.instances.length).toBe(before);
+		expect(GlassWireEventSource.instances.length).toBe(before);
 		un();
 	});
 
@@ -416,7 +396,8 @@ describe('BrowserPanel — context menu action fan-out', () => {
 		await tick();
 		const post = calls.find((c) => c.url.includes('/opentab'));
 		expect((post?.body as { url: string }).url).toBe('https://link.example');
-		expect(StubEventSource.instances.at(-1)?.url).toContain('fromSeq=42');
+		// ADR-0152 D2: the resume seq rides the wire's sub payload, not a per-id URL
+		expect(GlassWireEventSource.instances.at(-1)?.subs()).toEqual([{ glassId: SESSION_ID, fromSeq: 42 }]);
 		un();
 	});
 
@@ -532,7 +513,7 @@ describe('BrowserPanel — proxy verb arms via the header', () => {
 		(h.target.querySelector('[data-testid="browser-reload"]') as HTMLButtonElement).click();
 		await tick();
 		expect(h.onclosed).toHaveBeenCalled();
-		expect(StubEventSource.instances[0].closed).toBe(true);
+		expect(GlassWireEventSource.instances[0].closed).toBe(1);
 		h.un();
 	});
 
@@ -645,10 +626,10 @@ describe('BrowserPanel — lifecycle + provenance arms', () => {
 
 	it('unmount closes the EventSource (onDestroy detach arm)', async () => {
 		const { un } = await mountLive();
-		const es = StubEventSource.instances[0];
-		expect(es.closed).toBe(false);
+		const es = GlassWireEventSource.instances[0];
+		expect(es.closed).toBe(0);
 		un();
-		expect(es.closed).toBe(true);
+		expect(es.closed).toBe(1);
 	});
 });
 
@@ -670,7 +651,7 @@ describe('BrowserPanel — tab close arms', () => {
 		expect(
 			calls.some((c) => c.url.includes('/closetab') && (c.body as { targetId: string }).targetId === T2)
 		).toBe(true);
-		expect(StubEventSource.instances.at(-1)?.url).toContain('fromSeq=0'); // resync from the top
+		expect(GlassWireEventSource.instances.at(-1)?.subs()).toEqual([{ glassId: SESSION_ID, fromSeq: 0 }]); // resync from the top
 		un();
 	});
 

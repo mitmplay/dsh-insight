@@ -11,33 +11,8 @@ import { mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import BrowserPanel from '$lib/components/browser/BrowserPanel.svelte';
-
-class StubEventSource {
-	static instances: StubEventSource[] = [];
-	url: string;
-	closed = false;
-	readyState = 1;
-	handlers = new Map<string, Set<(e: { data?: string }) => void>>();
-	onerror: (() => void) | null = null;
-	constructor(url: string) {
-		this.url = url;
-		StubEventSource.instances.push(this);
-	}
-	addEventListener(type: string, cb: (e: { data?: string }) => void): void {
-		if (!this.handlers.has(type)) this.handlers.set(type, new Set());
-		this.handlers.get(type)!.add(cb);
-	}
-	close(): void {
-		this.closed = true;
-	}
-	emit(type: string, data?: string): void {
-		for (const cb of this.handlers.get(type) ?? []) cb({ data });
-	}
-	fireError(readyState = 2): void {
-		this.readyState = readyState;
-		this.onerror?.();
-	}
-}
+import { GlassWireEventSource } from './helpers/floor-hub-event-source';
+import { resetGlassWireForTests } from '$lib/services/floor/glass-wire.svelte';
 
 const frameSize = { w: 800, h: 400 };
 const FrameImage = class {
@@ -121,7 +96,7 @@ const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>): Promise<Respo
 
 let rafCbs: Array<() => void>;
 beforeEach(() => {
-	StubEventSource.instances = [];
+	GlassWireEventSource.instances = [];
 	env.navigate = null;
 	env.navigateCalls = [];
 	env.navigateThrow = false;
@@ -136,7 +111,7 @@ beforeEach(() => {
 	vi.stubGlobal('Image', FrameImage as unknown as typeof Image);
 	vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch);
 	fetchMock.mockClear();
-	vi.stubGlobal('EventSource', StubEventSource as unknown as typeof EventSource);
+	vi.stubGlobal('EventSource', GlassWireEventSource as unknown as typeof EventSource);
 	vi.stubGlobal(
 		'requestAnimationFrame',
 		vi.fn((cb: () => void) => {
@@ -148,6 +123,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	resetGlassWireForTests(); // ADR-0152 D2: the wire pins its state on globalThis
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 	document.body.innerHTML = '';
@@ -178,10 +154,10 @@ function statusOf(target: HTMLElement): string {
 	return target.querySelector('[data-testid="browser-status"]')?.getAttribute('data-status') ?? '';
 }
 
-async function goLive(view: { target: HTMLElement }): Promise<StubEventSource> {
-	const source = StubEventSource.instances[0];
+async function goLive(view: { target: HTMLElement }): Promise<GlassWireEventSource> {
+	const source = GlassWireEventSource.instances[0];
 	const b64 = Buffer.from('fakejpeg').toString('base64');
-	source.emit('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
+	source.fire('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
 	await settle();
 	expect(statusOf(view.target)).toBe('live');
 	return source;
@@ -244,7 +220,7 @@ describe('BrowserPanel — proxy verbs (ADR-0031, slice E)', () => {
 		submitAddress(view.target, 'https://dead.test/');
 		await settle();
 		expect(statusOf(view.target)).toBe('closed');
-		expect(StubEventSource.instances[0].closed).toBe(true);
+		expect(GlassWireEventSource.instances[0].closed).toBe(1);
 		view.un();
 	});
 
@@ -381,7 +357,7 @@ describe('BrowserPanel — viewport-follow sync (ADR-0031 amendment 2, slice E)'
 		// second frame, 1px drift → inside the ±2 tolerance, no new POST
 		sizeGlass(view, 321, 241);
 		const b64 = Buffer.from('again').toString('base64');
-		StubEventSource.instances[0].emit('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
+		GlassWireEventSource.instances[0].fire('frame', JSON.stringify({ jpeg: b64, metadata: {} }));
 		await new Promise((r) => setTimeout(r, 350));
 		flushSync();
 		expect(env.viewportBodies).toEqual([{ width: 320, height: 240 }]);
@@ -394,7 +370,7 @@ describe('BrowserPanel — viewport-follow sync (ADR-0031 amendment 2, slice E)'
 		sizeGlass(view, 320, 240);
 		const source = await goLive(view);
 		const b64 = Buffer.from('burst').toString('base64');
-		source.emit('frame', JSON.stringify({ jpeg: b64, metadata: {} })); // clearTimeout + re-arm
+		source.fire('frame', JSON.stringify({ jpeg: b64, metadata: {} })); // clearTimeout + re-arm
 		await new Promise((r) => setTimeout(r, 350));
 		flushSync();
 		expect(env.viewportBodies).toEqual([{ width: 320, height: 240 }]); // exactly one
@@ -410,8 +386,8 @@ describe('BrowserPanel — late SSE error after close (slice E)', () => {
 		(view.target.querySelector('[data-testid="browse-close"]') as HTMLButtonElement).click();
 		await settle();
 		view.un(); // the fold removes the panel - the unmount detaches the stream
-		expect(StubEventSource.instances[0].closed).toBe(true);
-		StubEventSource.instances[0].fireError(); // late disconnect on the detached stream
+		expect(GlassWireEventSource.instances[0].closed).toBe(1);
+		GlassWireEventSource.instances[0].fireError(); // late disconnect on the detached stream
 		flushSync();
 		// no throw, no state write - the component is gone
 	});

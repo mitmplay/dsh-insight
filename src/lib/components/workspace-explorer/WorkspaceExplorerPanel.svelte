@@ -27,6 +27,7 @@
 	 */
 	import { onDestroy } from 'svelte';
 	import { clampTreePct, PANEL_WORKSPACE_EXPLORER_WIDTH, TREE_PCT_DEFAULT } from '$lib/utils/panel-prefs';
+	import { subscribeFloorChannel, type FloorPulseFrame } from '$lib/services/floor/stream-hub.svelte';
 	import WorkspaceExplorer from './WorkspaceExplorer.svelte';
 	import WorkspaceFilePanel from '../workspace-file/WorkspaceFilePanel.svelte';
 	import SettingsHomeFile from '../panels/SettingsHomeFile.svelte';
@@ -441,11 +442,11 @@
 	 * generation baseline, which is safe by construction).
 	 */
 	let pulseKey: string | null = null; // PLAIN — never an effect dependency
-	let pulseSource: EventSource | null = null;
-	/** Sticky refusal (Always Tabs D2 give-up): a gated git-events answer is
-	 *  a FATAL EventSource error — remember it so the pulse effect never
-	 *  re-opens a doomed stream until the caches are invalidated. Cleared by
-	 *  invalidateGit()/refresh() (one honest re-ask per refresh). */
+	let pulseOff: (() => void) | null = null; // the hub subscription's unsubscribe
+	/** Sticky refusal (Always Tabs D2 give-up): a closed gate answers the
+	 *  hub's git-pulse with { enabled:false } — remember it so the pulse effect
+	 *  never re-opens a doomed subscription until the caches are invalidated.
+	 *  Cleared by invalidateGit()/refresh() (one honest re-ask per refresh). */
 	let pulseRefused = $state(false);
 	/** Reactive liveness of the stream — the heartbeat runs ONLY while a
 	 *  stream is alive (Always Tabs D2: no stream, no standing cost). */
@@ -455,59 +456,50 @@
 	 *  ring — the panel's rows were fetched fresh at connect, and treating
 	 *  it as a ring caused the invalidate→re-probe→reopen storm (fixed
 	 *  2026-09-13, headed-verified). */
-	let pulseLastGen: string | null = null;
+	let pulseLastGen: number | null = null;
 
-	function closePulse(): void {
-		pulseSource?.close();
-		pulseSource = null;
-		pulseKey = null;
-		pulseLastGen = null;
-		pulseAlive = false;
-	}
+		function closePulse(): void {
+			pulseOff?.();
+			pulseOff = null;
+			pulseKey = null;
+			pulseLastGen = null;
+			pulseAlive = false;
+		}
 
-	function openPulse(key: string): void {
-		// Non-browser env safety (mirrors WorkspaceFilePanel): unit tests
-		// mount the panel in environments without EventSource — the stream
-		// is a live-freshness channel, not a render dependency.
-		if (typeof EventSource === 'undefined') return;
-		closePulse();
-		const params =
-			'sessionId=' + encodeURIComponent(sessionId ?? '') +
-			'&root=' + encodeURIComponent(root) +
-			changesRepos.map((rel) => '&repo=' + encodeURIComponent(abs(rel))).join('');
-		const source = new EventSource('/api/workspace/git-events?' + params);
-		pulseSource = source;
-		pulseKey = key;
-		pulseAlive = true;
-		source.addEventListener('generation', (event) => {
-			const generation = (event as MessageEvent).data as string;
-			if (pulseLastGen === null) {
-				pulseLastGen = generation; // connect baseline — rows are already fresh
-				return;
-			}
-			if (generation === pulseLastGen) return;
-			pulseLastGen = generation;
-			invalidateGit();
-		});
-		source.addEventListener('enabled', closePulse);
-		// An error is NOT always fatal: while the browser is auto-reconnecting
-		// (readyState CONNECTING) the stream must survive — a dev-server SSR
-		// reload or a network blip drops the TCP side, and closing here meant
-		// rings during the outage were never heard (stale rows, fixed
-		// 2026-09-13). Only a truly CLOSED source tears the wiring down. The
-		// reconnect itself is safe by construction: its first event carries
-		// the current generation, and a bump during the outage differs from
-		// pulseLastGen — which invalidates exactly once.
-		source.onerror = () => {
-			if (source.readyState === 2) {
-				// A gated git-events answer is plain JSON, never a stream — this
-				// fatal close IS the refusal (Always Tabs D2). Sticky: no retry
-				// loop against the standing watcher cost on a gateless desk.
+		function openPulse(key: string): void {
+			// Non-browser env safety (mirrors WorkspaceFilePanel): unit tests
+			// mount the panel in environments without EventSource — the stream
+			// is a live-freshness channel, not a render dependency.
+			if (typeof EventSource === 'undefined') return;
+			closePulse();
+			// ADR-0152 D1: the pulse rides the floor hub (ONE wire per tab) —
+			// no private EventSource. Payload { sessionId, root, repos }; the
+			// server's first frame is the gate answer, then the baseline.
+			const repos = changesRepos.map((rel) => abs(rel));
+			const unsubscribe = subscribeFloorChannel<FloorPulseFrame>('git-pulse', { sessionId: sessionId ?? '', root, repos }, (frame) => {
+				if (frame.enabled === false) {
+				// The gate is closed (at connect or mid-stream) — the route's
+				// gated JSON answer, now the first frame. Sticky: no retry
+				// against a gateless desk; invalidateGit()/refresh re-asks the
+				// pulse once (Always Tabs D2). Connection errors are no longer
+				// the panel's to see — the hub's ladder owns reconnects.
 				pulseRefused = true;
-				closePulse(); // EventSource.CLOSED
-			}
-		};
-	}
+					closePulse();
+					return;
+				}
+				if (typeof frame.generation !== 'number') return;
+				if (pulseLastGen === null) {
+					pulseLastGen = frame.generation; // connect baseline — rows are already fresh
+					return;
+				}
+				if (frame.generation === pulseLastGen) return;
+				pulseLastGen = frame.generation;
+				invalidateGit();
+			});
+			pulseOff = unsubscribe;
+			pulseKey = key;
+			pulseAlive = true;
+		}
 
 	// Reacts ONLY to gate/repos changes; the pulse bookkeeping above is
 	// untracked, so an invalidation triggered by a ring cannot re-open the
@@ -522,7 +514,7 @@
 		if (pulseRefused) return; // sticky: one doomed attempt per refresh, never a loop
 		if (changesRepos.length === 0) return; // probe in flight — stream stays
 		const key = changesRepos.join('\u0000');
-		if (pulseKey === key && pulseSource !== null) return;
+			if (pulseKey === key && pulseOff !== null) return;
 		openPulse(key);
 	});
 
@@ -543,76 +535,69 @@
 
 	onDestroy(closePulse);
 
-	// ── File Pulse (The Silent Root D2/D3/D4/D5, 2026-11-12) ────────────
-	// ONE EventSource on /api/workspace/file-events for the panel's LIFETIME,
-	// opened at mount and INDEPENDENT of the git gate (D3) — the shallow
-	// workspace-root watcher is a different stream from the git pulse, and
-	// a gateless desk still gets root-level freshness. Hygiene mirrors the
-	// pulse above: baseline-first ring handling (the connect baseline is
-	// recorded, never acted on), onerror closes only on readyState CLOSED
-	// with a sticky refusal (a JSON refusal is a fatal error — no retry
-	// loop; the panel degrades to today's manual world), onDestroy closes.
-	// A ring is a ROOT-ONLY invalidation: a preserving background fetchLevel
-	// (Reconciling Root 1.1 — it diffs on arrival, it never erases) — expanded
-	// levels survive (D2/G3).
-	let filePulseSource: EventSource | null = null; // PLAIN — no effect deps
-	let filePulseLastGen: string | null = null;
-	let filePulseAlive = $state(false);
-	/** Sticky refusal: the file-events route answers a bad root with plain
-	 *  JSON (never a stream), so the EventSource errors fatally. Remember
-	 *  it — one doomed attempt per mount, never a loop (D3's manual world). */
-	let filePulseRefused = $state(false);
-	/** Focus-refresh floor (D4): a focus/pointerdown/visible event refetches
-	 *  the root level only when the last root fetch is older than this. No
-	 *  standing interval — the events ARE the trigger. */
-	const FILE_FRESH_FLOOR_MS = 2000;
-	// Seeded to NOW so a focus event racing the mount fetch (its stamp lands
-	// in fetchLevel's finally) cannot read epoch-zero as infinitely stale.
-	let lastRootFetchTs = Date.now();
+		// ── File Pulse (The Silent Root D2/D3/D4/D5, 2026-11-12; ADR-0152 D1) ──
+		// The root-freshness ring SUBSCRIBES to the floor hub's file-pulse
+		// channel for the panel's LIFETIME, opened at mount and INDEPENDENT
+		// of the git gate (D3) — no private EventSource. Hygiene mirrors the
+		// pulse above: baseline-first ring handling (the connect baseline is
+		// recorded, never acted on); the server's refusal for a bad root is
+		// its FIRST frame { enabled:false } — sticky (one doomed attempt per
+		// mount, never a loop; the panel degrades to today's manual world);
+		// onDestroy unsubscribes.
+		// A ring is a ROOT-ONLY invalidation: a preserving background fetchLevel
+		// (Reconciling Root 1.1 — it diffs on arrival, it never erases) — expanded
+		// levels survive (D2/G3).
+		let filePulseOff: (() => void) | null = null; // PLAIN — no effect deps
+		let filePulseLastGen: number | null = null;
+		let filePulseAlive = $state(false);
+		/** Sticky refusal: a bad root answers { enabled:false } as the first
+		 *  frame. Remember it — one doomed attempt per mount, never a loop
+		 *  (D3's manual world). */
+		let filePulseRefused = $state(false);
+		/** Focus-refresh floor (D4): a focus/pointerdown/visible event refetches
+		 *  the root level only when the last root fetch is older than this. No
+		 *  standing interval — the events ARE the trigger. */
+		const FILE_FRESH_FLOOR_MS = 2000;
+		// Seeded to NOW so a focus event racing the mount fetch (its stamp lands
+		// in fetchLevel's finally) cannot read epoch-zero as infinitely stale.
+		let lastRootFetchTs = Date.now();
 
-	function closeFilePulse(): void {
-		filePulseSource?.close();
-		filePulseSource = null;
-		filePulseLastGen = null;
-		filePulseAlive = false;
-	}
+		function closeFilePulse(): void {
+			filePulseOff?.();
+			filePulseOff = null;
+			filePulseLastGen = null;
+			filePulseAlive = false;
+		}
 
-	function openFilePulse(): void {
-		// Non-browser safety (mirrors openPulse): unit environments without
-		// EventSource mount the panel fine — the stream is not a render dep.
-		if (typeof EventSource === 'undefined') return;
-		if (filePulseRefused) return;
-		closeFilePulse();
-		const source = new EventSource(
-			'/api/workspace/file-events?sessionId=' +
-				encodeURIComponent(sessionId ?? '') +
-				'&root=' +
-				encodeURIComponent(root)
-		);
-		filePulseSource = source;
-		filePulseAlive = true;
-		source.addEventListener('generation', (event) => {
-			const generation = (event as MessageEvent).data as string;
-			if (filePulseLastGen === null) {
-				filePulseLastGen = generation; // connect baseline — root is already fresh
-				return;
-			}
-			if (generation === filePulseLastGen) return;
-			filePulseLastGen = generation;
-			// ROOT ONLY — expanded levels survive the ring (D2/G3). A ring is
-			// an INVALIDATION trigger, never an erasure (Reconciling Root 1.1):
-			// the preserving fetch diffs on arrival instead of deleting.
-			void fetchLevel('');
-		});
-		source.onerror = () => {
-			if (source.readyState === 2) {
-				// Plain-JSON refusal arrives as a fatal EventSource error — this
-				// close IS the refusal; sticky, no retry loop.
-				filePulseRefused = true;
-				closeFilePulse(); // EventSource.CLOSED
-			}
-		};
-	}
+		function openFilePulse(): void {
+			// Non-browser safety (mirrors openPulse): unit environments without
+			// EventSource mount the panel fine — the stream is not a render dep.
+			if (typeof EventSource === 'undefined') return;
+			if (filePulseRefused) return;
+			closeFilePulse();
+			const unsubscribe = subscribeFloorChannel<FloorPulseFrame>('file-pulse', { root }, (frame) => {
+				if (frame.enabled === false) {
+					// The route's plain-JSON refusal, now the first frame — sticky,
+					// no retry loop (the manual world).
+					filePulseRefused = true;
+					closeFilePulse();
+					return;
+				}
+				if (typeof frame.generation !== 'number') return;
+				if (filePulseLastGen === null) {
+					filePulseLastGen = frame.generation; // connect baseline — root is already fresh
+					return;
+				}
+				if (frame.generation === filePulseLastGen) return;
+				filePulseLastGen = frame.generation;
+				// ROOT ONLY — expanded levels survive the ring (D2/G3). A ring is
+				// an INVALIDATION trigger, never an erasure (Reconciling Root 1.1):
+				// the preserving fetch diffs on arrival instead of deleting.
+				void fetchLevel('');
+			});
+			filePulseOff = unsubscribe;
+			filePulseAlive = true;
+		}
 
 	/** Focus/visibility freshness (D4): background-refetch the ROOT level
 	 *  when stale — it keeps the rendered rows and diffs on arrival
