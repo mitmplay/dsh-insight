@@ -588,6 +588,9 @@
   "pair_errorTitle": "Pairing could not complete",
   "pair_errorDesc": "The bot stopped pairing before linking finished.",
   "pair_repairCommandLabel": "Re-pair command",
+  "pair_retryButton": "New QR",
+  "pair_retryInFlight": "Requesting a fresh QR…",
+  "pair_retryFailed": "Re-pair failed",
   "pair_loadError": "Could not reach the DSI pairing API. Retrying automatically…",
   "pair_statusPolling": "Live polling every 1.5s"
 }

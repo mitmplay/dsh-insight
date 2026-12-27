@@ -1,12 +1,14 @@
 ## 0.27.3
 
-Bumped from 0.27.2 — a WhatsApp bot is silent to strangers by default: no `Not authorized.`, no `/id` answer, one log line naming the sender; `strangers: notAuthorized` brings the reply back per bot (ADR-0153, The Silent Stranger). The behavior ships in the two sub-packages; the root itself changes only its `bots.whatsapp` pin.
+Bumped from 0.27.2 — a WhatsApp bot is silent to strangers by default: no `Not authorized.`, no `/id` answer, one log line naming the sender; `strangers: notAuthorized` brings the reply back per bot (ADR-0153, The Silent Stranger). The behavior ships in the two sub-packages. The root also carries the /pair page's one-click Re-pair (The Refresh That Re-Pairs) and the `bots.whatsapp` pin.
 
 ### Features
 - **The Silent Stranger on WhatsApp (ADR-0153 D1–D6)** — `packages/whatsapp-bot/src/index.ts`: a private sender not on `allowJids` gets nothing on every `privateMessage` mode, `/id` included, and one log line `[whatsapp-bot] private message ignored — sender not allowed (chat <chatId>, sender <sender>, phone <alt or unknown>)` (`privateRefusalLine`); `strangers: notAuthorized` on the bot entry restores the reply; a listed sender's `/id` still answers on every bot, `disabled` ones included; the boot line names an unrecognized value. Pinned by `packages/whatsapp-bot/tests/router.test.ts`, `settings.test.ts`, `boot.test.ts` — `d17bd75e`, `fc82cf92`. README step 4 (first pairing) now reads the sender id from that log line.
+- **Re-pair from the /pair page (The Refresh That Re-Pairs, D1–D5)** — on an expired or error card Refresh becomes Re-pair: one call to the new `POST /api/dsh/whatsapp/pair/retry` (`src/routes/api/dsh/whatsapp/pair/retry/+server.ts`), guarded by same-origin + bot/slot validation (`src/lib/server/bots/pair-retry-guard.ts`), which runs the Face machine's own `dsi-whatsapp pair` through `runBotFloorCli` — no new spawn path or credentials. The card shows retry-in-flight, surfaces the CLI's refusal line, and falls back to the idle card after eviction; the QR card's Refresh stays read-only. Copy in en/zh/id/es (`pair_retryButton`, `pair_retryInFlight`, `pair_retryFailed`). Pinned by `tests/unit/routes/api-whatsapp-pair-retry.test.ts`, `tests/unit/server/bots/pair-retry-guard.test.ts`, `tests/unit/routes/pair-page-states.test.ts` — `d89db079`, `632eaf47`, `39bd67c1`, `25b01e2c`, merge `6aa80677`.
 
 ### Docs & decisions
 - ADR-0153 The Silent Stranger (amends ADR-0098 D3), spec folder `dev/specs/2026-12/2026-12-27 - The Silent Stranger`, KB `dev/kb/whatsapp/whatsapp-bridge.md`, the dsi-whatsapp skill (three copies byte-identical) — `fc82cf92`, `538beec7`.
+- The Refresh That Re-Pairs — ADR (D1–D5), spec folder `dev/specs/2026-12/2026-12-27 - Pair Page Re-Pair Refresh`, lane merged with the planner's DoD verified (live gate on port 5201) — `b76d83ef`, `6aa80677`.
 - AGENTS.md: questions to the operator are options with a recommendation — `538beec7`.
 
 ### Sub-packages

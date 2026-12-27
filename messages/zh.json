@@ -588,6 +588,9 @@
   "pair_errorTitle": "配对未能完成",
   "pair_errorDesc": "机器人在完成关联前停止了配对。",
   "pair_repairCommandLabel": "重新配对命令",
+  "pair_retryButton": "新二维码",
+  "pair_retryInFlight": "正在请求新的二维码…",
+  "pair_retryFailed": "重新配对失败",
   "pair_loadError": "无法访问 DSI 配对 API，正在自动重试…",
   "pair_statusPolling": "每 1.5 秒实时轮询"
 }

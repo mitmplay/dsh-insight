@@ -588,6 +588,9 @@
   "pair_errorTitle": "No se pudo completar la vinculación",
   "pair_errorDesc": "El bot detuvo la vinculación antes de finalizar.",
   "pair_repairCommandLabel": "Comando para volver a vincular",
+  "pair_retryButton": "Nuevo QR",
+  "pair_retryInFlight": "Solicitando un nuevo QR…",
+  "pair_retryFailed": "Vinculación de nuevo falló",
   "pair_loadError": "No se pudo contactar la API de vinculación de DSI. Reintentando automáticamente…",
   "pair_statusPolling": "Comprobando en vivo cada 1.5s"
 }

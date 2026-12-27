@@ -588,6 +588,9 @@
   "pair_errorTitle": "Penautan tidak dapat diselesaikan",
   "pair_errorDesc": "Bot berhenti menautkan sebelum koneksi selesai.",
   "pair_repairCommandLabel": "Perintah tautkan ulang",
+  "pair_retryButton": "QR Baru",
+  "pair_retryInFlight": "Meminta QR baru…",
+  "pair_retryFailed": "Penautan ulang gagal",
   "pair_loadError": "Tidak dapat menjangkau API penautan DSI. Mencoba ulang otomatis…",
   "pair_statusPolling": "Memeriksa langsung tiap 1,5 dtk"
 }

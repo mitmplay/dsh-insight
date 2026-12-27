@@ -14,6 +14,7 @@ import PairPage from '../../../src/routes/pair/+page.svelte';
 import { reactiveTestPage } from '../../stubs/app-state-shared.svelte';
 
 const INITIAL_PAGE_URL = new URL(reactiveTestPage.url.toString());
+const POLL_MS = 1_500;
 const POLLING_FOOTER_TEXT = 'Live polling every 1.5s';
 const LOAD_ERROR_TEXT = 'Could not reach the DSI pairing API. Retrying automatically…';
 
@@ -49,7 +50,7 @@ function makeJsonResponse(
 }
 
 async function flushAsync(): Promise<void> {
-	for (let i = 0; i < 8; i++) {
+	for (let i = 0; i < 40; i++) {
 		await Promise.resolve();
 	}
 	flushSync();
@@ -497,3 +498,113 @@ describe('/pair — error handling, refresh recovery, and header chrome', () => 
 		expect(backLink?.textContent).toContain('Open DSI workspace');
 	});
 });
+
+describe('/pair — retry (New QR) behavior', () => {
+	const expiredRecord = makeSnapshot({
+		bot: 'whatsapp-2',
+		slot: 2,
+		state: 'expired',
+		qr: null,
+		modules: null,
+		reason: 'QR scan timed out after 60 seconds'
+	});
+	const qrRecord = makeSnapshot({ bot: 'whatsapp-2', slot: 2, state: 'qr', version: 2 });
+
+	function retryResponse(body: Record<string, unknown>, status = 200): Response {
+		return new Response(JSON.stringify(body), {
+			status,
+			headers: { 'content-type': 'application/json' }
+		});
+	}
+
+	it('expired-card New QR fires POST retry with { bot, slot } then fetches the fresh snapshot', async () => {
+		let calls = 0;
+		const { target, fetchMock } = await mountPairPage('http://dsi/pair?bot=whatsapp-2', async (_input, init) => {
+			if (init?.method === 'POST') {
+				return retryResponse({ ok: true, output: 'pairing' });
+			}
+			calls += 1;
+			// mount fires the fetch twice (afterNavigate + onMount); keep expired until the retry's refresh
+			return makeJsonResponse({ ok: true, record: calls >= 3 ? qrRecord : expiredRecord });
+		});
+
+		const btn = target.querySelector<HTMLButtonElement>("[data-testid='pair-retry-btn']");
+		expect(btn).not.toBeNull();
+		btn!.click();
+		await flushAsync();
+
+		const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST');
+		expect(post?.[0]).toBe('/api/dsh/whatsapp/pair/retry');
+		expect(JSON.parse(String(post?.[1]?.body))).toEqual({ bot: 'whatsapp-2', slot: 2 });
+		expect(target.querySelector("[data-testid='pair-qr-card']")).not.toBeNull();
+	});
+
+	it('renders the CLI refusal line in the card when the retry answers 502', async () => {
+		const { target } = await mountPairPage('http://dsi/pair?bot=whatsapp-2', async (_input, init) =>
+			init?.method === 'POST'
+				? retryResponse({ ok: false, output: 'not pairing: already paired' }, 502)
+				: makeJsonResponse({ ok: true, record: expiredRecord })
+		);
+
+		const btn = target.querySelector<HTMLButtonElement>("[data-testid='pair-retry-btn']");
+		btn!.click();
+		await flushAsync();
+
+		const err = target.querySelector("[data-testid='pair-retry-error']");
+		expect(err).not.toBeNull();
+		expect(err?.textContent?.trim()).toBe('not pairing: already paired');
+	});
+
+	it('disables the button and shows the in-flight label while the retry is in flight', async () => {
+		const gate: { release: (() => void) | null } = { release: null };
+		const { target } = await mountPairPage('http://dsi/pair?bot=whatsapp-2', async (_input, init) => {
+			if (init?.method === 'POST') {
+				return new Promise<Response>((resolve) => {
+					gate.release = () => resolve(retryResponse({ ok: true, output: 'pairing' }));
+				});
+			}
+			return makeJsonResponse({ ok: true, record: expiredRecord });
+		});
+
+		const btn = target.querySelector<HTMLButtonElement>("[data-testid='pair-retry-btn']");
+		btn!.click();
+		await flushAsync();
+
+		const inFlight = target.querySelector<HTMLButtonElement>("[data-testid='pair-retry-btn']");
+		expect(inFlight?.disabled).toBe(true);
+		expect(target.textContent).toContain('Requesting a fresh QR…');
+		gate.release?.();
+		await flushAsync();
+		expect(target.querySelector<HTMLButtonElement>("[data-testid='pair-retry-btn']")?.disabled).toBe(false);
+	});
+
+	it('QR-card header Refresh stays read-only (never POSTs)', async () => {
+		const { target, fetchMock } = await mountPairPage('http://dsi/pair?bot=whatsapp-2', async () =>
+			makeJsonResponse({ ok: true, record: qrRecord })
+		);
+
+		target.querySelector<HTMLButtonElement>("[data-testid='pair-refresh-btn']")!.click();
+		await flushAsync();
+
+		expect(fetchMock.mock.calls.every(([, init]) => init?.method === undefined)).toBe(true);
+		expect(target.querySelector("[data-testid='pair-qr-card']")).not.toBeNull();
+	});
+
+	it('post-eviction: GET returns null after a record existed -> idle card, not waiting spinner', async () => {
+		let calls = 0;
+		const { target } = await mountPairPage('http://dsi/pair?bot=whatsapp-2', async () => {
+			calls += 1;
+			// mount fires the fetch twice; eviction null arrives only on a later poll
+			return makeJsonResponse({ ok: true, record: calls >= 3 ? null : expiredRecord });
+		});
+
+		expect(target.querySelector("[data-testid='pair-expired-card']")).not.toBeNull();
+		// expired is terminal, so the poll timer stops — eviction shows through a manual Refresh
+		target.querySelector<HTMLButtonElement>("[data-testid='pair-refresh-btn']")!.click();
+		await flushAsync();
+
+		expect(target.querySelector("[data-testid='pair-idle']")).not.toBeNull();
+		expect(target.querySelector("[data-testid='pair-waiting']")).toBeNull();
+	});
+});
+

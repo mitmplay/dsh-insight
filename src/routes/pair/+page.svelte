@@ -18,6 +18,9 @@
 	let loadError = $state(false);
 	let nowMs = $state(Date.now());
 	let copiedKey = $state<string | null>(null);
+	let retryInFlight = $state(false);
+	let retryError = $state<string | null>(null);
+	let hadRecord = $state(false);
 	let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const activeBot = $derived(record?.bot ?? requestedBot ?? 'whatsapp-1');
@@ -38,6 +41,7 @@
 			const data = (await res.json()) as WhatsAppPairGetResult;
 			loadError = false;
 			if (bot) {
+				hadRecord = hadRecord || data.record != null;
 				record = data.record ?? null;
 			} else {
 				const list = data.records ?? [];
@@ -70,6 +74,30 @@
 			if (copyTimer !== undefined) clearTimeout(copyTimer);
 		};
 	});
+
+	/** One-click re-pair: same-origin POST to the retry endpoint, then refresh the snapshot. */
+	async function retryPair(): Promise<void> {
+		if (retryInFlight) return;
+		retryInFlight = true;
+		retryError = null;
+		try {
+			const res = await fetch('/api/dsh/whatsapp/pair/retry', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ bot: activeBot, slot: record?.slot ?? 1 })
+			});
+			const data = (await res.json()) as { ok: boolean; output?: string };
+			if (!res.ok || !data.ok) {
+				retryError = data.output ?? `HTTP ${String(res.status)}`;
+			} else {
+				await fetchSnapshot(requestedBot);
+			}
+		} catch {
+			retryError = 'network error';
+		} finally {
+			retryInFlight = false;
+		}
+	}
 
 	async function copyCmd(key: string, value: string): Promise<void> {
 		if (typeof navigator === 'undefined' || !navigator.clipboard) return;
@@ -151,11 +179,31 @@
 				data-testid="pair-expired-card"
 				class="space-y-4 rounded-2xl border border-surface-border bg-surface-elevated p-6 shadow-sm"
 			>
-				<div class="flex items-center gap-2 text-accent-amber-ink">
-					<Clock class="h-5 w-5" aria-hidden="true" />
-					<h2 class="text-lg font-semibold text-text-primary">{t(m.pair_expiredTitle)}</h2>
+				<div class="flex items-center justify-between gap-2 text-accent-amber-ink">
+					<div class="flex items-center gap-2">
+						<Clock class="h-5 w-5" aria-hidden="true" />
+						<h2 class="text-lg font-semibold text-text-primary">{t(m.pair_expiredTitle)}</h2>
+					</div>
+					<button
+						type="button"
+						data-testid="pair-retry-btn"
+						onclick={() => void retryPair()}
+						disabled={retryInFlight}
+						class="inline-flex items-center gap-1.5 rounded-lg border border-surface-border bg-surface-elevated px-3 py-1.5 text-xs font-medium text-text-primary hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
+					>
+						{#if retryInFlight}
+							<Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+							{t(m.pair_retryInFlight)}
+						{:else}
+							<RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+							{t(m.pair_retryButton)}
+						{/if}
+					</button>
 				</div>
 				<p class="text-sm text-text-secondary">{t(m.pair_expiredDesc)}</p>
+				{#if retryError}
+					<p data-testid="pair-retry-error" class="rounded-lg border border-danger-wash-border bg-danger-wash px-3 py-2 font-mono text-xs text-danger-wash-ink">{retryError}</p>
+				{/if}
 				{#if record.reason}
 					<p class="rounded-lg border border-surface-border bg-surface-alt px-3 py-2 font-mono text-xs text-text-secondary">{record.reason}</p>
 				{/if}
@@ -204,11 +252,31 @@
 				data-testid="pair-error-card"
 				class="space-y-4 rounded-2xl border border-danger-wash-border bg-surface-elevated p-6 shadow-sm"
 			>
-				<div class="flex items-center gap-2 text-status-fail">
-					<AlertTriangle class="h-5 w-5" aria-hidden="true" />
-					<h2 class="text-lg font-semibold text-text-primary">{t(m.pair_errorTitle)}</h2>
+				<div class="flex items-center justify-between gap-2 text-status-fail">
+					<div class="flex items-center gap-2">
+						<AlertTriangle class="h-5 w-5" aria-hidden="true" />
+						<h2 class="text-lg font-semibold text-text-primary">{t(m.pair_errorTitle)}</h2>
+					</div>
+					<button
+						type="button"
+						data-testid="pair-retry-btn-error"
+						onclick={() => void retryPair()}
+						disabled={retryInFlight}
+						class="inline-flex items-center gap-1.5 rounded-lg border border-surface-border bg-surface-elevated px-3 py-1.5 text-xs font-medium text-text-primary hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
+					>
+						{#if retryInFlight}
+							<Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+							{t(m.pair_retryInFlight)}
+						{:else}
+							<RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+							{t(m.pair_retryButton)}
+						{/if}
+					</button>
 				</div>
 				<p class="text-sm text-text-secondary">{t(m.pair_errorDesc)}</p>
+				{#if retryError}
+					<p data-testid="pair-retry-error" class="rounded-lg border border-danger-wash-border bg-danger-wash px-3 py-2 font-mono text-xs text-danger-wash-ink">{retryError}</p>
+				{/if}
 				{#if record.reason}
 					<p class="rounded-lg border border-danger-wash-border bg-danger-wash px-3 py-2 font-mono text-xs text-danger-wash-ink">{record.reason}</p>
 				{/if}
@@ -233,7 +301,7 @@
 					</div>
 				</div>
 			</section>
-		{:else if requestedBot !== null}
+		{:else if requestedBot !== null && !hadRecord}
 			<section
 				data-testid="pair-waiting"
 				class="flex flex-col items-center space-y-4 rounded-2xl border border-surface-border bg-surface-elevated p-8 text-center shadow-sm"
