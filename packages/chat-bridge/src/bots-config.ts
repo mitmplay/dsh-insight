@@ -63,6 +63,14 @@ export interface WhatsAppBotSpec {
 	privateMessage?: 'allow' | 'mention' | 'disabled' | null;
 	/** The file's `privateMessage` as written, set only when it is not one of the three — the bot's boot line names it (ADR-0113 D8). */
 	privateMessageRaw?: unknown;
+	/**
+	 * What the bot does with a private sender NOT on `allowJids` (ADR-0153 D1, D2): `'notAuthorized'` — today's reply
+	 * `Not authorized.`; ABSENT or `null` → silent: nothing sent, no DSI call, one log line. `'notAuthorized'` when the value is
+	 * that word; `null` when the key is present with any other value; ABSENT when the key is absent.
+	 */
+	strangers?: 'notAuthorized' | null;
+	/** The file's `strangers` as written, set only when it is not understood — the bot's boot line names it (ADR-0153 D5). */
+	strangersRaw?: unknown;
 }
 
 export class BotsConfigError extends Error {
@@ -228,6 +236,11 @@ function isPrivateMessageMode(v: unknown): v is 'allow' | 'mention' | 'disabled'
 	return v === 'allow' || v === 'mention' || v === 'disabled';
 }
 
+/** ADR-0153 D2: the one strangers value that restores the reply, compared exactly — anything else boots silent. */
+function isStrangersMode(v: unknown): v is 'notAuthorized' {
+	return v === 'notAuthorized';
+}
+
 function whatsappEntry(e: Record<string, unknown>): Omit<WhatsAppBotSpec, 'name'> {
 	const allowJids = jidsOf(e['allowJids']); // may be empty: pairing mode
 	const allowGroups = e['allowGroups'] === true;
@@ -236,11 +249,14 @@ function whatsappEntry(e: Record<string, unknown>): Omit<WhatsAppBotSpec, 'name'
 	// ADR-0113 D1: one of the three modes is carried as written; any other present value is `null` (with the raw
 	// value beside it); an absent key adds NO property, so a spec that never declared it keeps its exact shape.
 	const privateMessage = isPrivateMessageMode(e['privateMessage']) ? e['privateMessage'] : null;
+	// ADR-0153 D2, D5: the same pattern for `strangers` — absent adds NO property, a typo keeps its raw value beside the null.
+	const strangers = isStrangersMode(e['strangers']) ? e['strangers'] : null;
 	return {
 		allowJids,
 		allowGroups,
 		agentPreset: agentPreset ?? DEFAULT_BOT_PRESET,
 		...('privateMessage' in e ? { privateMessage, ...(privateMessage === null ? { privateMessageRaw: e['privateMessage'] } : {}) } : {}),
+		...('strangers' in e ? { strangers, ...(strangers === null ? { strangersRaw: e['strangers'] } : {}) } : {}),
 		...(cwd === undefined ? {} : { cwd })
 	};
 }

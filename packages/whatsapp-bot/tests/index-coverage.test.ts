@@ -150,6 +150,7 @@ const ME_LID = '777888:12@lid';
 
 const BASE_SETTINGS: BotSettings = {
 	allowJids: [OP],
+	strangers: 'silent', // ADR-0153 D1 default, spelled out (required on BotSettings)
 	allowGroups: false,
 	agentPreset: 'bot-ops',
 	privateMessage: 'allow'

@@ -314,6 +314,44 @@ describe('parseBots with a face policy — three arguments behave as today; the 
 });
 
 // ─── ADR-0113 D1 — the optional private-chat mode on a WhatsApp bot (The Shared Inbox, 1.1-T) ──
+// ADR-0153 D2, D5: `strangers` rides the same parse as `privateMessage` — the one understood value, null + raw when
+// not understood, NO property when absent (The Silent Stranger, 1.1-T).
+describe('readWhatsAppBots — strangers (ADR-0153 D2): notAuthorized, null + raw when not understood, absent when absent', () => {
+	/** One declared bot whose entry carries the given `strangers` value (undefined = the key is absent). */
+	function one(strangers: unknown, extra: Record<string, unknown> = {}) {
+		const entry = strangers === undefined ? { name: 'wa', allowJids: [], ...extra } : { name: 'wa', allowJids: [], ...extra, strangers };
+		return readWhatsAppBots({ whatsapp: { bots: [entry] } })[0]!;
+	}
+
+	it('strangers: notAuthorized → the spec carries \'notAuthorized\' and NO raw', () => {
+		expect(one('notAuthorized')).toMatchObject({ strangers: 'notAuthorized' });
+		expect('strangersRaw' in one('notAuthorized')).toBe(false);
+	});
+
+	it('an entry with no strangers key → the spec has NO strangers property', () => {
+		const spec = one(undefined);
+		expect('strangers' in spec).toBe(false);
+		expect('strangersRaw' in spec).toBe(false);
+	});
+
+	it('a present value that is not understood → null + strangersRaw as written', () => {
+		for (const bad of ['loud', 'notauthorized', ' notAuthorized ', '', true, 7]) {
+			expect(one(bad).strangers, String(bad)).toBeNull();
+			expect(one(bad).strangersRaw, String(bad)).toBe(bad);
+		}
+	});
+
+	it('the other keys of the entry ride along unchanged; a flat block lifts into the one bot whatsapp', () => {
+		const jid = '1@s.whatsapp.net';
+		expect(readWhatsAppBots({ whatsapp: { bots: [{ name: 'wa', allowJids: [jid], allowGroups: true, agentPreset: 'bot-ops', cwd: '/tmp/x', strangers: 'notAuthorized' }] } })).toEqual([
+			{ name: 'wa', allowJids: [jid], allowGroups: true, agentPreset: 'bot-ops', cwd: '/tmp/x', strangers: 'notAuthorized' }
+		]);
+		expect(readWhatsAppBots({ whatsapp: { allowJids: [jid], strangers: 'loud' } })).toEqual([
+			{ name: 'whatsapp', allowJids: [jid], allowGroups: false, agentPreset: 'bot-std', strangers: null, strangersRaw: 'loud' }
+		]);
+	});
+});
+
 describe('readWhatsAppBots — privateMessage (ADR-0113 D1): the mode, null when not understood, absent when absent', () => {
 	/** One declared bot whose entry carries the given `privateMessage` value (undefined = the key is absent). */
 	function one(privateMessage: unknown, extra: Record<string, unknown> = {}) {

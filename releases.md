@@ -1,3 +1,18 @@
+## 0.27.3
+
+Bumped from 0.27.2 — a WhatsApp bot is silent to strangers by default: no `Not authorized.`, no `/id` answer, one log line naming the sender; `strangers: notAuthorized` brings the reply back per bot (ADR-0153, The Silent Stranger). The behavior ships in the two sub-packages; the root itself changes only its `bots.whatsapp` pin.
+
+### Features
+- **The Silent Stranger on WhatsApp (ADR-0153 D1–D6)** — `packages/whatsapp-bot/src/index.ts`: a private sender not on `allowJids` gets nothing on every `privateMessage` mode, `/id` included, and one log line `[whatsapp-bot] private message ignored — sender not allowed (chat <chatId>, sender <sender>, phone <alt or unknown>)` (`privateRefusalLine`); `strangers: notAuthorized` on the bot entry restores the reply; a listed sender's `/id` still answers on every bot, `disabled` ones included; the boot line names an unrecognized value. Pinned by `packages/whatsapp-bot/tests/router.test.ts`, `settings.test.ts`, `boot.test.ts` — `d17bd75e`, `fc82cf92`. README step 4 (first pairing) now reads the sender id from that log line.
+
+### Docs & decisions
+- ADR-0153 The Silent Stranger (amends ADR-0098 D3), spec folder `dev/specs/2026-12/2026-12-27 - The Silent Stranger`, KB `dev/kb/whatsapp/whatsapp-bridge.md`, the dsi-whatsapp skill (three copies byte-identical) — `fc82cf92`, `538beec7`.
+- AGENTS.md: questions to the operator are options with a recommendation — `538beec7`.
+
+### Sub-packages
+- chat-bridge 0.12.0 → 0.13.0 — parses the new `strangers` key beside `privateMessage` (`strangers`, `strangersRaw`) (published separately; the installed dsi requires it through its range)
+- whatsapp-bot 0.12.2 → 0.13.0 — the silent-by-default router, the boot line, the README (pinned in root `package.json` `bots.whatsapp`; `--wa` installs/aligns it)
+
 ## 0.27.2
 
 Bumped from 0.27.1 — the hub is finished: every stream a tab opens is the hub's (git and file pulses included), glass frames ride ONE wire per tab instead of one socket per mirror, and a starving floor says so out loud instead of hanging on "Loading…".

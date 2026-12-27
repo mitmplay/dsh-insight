@@ -245,3 +245,15 @@ some of the photocopies is a fix that did not happen. Same-day sweep for any
 skill edit: repo → every active worktree → `~/.agents/skills/` mirror
 (or worktree → repo → mirror when the edit landed in a lane; the lane merge
 carries it to the repo).
+
+## Questions to the operator are options with a recommendation
+
+When a task turns on a choice only the operator can settle, never end the turn
+on a bare open question. Present two or three concrete options, each with its
+pros and cons, and name your recommended one with the reason (2026-12-27, the
+WhatsApp "Not authorized" brainstorm: an open `/id` question handed the operator
+a blank page). The agent has read the code and knows the consequences; the
+operator corrects a proposal instead of writing one. Build each option on what
+was actually found in the code, and cite the lines. An open question is right
+only when the missing fact is the operator's own intent or taste, which no
+amount of reading can infer.

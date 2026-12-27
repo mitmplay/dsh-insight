@@ -85,6 +85,9 @@ export interface WhatsAppSettings {
 	notebook?: NotebookSettings;
 }
 
+/** ADR-0153 D1: what a private sender NOT on `allowJids` gets — `silent` (the default: nothing sent, no DSI call) or `notAuthorized` (the reply `Not authorized.`). */
+export type StrangersMode = 'notAuthorized' | 'silent';
+
 /** What the router needs of the bot it serves: the chosen bot's allow-list, groups flag, blueprint and cwd. */
 export interface BotSettings {
 	/** JIDs allowed to drive the floor (ADR-0098 D3) — normalised phone numbers, this bot's own list (ADR-0105 A6). */
@@ -99,6 +102,8 @@ export interface BotSettings {
 	/** The notebook block (ADR-0133 D2), file-level like voice; set by botSettingsOf. */
 	notebook?: NotebookSettings;
 	privateMessage?: PrivateMessageMode;
+	/** What an allow-listed-out private sender gets (ADR-0153 D1): `silent` unless the file says `strangers: notAuthorized`; set by botSettingsOf. */
+	strangers: StrangersMode;
 	/** The wake character of `mention` mode (ADR-0113 D2); set by botSettingsOf, defaulted again by the gate. */
 	wakeupBot?: string;
 }
@@ -245,12 +250,14 @@ export function readWhatsAppSettings(path = settingsPath(process.env)): WhatsApp
 
 /**
  * The chosen bot as the router sees it: its own allow-list with bare phone numbers normalised (operator decision
- * 2026-12-05), its private-chat mode (ADR-0113 D1: absent or not understood → `allow`) and the section's wake
- * character (ADR-0113 D2). `wakeupBot` is a second optional argument, so every existing call keeps working.
+ * 2026-12-05), its private-chat mode (ADR-0113 D1: absent or not understood → `allow`), its strangers mode
+ * (ADR-0153 D1: absent or not understood → `silent`) and the section's wake character (ADR-0113 D2). Neither raw
+ * value reaches the router — only the boot line names them. `wakeupBot` is a second optional argument, so every
+ * existing call keeps working.
  */
 export function botSettingsOf(spec: WhatsAppBotSpec, wakeupBot: string = DEFAULT_WAKEUP, notebook?: NotebookSettings): BotSettings {
-	const { name: _name, privateMessageRaw: _notUnderstood, ...rest } = spec;
-	return { ...rest, allowJids: normaliseAllowJids(spec.allowJids), privateMessage: spec.privateMessage ?? DEFAULT_PRIVATE_MODE, wakeupBot, ...(notebook === undefined ? {} : { notebook }) };
+	const { name: _name, privateMessageRaw: _notUnderstood, strangersRaw: _strangersNotUnderstood, ...rest } = spec;
+	return { ...rest, allowJids: normaliseAllowJids(spec.allowJids), privateMessage: spec.privateMessage ?? DEFAULT_PRIVATE_MODE, strangers: spec.strangers ?? 'silent', wakeupBot, ...(notebook === undefined ? {} : { notebook }) };
 }
 
 /** The Baileys-agnostic update shape 'routeUpdate' consumes (a subset of Baileys' WAMessage). */
@@ -709,10 +716,25 @@ async function ensureSession(deps: BotDeps, meta: ChatTouchMeta): Promise<{ sess
 }
 
 /**
+ * ADR-0153 D4: the one log line every refused private stranger writes — the chat, the sender JID as the wire carried it,
+ * and the phone-number JID from the alt field (`unknown` when the wire gave none).
+ * @param chatId the chat the message came from.
+ * @param sender the sender JID the router resolved.
+ * @param senderAlt the alt-form JID, when the wire carried one.
+ * @returns the log line, with the bot's prefix.
+ */
+export function privateRefusalLine(chatId: string, sender: string, senderAlt: string | undefined): string {
+	return `${LOG_PREFIX} private message ignored — sender not allowed (chat ${chatId}, sender ${sender}, phone ${senderAlt ?? 'unknown'})`;
+}
+
+/**
  * One inbound message → one decision (ADR-0098 D3 gate, then the vocabulary of ADR-0090 D4/D8 + ADR-0092 D4).
  * - our own echoes ('fromMe') are ignored;
  * - the sender is 'participant' in a group, 'remoteJid' in a DM;
- * - DM, sender not allow-listed → 'Not authorized.' and no DSI call;
+ * - DM, `/id` from an allow-listed sender → the ids, on every bot (a `disabled` one included — ADR-0113 D5 keeps AC16);
+ * - DM, mode `disabled` → one log line, nothing sent, strangers included (ADR-0113 D5, ADR-0153 D6);
+ * - DM, sender not allow-listed → one log line and no DSI call; the reply `Not authorized.` only when the bot says
+ *   `strangers: 'notAuthorized'` (ADR-0153 D1) — `/id` included (D3);
  * - group: admitted only when allowGroups is on AND we are mentioned AND the sender is allow-listed —
  *   otherwise ignored silently.
  */
@@ -731,26 +753,35 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 	const senderAlt = group ? key.participantAlt : key.remoteJidAlt;
 	const sender = (group ? key.participant : key.remoteJid) || senderAlt;
 	if (!sender) return { action: 'ignored' };
-	// /id is the one command that answers BEFORE the allow-list: it is how the operator learns the JID to add (D3).
-	const first = classify(text);
-	if (first.kind === 'command' && first.name === '/id') {
-		const t = 'chat id: ' + msg.key.remoteJid + '\nyour id: ' + sender;
-		await replyText(deps, msg, t);
-		return { action: 'reply', text: t };
-	}
 	// ADR-0113 D7: the wake test reads text — the message's own, or a media item's caption when the message has none.
 	const hadText = text.length > 0; // a caption-only message contributes its caption once, as before
 	const gateInput = hadText ? text : media.map((m) => m.caption ?? '').filter((c) => c.length > 0).join('\n');
 	// ADR-0114 D3–D5: the gate is told whether the list names this bot — the half of the chip test the gate cannot make itself.
 	// The input is the text or, when there is none, the caption: the chip rule is the same for both.
 	const gate = group ? undefined : privateGate(deps.settings, gateInput, isMentioned(msg.mentions, deps.me, deps.meLid)); // the one place the rule is asked (ADR-0113 D9)
+	const allowed = isAllowedSender(sender, deps.settings.allowJids) || isAllowedSender(senderAlt, deps.settings.allowJids);
+	// /id answers an ALLOW-LISTED sender on every bot, a `disabled` one included (ADR-0153 D3; ADR-0113 D5's AC16): the allow-list
+	// has just said yes, so this is the one place a stranger is never answered from — the two refusals below cover everyone else.
+	const first = classify(text);
+	if (!group && first.kind === 'command' && first.name === '/id' && allowed) {
+		const t = 'chat id: ' + msg.key.remoteJid + '\nyour id: ' + sender;
+		await replyText(deps, msg, t);
+		return { action: 'reply', text: t };
+	}
 	if (gate?.verdict === 'disabled') {
 		// ADR-0113 D5 (amendment 2026-12-11a b): `disabled` silences EVERY private chat, strangers included — so it
-		// is asked before the allow-list. D6: one log line, and the chat stays silent.
+		// is asked before the allow-list's refusal. D6: one log line, and the chat stays silent. ADR-0153 D6: whatever `strangers` says.
 		deps.log?.(`${LOG_PREFIX} private message ignored — disabled`);
 		return { action: 'ignored' };
 	}
-	const allowed = isAllowedSender(sender, deps.settings.allowJids) || isAllowedSender(senderAlt, deps.settings.allowJids);
+	if (!group && !allowed) {
+		// ADR-0153 D1–D4: a private sender not on the list gets NOTHING — one log line, no DSI call, on every mode. The reply
+		// is opt-in (`strangers: notAuthorized`); `/id` is refused like any other text, so a stranger learns nothing (D3).
+		deps.log?.(privateRefusalLine(deps.chatId, sender, senderAlt));
+		if (deps.settings.strangers !== 'notAuthorized') return { action: 'ignored' };
+		await replyText(deps, msg, NOT_AUTHORIZED);
+		return { action: 'reply', text: NOT_AUTHORIZED };
+	}
 	if (group) {
 		// ADR-0112 D4: the gate asks its three questions in a fixed order; the FIRST failed one is named in ONE log line, and the chat stays silent.
 		const reason = !deps.settings.allowGroups ? 'groups off' : !isMentioned(msg.mentions, deps.me, deps.meLid) ? 'not mentioned' : !allowed ? 'sender not allowed' : null;
@@ -758,12 +789,9 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 			deps.log?.(`${LOG_PREFIX} group message ignored — ${reason} (chat ${deps.chatId}, sender ${sender})`);
 			return { action: 'ignored' };
 		}
-	} else if (!allowed) {
-		await replyText(deps, msg, NOT_AUTHORIZED);
-		return { action: 'reply', text: NOT_AUTHORIZED };
 	}
 	if (gate?.verdict === 'no-wake') {
-		// ADR-0113 D3: the allow-list has said yes (a stranger got today's `Not authorized.` above); now the first word decides. D6: one log line.
+		// ADR-0113 D3: the allow-list has said yes (a stranger was refused above); now the first word decides. D6: one log line.
 		deps.log?.(`${LOG_PREFIX} private message ignored — no wake word (chat ${deps.chatId}, sender ${sender})`);
 		return { action: 'ignored' };
 	}
@@ -1246,13 +1274,16 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 		log(MISSING_SLOT_LINE);
 		process.exit(1);
 	}
-	// ADR-0113 D8 (amended ADR-0117 D6): one line per boot — the private-chat mode, the wake character, and every default that was taken.
+	// ADR-0113 D8 (amended ADR-0117 D6), ADR-0153 D5: one line per boot — the private-chat mode, the strangers mode, the wake
+	// character, and every default that was taken.
 	const privateMode = botSettings.privateMessage ?? DEFAULT_PRIVATE_MODE;
 	const wakeupUnusable = settings.wakeupBotRaw !== undefined && (typeof settings.wakeupBotRaw !== 'string' || settings.wakeupBotRaw.trim().length === 0);
 	log(
 		`${LOG_PREFIX} private messages: ${privateMode}` +
 			(privateMode === 'mention' ? ` (wake "${botSettings.wakeupBot}")` : '') +
 			(spec.privateMessage === null ? ` — privateMessage ${JSON.stringify(spec.privateMessageRaw ?? null)} not understood, using mention` : '') +
+			` — strangers: ${botSettings.strangers}` +
+			(spec.strangersRaw !== undefined ? ` — strangers ${JSON.stringify(spec.strangersRaw ?? null)} not understood, using silent` : '') +
 			(wakeupUnusable ? ` — wakeupBot ${JSON.stringify(settings.wakeupBotRaw)} unusable, using "${DEFAULT_WAKEUP}"` : '')
 	);
 

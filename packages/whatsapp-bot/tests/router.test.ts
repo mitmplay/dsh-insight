@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { NOTHING_TO_ANSWER, NOT_AUTHORIZED, botSettingsOf, isAllowedSender, normaliseAllowJids, normaliseJidEntry, readWhatsAppSettings, routeUpdate, selectWhatsAppBot, type RouterClient, type BotSettings, type WaMessage } from '../src/index.ts';
+import { NOTHING_TO_ANSWER, NOT_AUTHORIZED, botSettingsOf, isAllowedSender, normaliseAllowJids, normaliseJidEntry, privateRefusalLine, readWhatsAppSettings, routeUpdate, selectWhatsAppBot, type RouterClient, type BotSettings, type WaMessage } from '../src/index.ts';
 import { unknownCommandHint } from '../src/commands.ts';
 import { readEnvelope } from '../src/envelope.ts';
 import type { InboundMedia } from '../src/attachments.ts';
@@ -14,7 +14,9 @@ import { join } from 'node:path';
 
 const ME = 'me@s.whatsapp.net';
 const OP = '1@s.whatsapp.net';
-const settings: BotSettings = { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow' }; // a configured bot (explicit allow for pre-ADR-0113 bare-DM suite)
+const settings: BotSettings = { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow', strangers: 'silent' }; // a configured bot (explicit allow for pre-ADR-0113 bare-DM suite; strangers = the ADR-0153 default, spelled out)
+/** A configured bot that kept today's reply for strangers (ADR-0153 D1) — the pre-ADR-0153 behavior, opt-in. */
+const OLD_REPLY: BotSettings = { ...settings, strangers: 'notAuthorized' };
 
 /** A router whose settings came from the REAL reader, the way main() builds them (ADR-0108 D2: the default lives in the reader, so a hand-built fixture cannot show it). */
 function readDeps(yaml: string, over: Partial<Parameters<typeof routeUpdate>[1]> = {}) {
@@ -140,31 +142,42 @@ describe('router — the gate (W2 2.5-T, kept)', () => {
 		expect(sendPlain).not.toHaveBeenCalled();
 	});
 
-	it('an unknown JID gets Not authorized. — and no DSI call', async () => {
-		const { d, sendPlain, client } = deps();
+	it('an unknown JID gets Not authorized. — and no DSI call — ONLY on a bot that says strangers: notAuthorized (ADR-0153 D1); the refusal is logged too', async () => {
+		const { d, sendPlain, client, log } = deps({ settings: OLD_REPLY, chatId: '999@s.whatsapp.net' });
 		const r = await routeUpdate(msg({ key: { remoteJid: '999@s.whatsapp.net', fromMe: false, id: 'm2' } }), d);
 		expect(r).toEqual({ action: 'reply', text: NOT_AUTHORIZED });
 		expect(sendPlain).toHaveBeenCalledTimes(1);
 		expect(sendPlain).toHaveBeenCalledWith(NOT_AUTHORIZED, { quote: { key: expect.objectContaining({ remoteJid: '999@s.whatsapp.net' }), message: { conversation: 'hi' } } });
+		expect(log.mock.calls).toEqual([['[whatsapp-bot] private message ignored — sender not allowed (chat 999@s.whatsapp.net, sender 999@s.whatsapp.net, phone unknown)']]);
 		expect(Object.values(client).some((fn) => vi.mocked(fn).mock.calls.length > 0)).toBe(false);
 	});
 
-	it('PAIRING MODE (D3, 2026-12-05): /id answers a JID that is NOT on the allow-list — it is how the operator learns the JID to add', async () => {
-		const { d, sendPlain, client } = deps();
+	it('PAIRING MODE (ADR-0153 D3): /id from a JID that is NOT on the allow-list is NOT answered on a silent bot — one log line names the sender instead, nothing sent, no DSI call', async () => {
+		const { d, sendPlain, client, log } = deps({ chatId: '999@s.whatsapp.net' });
 		const stranger = '999@s.whatsapp.net';
 		const r = await routeUpdate(msg({ text: '/id', key: { remoteJid: stranger, fromMe: false, id: 'm3' } }), d);
-		expect(r).toEqual({ action: 'reply', text: 'chat id: ' + stranger + '\nyour id: ' + stranger });
-		expect(sendPlain).toHaveBeenCalledTimes(1);
+		expect(r).toEqual({ action: 'ignored' });
+		expect(sendPlain).not.toHaveBeenCalled();
+		expect(log.mock.calls).toEqual([[privateRefusalLine(stranger, stranger, undefined)]]);
 		expect(Object.values(client).some((fn) => vi.mocked(fn).mock.calls.length > 0)).toBe(false);
 	});
 
-	it('PAIRING MODE: with an EMPTY allow-list a prompt is refused but /id still answers — an unpaired bot cannot be driven', async () => {
+	it('PAIRING MODE: with an EMPTY allow-list nothing is answered — a prompt and /id are both silent on a silent bot; with strangers: notAuthorized both get the reply, never the ids', async () => {
 		const pairing = { ...settings, allowJids: [] as string[] };
 		const prompt = deps({ settings: pairing, chatId: OP });
-		expect(await routeUpdate(msg({ text: 'do something' }), prompt.d)).toEqual({ action: 'reply', text: NOT_AUTHORIZED });
-		expect(prompt.client.prompt).not.toHaveBeenCalled();
+		expect(await routeUpdate(msg({ text: 'do something' }), prompt.d)).toEqual({ action: 'ignored' });
+		expect(prompt.sendPlain).not.toHaveBeenCalled();
+		expect(prompt.log.mock.calls).toEqual([[privateRefusalLine(OP, OP, undefined)]]);
 		const id = deps({ settings: pairing, chatId: OP });
-		expect(await routeUpdate(msg({ text: '/id' }), id.d)).toEqual({ action: 'reply', text: 'chat id: ' + OP + '\nyour id: ' + OP });
+		expect(await routeUpdate(msg({ text: '/id' }), id.d)).toEqual({ action: 'ignored' });
+		expect(id.sendPlain).not.toHaveBeenCalled();
+		const old = { ...pairing, strangers: 'notAuthorized' as const };
+		const promptOld = deps({ settings: old, chatId: OP });
+		expect(await routeUpdate(msg({ text: 'do something' }), promptOld.d)).toEqual({ action: 'reply', text: NOT_AUTHORIZED });
+		expect(prompt.client.prompt).not.toHaveBeenCalled();
+		const idOld = deps({ settings: old, chatId: OP }); // on a notAuthorized bot a stranger's /id gets the same reply, never the ids
+		expect(await routeUpdate(msg({ text: '/id' }), idOld.d)).toEqual({ action: 'reply', text: NOT_AUTHORIZED });
+		expect(idOld.sendPlain).toHaveBeenCalledWith(NOT_AUTHORIZED, expect.anything());
 	});
 
 	it('LID addressing (Live-Verify 2026-12-05): a DM whose remoteJid is <lid>@lid is admitted when the allow-list holds its remoteJidAlt (the phone-number JID) — and vice versa', async () => {
@@ -177,7 +190,7 @@ describe('router — the gate (W2 2.5-T, kept)', () => {
 		expect(r.action === 'reply' && r.text).not.toBe(NOT_AUTHORIZED);
 		expect(sendPlain).toHaveBeenCalledWith(expect.not.stringContaining('Not authorized'), expect.anything());
 		// and a LID that is on nobody's list is still refused
-		const { d: d2, sendPlain: sp2 } = deps();
+		const { d: d2, sendPlain: sp2 } = deps({ settings: OLD_REPLY }); // the old reply, opt-in (ADR-0153 D1)
 		const r2 = await routeUpdate(msg({ text: '/status', key: { remoteJid: '999@lid', remoteJidAlt: '999@s.whatsapp.net', fromMe: false, id: 'm10' } }), d2);
 		expect(r2).toEqual({ action: 'reply', text: NOT_AUTHORIZED });
 		expect(sp2).toHaveBeenCalledTimes(1);
@@ -661,7 +674,7 @@ describe('router — the commands (W3 3.3-T, ADR-0090 D4/D8 + ADR-0092 D4)', () 
 // ─── ADR-0105 The Second Number — W2 2.2-T / 2.4-T ───────────────────────────
 describe('/new [--coder] on WhatsApp (ADR-0104 D5 → ADR-0105 D10)', () => {
 	it('/new → createSession once with the chat\'s cwd, the bot\'s preset and the whatsapp door; the reply names the cwd', async () => {
-		const { d, client, map } = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow' }, map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
+		const { d, client, map } = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow', strangers: 'silent' }, map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
 		expect(await routeUpdate(msg({ text: '/new' }), d)).toEqual({ action: 'reply', text: 'new session in /w' });
 		expect(client.createSession).toHaveBeenCalledTimes(1);
 		expect(client.createSession).toHaveBeenCalledWith('/w', 'bot-ops', 'whatsapp');
@@ -669,7 +682,7 @@ describe('/new [--coder] on WhatsApp (ADR-0104 D5 → ADR-0105 D10)', () => {
 	});
 
 	it('/new --coder → the preset argument is bot-coder; the map record has no preset field', async () => {
-		const { d, client, map } = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow' }, map: { [keyOf(OP)]: { sessionId: 's-old', cwd: '/w' } } });
+		const { d, client, map } = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow', strangers: 'silent' }, map: { [keyOf(OP)]: { sessionId: 's-old', cwd: '/w' } } });
 		await routeUpdate(msg({ text: '/new --coder' }), d);
 		expect(client.createSession).toHaveBeenCalledWith('/w', 'bot-coder', 'whatsapp');
 		expect(JSON.stringify(d.map[keyOf(OP)])).not.toMatch(/preset/);
@@ -717,7 +730,7 @@ describe('/new [--coder] on WhatsApp (ADR-0104 D5 → ADR-0105 D10)', () => {
 	});
 
 	it('a bot with a configured cwd → every create uses it, not the chat map\'s (ADR-0105 A6)', async () => {
-		const { d, client } = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', cwd: '/srv/sales', privateMessage: 'allow' }, map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
+		const { d, client } = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', cwd: '/srv/sales', privateMessage: 'allow', strangers: 'silent' }, map: { [keyOf(OP)]: { sessionId: null, cwd: '/w' } } });
 		await routeUpdate(msg({ text: '/new' }), d);
 		expect(client.createSession).toHaveBeenCalledWith('/srv/sales', 'bot-ops', 'whatsapp');
 		await routeUpdate(msg({ text: 'hello' }), d); // the first-message create too
@@ -727,15 +740,17 @@ describe('/new [--coder] on WhatsApp (ADR-0104 D5 → ADR-0105 D10)', () => {
 
 describe('one bot per number: each bot answers only its OWN allow-list (ADR-0105 D3/A6)', () => {
 	it('a sender on bot A\'s list and not bot B\'s is refused under B and answered under A', async () => {
-		const a = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow' } });
-		const b = deps({ settings: { allowJids: ['9@s.whatsapp.net'], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow' } });
+		const a = deps({ settings: { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow', strangers: 'silent' } });
+		const b = deps({ settings: { allowJids: ['9@s.whatsapp.net'], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow', strangers: 'notAuthorized' } }); // the old reply, opt-in
 		expect(await routeUpdate(msg({ text: 'hello' }), b.d)).toEqual({ action: 'reply', text: NOT_AUTHORIZED });
 		expect(b.client.createSession).not.toHaveBeenCalled();
 		expect(b.client.prompt).not.toHaveBeenCalled();
 		expect((await routeUpdate(msg({ text: 'hello' }), a.d)).action).toBe('turn');
 		expect(a.client.createSession).toHaveBeenCalledTimes(1);
-		// /id answers before any list (D3) — on both
-		expect((await routeUpdate(msg({ text: '/id' }), b.d)).action).toBe('reply');
+		// /id answers a LISTED sender on every bot, and nobody else under B (ADR-0153 D3)
+		expect((await routeUpdate(msg({ text: '/id' }), a.d)).action).toBe('reply');
+		expect(await routeUpdate(msg({ text: '/id' }), b.d)).toEqual({ action: 'reply', text: NOT_AUTHORIZED }); // the old reply, never the ids
+		expect(b.sendPlain).toHaveBeenCalledTimes(2); // hello's and /id's Not authorized. — the ids were never sent
 	});
 });
 
@@ -908,11 +923,11 @@ describe('router — the private gate (ADR-0113 D1–D7): the §6 control matrix
 		expect(bare.sendPlain).not.toHaveBeenCalled();
 	});
 
-	it('AC14 — mention, a STRANGER writing @Widi woi → Not authorized., exactly as today, and no gate log line', async () => {
-		const x = mention({ chatId: STRANGER });
+	it('AC14 — mention, a STRANGER writing @Widi woi on a bot that kept the reply (strangers: notAuthorized) → Not authorized., and the refusal line — no gate log line', async () => {
+		const x = deps({ settings: { ...settings, privateMessage: 'mention', wakeupBot: '@', strangers: 'notAuthorized' }, chatId: STRANGER });
 		expect(await routeUpdate(stranger('@Widi woi'), x.d)).toEqual({ action: 'reply', text: NOT_AUTHORIZED });
 		expect(x.sendPlain).toHaveBeenCalledWith(NOT_AUTHORIZED, expect.anything());
-		expect(x.log).not.toHaveBeenCalled();
+		expect(x.log.mock.calls).toEqual([[privateRefusalLine(STRANGER, STRANGER, undefined)]]);
 		noDsi(x);
 	});
 
@@ -931,6 +946,96 @@ describe('router — the private gate (ADR-0113 D1–D7): the §6 control matrix
 		const ids = 'chat id: ' + OP + '\nyour id: ' + OP;
 		expect(await routeUpdate(msg({ text: '/id' }), x.d)).toEqual({ action: 'reply', text: ids });
 		expect(x.sendPlain).toHaveBeenCalledWith(ids, expect.anything());
+		expect(x.log).not.toHaveBeenCalled();
+	});
+
+	// ─── ADR-0153 The Silent Stranger — a private sender not on the list gets nothing, unless the bot says otherwise (2.1-T / 2.2-T) ───
+	it('ADR-0153 D1 — silent bot, a stranger writing text → ignored; nothing sent, exactly ONE refusal line, no DSI call', async () => {
+		const x = withMode('allow', { chatId: STRANGER });
+		expect(x.d.settings.strangers).toBe('silent');
+		expect(await routeUpdate(stranger('hello'), x.d)).toEqual({ action: 'ignored' });
+		silent(x);
+		expect(x.log.mock.calls).toEqual([['[whatsapp-bot] private message ignored — sender not allowed (chat 999@s.whatsapp.net, sender 999@s.whatsapp.net, phone unknown)']]);
+		noDsi(x);
+	});
+
+	it('ADR-0153 D1 — silent bot, a stranger /id → the same: ignored, nothing sent, the same line, no DSI call, in allow and mention (disabled is the D6 rows below)', async () => {
+		for (const mode of ['allow', 'mention'] as const) {
+			const x = withMode(mode, { chatId: STRANGER });
+			expect(await routeUpdate(stranger('/id'), x.d), mode).toEqual({ action: 'ignored' });
+			silent(x);
+			expect(x.log.mock.calls, mode).toEqual([[privateRefusalLine(STRANGER, STRANGER, undefined)]]);
+			noDsi(x);
+		}
+	});
+
+	it('ADR-0153 D3 — /id from an ALLOW-LISTED sender is answered on every bot: silent and notAuthorized, allow and mention', async () => {
+		const ids = 'chat id: ' + OP + '\nyour id: ' + OP;
+		for (const strangers of ['silent', 'notAuthorized'] as const) {
+			for (const mode of ['allow', 'mention'] as const) {
+				const x = deps({ settings: { ...settings, privateMessage: mode, wakeupBot: '@', strangers }, chatId: OP });
+				expect(await routeUpdate(msg({ text: '/id' }), x.d), strangers + '/' + mode).toEqual({ action: 'reply', text: ids });
+				expect(x.sendPlain, strangers + '/' + mode).toHaveBeenCalledWith(ids, expect.anything());
+				expect(x.log).not.toHaveBeenCalled();
+			}
+		}
+	});
+
+	it('ADR-0153 D1 — notAuthorized bot, a stranger writing text → Not authorized. AND the refusal line', async () => {
+		const x = deps({ settings: { ...settings, privateMessage: 'allow', wakeupBot: '@', strangers: 'notAuthorized' }, chatId: STRANGER });
+		expect(await routeUpdate(stranger('hello'), x.d)).toEqual({ action: 'reply', text: NOT_AUTHORIZED });
+		expect(x.sendPlain).toHaveBeenCalledTimes(1);
+		expect(x.sendPlain).toHaveBeenCalledWith(NOT_AUTHORIZED, expect.anything());
+		expect(x.log.mock.calls).toEqual([[privateRefusalLine(STRANGER, STRANGER, undefined)]]);
+		noDsi(x);
+	});
+
+	it('ADR-0153 D4 — LID: sender <lid>@lid with the phone in remoteJidAlt → the line prints both', async () => {
+		const lid = '234436595560604@lid';
+		const x = withMode('allow', { chatId: lid });
+		const r = await routeUpdate(msg({ text: 'hi', key: { remoteJid: lid, remoteJidAlt: '628111222333@s.whatsapp.net', fromMe: false, id: 'm-lid' } }), x.d);
+		expect(r).toEqual({ action: 'ignored' });
+		silent(x);
+		expect(x.log.mock.calls).toEqual([['[whatsapp-bot] private message ignored — sender not allowed (chat ' + lid + ', sender ' + lid + ', phone 628111222333@s.whatsapp.net)']]);
+		noDsi(x);
+	});
+
+	it('ADR-0153 — a media-only message from a stranger (no text, no caption) → ignored silently, the same line', async () => {
+		const x = withMode('allow', { chatId: STRANGER, downloadMediaMessage: async () => Buffer.from('abcd') });
+		expect(await routeUpdate(msg({ text: '', message: { imageMessage: { mimetype: 'image/jpeg' } }, key: { remoteJid: STRANGER, fromMe: false, id: 'm-img' } }), x.d)).toEqual({ action: 'ignored' });
+		silent(x);
+		expect(x.log.mock.calls).toEqual([[privateRefusalLine(STRANGER, STRANGER, undefined)]]);
+		noDsi(x);
+	});
+
+	it('ADR-0153 D1 — the DEFAULT, through the REAL reader: a file with no strangers key → silent; with the key → notAuthorized', async () => {
+		const x = readDeps('whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n  privateMessage: allow\n', { chatId: STRANGER });
+		expect(x.d.settings.strangers).toBe('silent');
+		expect(await routeUpdate(stranger('hello'), x.d)).toEqual({ action: 'ignored' });
+		silent(x);
+		expect(x.log.mock.calls).toEqual([[privateRefusalLine(STRANGER, STRANGER, undefined)]]);
+		noDsi(x);
+		const old = readDeps('whatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n  privateMessage: allow\n  strangers: notAuthorized\n', { chatId: STRANGER });
+		expect(old.d.settings.strangers).toBe('notAuthorized');
+		expect(await routeUpdate(stranger('hello'), old.d)).toEqual({ action: 'reply', text: NOT_AUTHORIZED });
+	});
+
+	it('ADR-0153 D6 — disabled precedence: disabled + stranger → the disabled line ONLY, nothing sent, whatever strangers says', async () => {
+		for (const strangers of ['silent', 'notAuthorized'] as const) {
+			for (const text of ['hello', '/id']) {
+				const x = deps({ settings: { ...settings, privateMessage: 'disabled', wakeupBot: '@', strangers }, chatId: STRANGER });
+				expect(await routeUpdate(stranger(text), x.d), strangers + ' ' + text).toEqual({ action: 'ignored' });
+				silent(x);
+				expect(x.log.mock.calls, strangers + ' ' + text).toEqual([[PREFIX + 'disabled']]);
+				noDsi(x);
+			}
+		}
+	});
+
+	it('ADR-0153 D6 — disabled + an allow-listed /id → answered on a silent bot (AC16 stays green)', async () => {
+		const x = withMode('disabled'); // the fixture is silent
+		expect(x.d.settings.strangers).toBe('silent');
+		expect(await routeUpdate(msg({ text: '/id' }), x.d)).toEqual({ action: 'reply', text: 'chat id: ' + OP + '\nyour id: ' + OP });
 		expect(x.log).not.toHaveBeenCalled();
 	});
 

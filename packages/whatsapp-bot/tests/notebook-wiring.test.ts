@@ -12,7 +12,7 @@ import { startStatusListener } from '@deepseek-insight/chat-bridge/status-listen
 import { cadenceSeam, ctxSeam, notebookLogFor, promptAndTurnForTest as promptAndTurn, NO_SESSION_YET, routeUpdate, startCadenceTimer, type BotDeps, type WaMessage } from '../src/index.ts';
 
 const OP = '1@s.whatsapp.net';
-const settings: BotDeps['settings'] = { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow', notebook: { contextWindow: 1_000_000, rotateAtPercent: 40, hardStopPercent: 50 } };
+const settings: BotDeps['settings'] = { allowJids: [OP], allowGroups: false, agentPreset: 'bot-ops', privateMessage: 'allow', strangers: 'silent', notebook: { contextWindow: 1_000_000, rotateAtPercent: 40, hardStopPercent: 50 } };
 
 /** A session whose last usage is `percent` of a 1,000,000 window (ADR-0133 D1 shape: uncached input + cache read). */
 const loaded = (percent: number): DsiEventsResult => ({

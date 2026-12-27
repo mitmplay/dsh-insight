@@ -90,6 +90,36 @@ describe('readWhatsAppSettings / botSettingsOf — wakeupBot and the private-cha
 		expect(readWhatsAppSettings(path).token).toBe('');
 	});
 });
+// ADR-0153 D1: a private sender not on the allow-list is silent unless the bot says `strangers: notAuthorized` (The Silent Stranger, 1.2-T).
+describe('botSettingsOf — strangers (ADR-0153 D1)', () => {
+	it('a spec with no strangers key → silent (the default the new router tests measure)', () => {
+		const s = botSettingsOf({ name: 'wa', allowJids: [], allowGroups: false, agentPreset: 'bot-std' });
+		expect(s.strangers).toBe('silent');
+		expect('strangersRaw' in s).toBe(false);
+	});
+
+	it('strangers: notAuthorized → carried to the router', () => {
+		const s = botSettingsOf({ name: 'wa', allowJids: [], allowGroups: false, agentPreset: 'bot-std', strangers: 'notAuthorized' });
+		expect(s.strangers).toBe('notAuthorized');
+	});
+
+	it('a spec with strangers: null + a raw value → silent, and the raw never reaches the router', () => {
+		const s = botSettingsOf({ name: 'wa', allowJids: [], allowGroups: false, agentPreset: 'bot-std', strangers: null, strangersRaw: 'loud' });
+		expect(s.strangers).toBe('silent');
+		expect('strangersRaw' in s).toBe(false);
+		expect(JSON.stringify(s)).not.toContain('loud');
+	});
+
+	it('readWhatsAppSettings over a real YAML carries the key through, verbatim', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'wa-settings-strangers-'));
+		const path = join(dir, 'settings.yaml');
+		writeFileSync(path, 'dsitoken: t\nwhatsapp:\n  allowJids: ["1@s.whatsapp.net"]\n  strangers: notAuthorized\n', 'utf-8');
+		const s = readWhatsAppSettings(path);
+		expect(s.bots[0]?.strangers).toBe('notAuthorized');
+		expect(botSettingsOf(s.bots[0]!, s.wakeupBot, s.notebook).strangers).toBe('notAuthorized');
+	});
+});
+
 // ADR-0133 D2: the top-level `notebook` block rides only when the file has it; absent = off (D5).
 describe('readWhatsAppSettings / botSettingsOf — notebook block (ADR-0133 D2)', () => {
 	it('absent → no notebook key on the settings or the bot view', () => {

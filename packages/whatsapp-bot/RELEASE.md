@@ -1,5 +1,11 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
+## 0.13.0
+
+2026-12-27 — **The Silent Stranger (ADR-0153).** Publish is **operator-gated**. Bumped from 0.12.2 as MINOR (pre-1.0: feature; the default for unknown private senders changes from a reply to silence). Lockstep: root `bots.whatsapp` pin = 0.13.0; the bot compiles `@deepseek-insight/chat-bridge` 0.13.0 sources in.
+
+- **Strangers are silent by default (`src/index.ts`, `d17bd75e`, `fc82cf92`)** — a private sender not on `allowJids` gets nothing on every `privateMessage` mode — no reply, no DSI call, `/id` included — and one log line `[whatsapp-bot] private message ignored — sender not allowed (chat <chatId>, sender <sender>, phone <alt or unknown>)` (`privateRefusalLine`); `strangers: notAuthorized` on the bot entry restores the `Not authorized.` reply (the log line is still written); `disabled` keeps its own line, a listed sender's `/id` still answers on every bot; the boot line gains `— strangers: <silent | notAuthorized>` and `— strangers "<value>" not understood, using silent` on a typo. README step 4 reads the sender id from the log line. Pinned by `tests/router.test.ts`, `tests/settings.test.ts`, `tests/boot.test.ts`.
+
 ## 0.12.2
 
 2026-12-23 — **The Bots Read the Stamp (ADR-0140, D1–D3).** Publish is **operator-gated**. Bumped from 0.12.1 as PATCH (fix). Lockstep: root `bots.whatsapp` pin = 0.12.2; the bot compiles `@deepseek-insight/chat-bridge` 0.11.0 sources in (`dist/chat-bridge/src/home.js` carries the resolver).

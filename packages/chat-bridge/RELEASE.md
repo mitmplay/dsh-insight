@@ -1,5 +1,11 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
+## 0.13.0
+
+2026-12-27 — **The Silent Stranger (ADR-0153).** Publish is **operator-gated**. Bumped from 0.12.0 as MINOR (pre-1.0: feature). Lockstep with `@deepseek-insight/dsi` 0.27.3 and `@deepseek-insight/whatsapp-bot` 0.13.0 (the bot compiles these sources in).
+
+- **`strangers` on a WhatsApp bot entry (`src/bots-config.ts`, `d17bd75e`)** — `WhatsAppBotSpec.strangers?: 'notAuthorized' | null` and `strangersRaw?: unknown`, parsed beside `privateMessage` (`isStrangersMode`): the one understood value is `notAuthorized`, absent adds no property, a value not understood is `null` with the file's value in `strangersRaw` for the bot's boot line. Pinned by `tests/bots-config.test.ts`.
+
 ## 0.12.0
 
 2026-12-24 — **The Brain Home Follows the Digit (ADR-0141).** Publish is **operator-gated**. Bumped from 0.11.0 as MINOR (new exports).

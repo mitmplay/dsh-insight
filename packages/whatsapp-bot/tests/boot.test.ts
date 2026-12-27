@@ -418,6 +418,16 @@ describe('boot — the shared inbox (ADR-0113): the boot line, and the one place
 		expect(main).toContain('botSettingsOf(spec, settings.wakeupBot, settings.notebook)'); // the section's wake character reaches the router
 	});
 
+	// ADR-0153 D5: the same one line names the strangers mode, and a value it did not understand (The Silent Stranger, 1.3-T).
+	it('the boot line names the strangers mode, and the raw value only when it is not understood — still ONE "private messages:" line', () => {
+		expect(main).toContain('— strangers: ${botSettings.strangers}'); // silent (default) or notAuthorized, on the same line
+		expect(main).toContain('not understood, using silent');
+		expect(main).toContain("spec.strangersRaw !== undefined ?"); // the raw clause is conditional — nothing appended otherwise
+		expect(main).toContain("spec.strangersRaw !== undefined ? ` — strangers ${JSON.stringify(spec.strangersRaw ?? null)} not understood, using silent` : ''");
+		expect(main.match(/ private messages: /g)).toHaveLength(1); // still ONE line, never two
+		expect(main.match(/strangers: \$\{botSettings\.strangers\}/g)).toHaveLength(1);
+	});
+
 	it('AC21 — routeUpdate calls privateGate, exactly once, and imports it from its own module (D9)', () => {
 		expect(router.match(/privateGate\(/g)).toHaveLength(1);
 		expect(src).toContain("from './private-gate.ts'");
@@ -426,14 +436,18 @@ describe('boot — the shared inbox (ADR-0113): the boot line, and the one place
 	it('AC21 — the two refusal lines are the router\'s (D6): disabled, and no wake word with the chat and the sender', () => {
 		expect(router).toContain('private message ignored — disabled`);');
 		expect(router).toContain('private message ignored — no wake word (chat ${deps.chatId}, sender ${sender})`);');
-		expect(router.match(/private message ignored —/g)).toHaveLength(2);
-		// the order of the matrix (amendment 2026-12-11a b): disabled is asked BEFORE the allow-list, the wake test AFTER it
+		expect(router.match(/private message ignored —/g)).toHaveLength(2); // the two written here; the stranger's line comes from privateRefusalLine
+		// the order of the matrix (amendment 2026-12-11a b, ADR-0153 D3/D6): the allow-list is computed first; /id answers ONLY a listed
+		// sender (every bot, disabled included — AC16); disabled is asked BEFORE the allow-list's refusal, the wake test AFTER it
 		const disabledAt = router.indexOf('private message ignored — disabled');
 		const allowedAt = router.indexOf('const allowed = isAllowedSender(');
 		const noWakeAt = router.indexOf('private message ignored — no wake word');
-		expect(disabledAt).toBeLessThan(allowedAt);
+		const idAt = router.indexOf("first.name === '/id' && allowed"); // guarded by the allow-list: a stranger's /id is refused below
 		expect(allowedAt).toBeLessThan(noWakeAt);
-		expect(router.indexOf("first.name === '/id'")).toBeLessThan(disabledAt); // /id answers before every gate (D5)
+		expect(allowedAt).toBeLessThan(idAt);
+		expect(idAt).toBeLessThan(disabledAt);
+		expect(disabledAt).toBeLessThan(router.indexOf('privateRefusalLine(deps.chatId, sender, senderAlt)')); // the stranger's refusal, under disabled (D6)
+		expect(src).toContain("private message ignored — sender not allowed (chat ${chatId}, sender ${sender}, phone ${senderAlt ?? 'unknown'})");
 		// the group branch is not edited: it still ends on its own line, and `group` never reaches the gate
 		expect(router).toContain('group message ignored — ${reason} (chat ${deps.chatId}, sender ${sender})');
 		expect(router).toContain('const gate = group ? undefined : privateGate(deps.settings, gateInput, isMentioned(msg.mentions, deps.me, deps.meLid));');
