@@ -17,7 +17,7 @@ that answers "which bots are declared?" from `~/.dsi/settings.yaml`. Import it; 
 names (RCA 2026-12-07, *The Door That Kept the Old Names*).
 
 `crid.ts` is the CRID base (ADR-0154 D1–D3): `cleanCrid` (the one cleaner — `chat-map.ts` re-exports it), `cridTag`,
-`cridLine({ id, channel, botName, scope })`, `withCridLine` and `telegramCridId(chatId, messageId)` — the first line of
+`cridTagFor({ id, channel })` (the tag a prompt's line and the bot's log line both carry — a Telegram id verbatim, never cleaned), `cridLine({ id, channel, botName, scope })`, `withCridLine` and `telegramCridId(chatId, messageId)` — the first line of
 every prompt on both doors. Pure: it imports nothing.
 
 ```js

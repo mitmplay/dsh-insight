@@ -1,5 +1,11 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.14.1
+
+2026-12-29 — **The log line carries the prompt's tag (ADR-0154 D3/D6, live-gate finding).** Publish is **operator-gated**. Bumped from 0.14.0 as PATCH (pre-1.0: fix). Lockstep: root `bots.telegram` pin = 0.14.1; the bot compiles `@deepseek-insight/chat-bridge` 0.14.1 sources in.
+
+- **The `message from` log line uses `cridTagFor` (`src/index.ts`, `c9cd74fc`)** — `[crid:<chatId>/<messageId>]` with the `-` and `/` intact, byte-equal to the tag at the start of the prompt (the 0.14.0 line went through `cridTag` and read `[crid:100381712185415859]`). `cridTag` is no longer imported here. Pinned by `tests/crid.test.ts` (AC36: the prompt's tag `toBe` `cridTagFor` on the same facts and `not.toBe` the cleaning tag; a source pin that the handler's suffix is `cridTagFor({ … channel: 'Telegram' })` and `cridTag(` is nowhere in `index.ts`). Tg 441/441.
+
 ## 0.14.0
 
 2026-12-29 — **The CRID Base (ADR-0154).** Publish is **operator-gated**. Bumped from 0.13.2 as MINOR (pre-1.0: feature). Lockstep: root `bots.telegram` pin = 0.14.0; the bot compiles `@deepseek-insight/chat-bridge` 0.14.0 sources in (`dist/chat-bridge/src/crid.js` is the 21st bridge module — the dist lists in `tests/publish/*.test.ts` grew with it).

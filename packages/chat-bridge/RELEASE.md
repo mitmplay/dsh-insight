@@ -1,5 +1,11 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
+## 0.14.1
+
+2026-12-29 — **The log line carries the prompt's tag (ADR-0154 D3/D6, live-gate finding).** Publish is **operator-gated**. Bumped from 0.14.0 as PATCH (pre-1.0: fix). Lockstep with `@deepseek-insight/dsi` 0.28.1 and `@deepseek-insight/telegram-bot` 0.14.1.
+
+- **`cridTagFor({ id, channel })` exported (`src/crid.ts`, `c9cd74fc`)** — the channel-aware tag (`cridLine` already used it privately): WhatsApp ids cleaned, a Telegram id verbatim under `^-?\d+/\d+$`. The 0.14.0 live gate read two different tags for one message because the Telegram log line went through the cleaning `cridTag` (`[crid:100381712185415859]` against the prompt's `[crid:-1003817121854/15859]`). Pinned by `tests/crid.test.ts` (AC35). CB 414 passed + 1 skipped.
+
 ## 0.14.0
 
 2026-12-29 — **The CRID Base (ADR-0154).** Publish is **operator-gated**. Bumped from 0.13.0 as MINOR (pre-1.0: feature). Lockstep with `@deepseek-insight/dsi` 0.28.0, `@deepseek-insight/telegram-bot` 0.14.0 and `@deepseek-insight/whatsapp-bot` 0.13.1 (both bots compile these sources in).

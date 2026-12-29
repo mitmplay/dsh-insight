@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
-import { cridTag, telegramCridId } from '@deepseek-insight/chat-bridge/crid.ts';
+import { cridTag, cridTagFor, telegramCridId } from '@deepseek-insight/chat-bridge/crid.ts';
 import { type ChatMap } from '@deepseek-insight/chat-bridge/chat-map.ts';
 import { DsiClientError, type DsiClient, type DsiEventsResult, type DsiSkillRow } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { NOTEBOOK_HEADER } from '@deepseek-insight/chat-bridge/notebook.ts';
@@ -193,14 +193,26 @@ describe('src/index.ts — the source pins (BC-6, ADR-0154 D5–D6)', () => {
 		expect(src).toContain("channel: 'Telegram', botName: deps.botName, scope: isGroup ? 'group' : 'private'");
 	});
 
-	it('AC26 — the per-update log line: `message from`, and the tag cridTag(telegramCridId(chatId, update.messageId)) appended right before it; (media) for an empty text', () => {
+	it('AC36 (replaces AC26, wave 5) — the log line\'s tag IS the prompt\'s tag: a group @me update (tg-1, messageId 4123) → the prompt begins with cridTagFor\'s tag for the same two facts, and the handler builds its suffix with cridTagFor(… channel: Telegram) — never cridTag(', async () => {
+		const { d, client } = deps({ chatId: -100, group: { me: 'tg_1', peers: ['tg_2'] }, map: session(-100) });
+		const u = upd({ chat: { id: -100, title: 'Ops' }, text: '@tg_1 hello' });
+		await routeUpdate(u, d);
+		const text = once(promptText(client));
+		const promptTag = text.slice(0, text.indexOf(']') + 1);
+		expect(promptTag).toBe('[crid:-100/4123]');
+		// the suffix the handler stamps: the same two facts the log line reads — update.chat.id and update.messageId
+		const logTag = cridTagFor({ id: telegramCridId(u.chat.id, u.messageId), channel: 'Telegram' });
+		expect(logTag).toBe(promptTag);
+		// what the live gate read on 2026-12-29 — the cleaning tag — is NOT it
+		expect(cridTag(telegramCridId(u.chat.id, u.messageId))).not.toBe(promptTag);
 		const handler = src.slice(src.indexOf("bot.on('message'"));
 		const lines = handler.split('\n');
 		const at = lines.findIndex((l) => l.includes('message from'));
 		expect(at).toBeGreaterThan(0);
-		expect(lines[at - 1]).toContain('cridTag(telegramCridId(chatId, update.messageId))');
+		expect(lines[at - 1]).toContain("cridTagFor({ id: telegramCridId(chatId, update.messageId), channel: 'Telegram' })");
 		expect(lines[at]).toContain("'(media)'");
 		expect(lines[at]).toContain('${cridSuffix.length > 0 ? \' \' + cridSuffix : \'\'}');
+		expect(src).not.toContain('cridTag('); // the cleaning tag never sees a Telegram id in this file
 	});
 
 	it('AC25 (wave 4) — promptAndStream takes `lead?:`; withCridLine( occurs inside it only on the stack line; routeUpdate passes the BODY with { header, crid }', () => {

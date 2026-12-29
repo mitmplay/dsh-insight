@@ -1,3 +1,14 @@
+## 0.28.1
+
+Bumped from 0.28.0 — one fix from the CRID live gate: the Telegram bot's `message from` log line carries the prompt's tag byte for byte, so a ledger row and a log row are matched by one grep.
+
+### Bug fixes
+- **The Telegram log line's tag was cleaned (ADR-0154 D3/D6)** — 0.28.0's log line went through `cridTag`, which keeps letters and digits only, so for one message the ledger read `[crid:-1003817121854/15859]` and the log `[crid:100381712185415859]`. `cridTagFor({ id, channel })` is exported from `packages/chat-bridge/src/crid.ts` and the handler's suffix uses it; a Telegram id is written verbatim, a WhatsApp id still cleaned. Pinned by `packages/chat-bridge/tests/crid.test.ts` (AC35) and `packages/telegram-bot/tests/crid.test.ts` (AC36 — the two tags compared) — `c9cd74fc`. Spec wave 5 `dev/specs/2026-12/2026-12-29 - The CRID Base` — `9d7e3804`, `c9cd74fc`.
+
+### Sub-packages
+- chat-bridge 0.14.0 → 0.14.1 — `cridTagFor` exported (published separately; the installed dsi requires it through its range)
+- telegram-bot 0.14.0 → 0.14.1 — the log line's tag equals the prompt's (pinned in root `package.json` `bots.telegram`; `--tg` installs/aligns it)
+
 ## 0.28.0
 
 Bumped from 0.27.3 — the CRID base: a Telegram prompt says it came from Telegram, with a chat-and-message id that is unique across every chat and bot, built by one module both doors import; a folder link reveals the tree instead of opening a file tab; `/new` resolves its workspace from the chip list.

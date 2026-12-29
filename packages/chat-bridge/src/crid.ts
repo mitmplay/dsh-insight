@@ -53,10 +53,13 @@ export function cridTag(id: string | null | undefined): string {
 const TELEGRAM_CRID_RE = /^-?\d+\/\d+$/;
 
 /**
- * The tag for the door: WhatsApp ids are cleaned through `cridTag`; a Telegram id is the two numbers on the update and
- * is NEVER cleaned (ADR-0154 D3 — the `-` and the `/` must survive), only checked to be exactly that. `''` otherwise.
+ * The tag for the door — the `[crid:<id>]` a prompt's line and the bot's per-update log line both carry, built from the
+ * same facts so the two strings are equal (ADR-0154 D3, D6; the live gate of 2026-12-29 read two different tags
+ * because the log line went through `cridTag`). WhatsApp ids are cleaned through `cridTag`; a Telegram id is the two
+ * numbers on the update and is NEVER cleaned (the `-` and the `/` must survive), only checked to be exactly that.
+ * `''` otherwise. A log line for a Telegram update MUST use this, never `cridTag`.
  */
-function cridTagFor(facts: CridFacts): string {
+export function cridTagFor(facts: Pick<CridFacts, 'id' | 'channel'>): string {
 	if (facts.channel !== 'Telegram') return cridTag(facts.id);
 	const id = facts.id;
 	return typeof id === 'string' && TELEGRAM_CRID_RE.test(id) ? `[crid:${id}]` : '';

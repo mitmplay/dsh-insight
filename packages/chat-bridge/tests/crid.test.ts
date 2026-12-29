@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import { cridLine, cridTag, telegramCridId, withCridLine } from '../src/crid.ts';
+import { cridTagFor } from '../src/crid.ts';
 import { cleanCrid as cleanCridFromMap } from '../src/chat-map.ts';
 import { cleanCrid } from '../src/crid.ts';
 
@@ -72,6 +73,13 @@ describe('crid — the line a bot prompt begins with (ADR-0115 D1–D4)', () => 
 	it('AC13 — an update without a message id → no id, and so no line', () => {
 		expect(telegramCridId(7, undefined)).toBeUndefined();
 		expect(cridLine({ id: telegramCridId(7, undefined), channel: 'Telegram', botName: 'tg-1', scope: 'private' })).toBe('');
+	});
+
+	it('AC35 — cridTagFor, the tag for the door: a Telegram id verbatim (the live gate\'s id of 2026-12-29), a WhatsApp id cleaned, a non-id → no tag', () => {
+		expect(cridTagFor({ id: '-1003817121854/15859', channel: 'Telegram' })).toBe('[crid:-1003817121854/15859]');
+		expect(cridTagFor({ id: '3EB0ABC==', channel: 'WhatsApp' })).toBe('[crid:3EB0ABC]');
+		expect(cridTagFor({ id: 'bad id', channel: 'Telegram' })).toBe('');
+		expect(cridTagFor({ id: telegramCridId(7, undefined), channel: 'Telegram' })).toBe('');
 	});
 });
 

@@ -26,7 +26,7 @@ import { readDsiToken } from '@deepseek-insight/chat-bridge/dsi-token.ts';
 
 import { downloadTelegramMedia, landTelegramMedia, TELEGRAM_FILE_CAP_BYTES, type DownloadedTelegramMedia, type TelegramMediaLoader } from './attachments.ts';
 import { cleanCrid, clearCadence, clearSession, get, keyOf, loadChatMap, saveChatMap, setCadence, setCwd, setNotebook, setSession, touchChat, type ChatMap, type ChatTouchMeta } from '@deepseek-insight/chat-bridge/chat-map.ts';
-import { cridLine, cridTag, telegramCridId, withCridLine } from '@deepseek-insight/chat-bridge/crid.ts';
+import { cridLine, cridTagFor, telegramCridId, withCridLine } from '@deepseek-insight/chat-bridge/crid.ts';
 import { beatText, dueCadences, everyLabel, parseEveryArg, settleCadence, type BeatOutcome } from '@deepseek-insight/chat-bridge/cadence.ts';
 import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { classifyPromptError, confirmSessionMissing, imagesToLandings, isSessionNotFound, noImagesLine, recoverStaleSession, withLandedPaths } from '@deepseek-insight/chat-bridge/prompt-fallback.ts';
@@ -1310,8 +1310,9 @@ export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly 
 		if (!update) return;
 		const chatId = update.chat.id;
 		// ADR-0154 D6: one line per update, commands included — a command sends no prompt, so only this log carries its id.
+		// The tag is cridTagFor's, the one the prompt's line carries (D3: a Telegram id is verbatim, never cleaned) — cridTag would drop the `-` and the `/`.
 		const text = (update.text ?? update.caption ?? '').trim();
-		const cridSuffix = cridTag(telegramCridId(chatId, update.messageId));
+		const cridSuffix = cridTagFor({ id: telegramCridId(chatId, update.messageId), channel: 'Telegram' });
 		console.log(`[telegram-bot] message from ${update.from.id} in ${chatId}: ${text.length > 0 ? JSON.stringify(text.slice(0, 60)) : '(media)'}${cridSuffix.length > 0 ? ' ' + cridSuffix : ''}`);
 		const out: TelegramOut = createTelegramOut(ctx.api, chatId, console.error, topicMemory.reader(chatId), () => topicMemory.forget(chatId));
 			const deps: BotDeps = { settings, client, map, save, chatId, out, load, ownership, ...(group === undefined ? {} : { group }), topicName, notebookLog: (entry) => appendNotebookLog(notebookLogFor(env, ident.name, chatId), entry), botName: ident.name };
