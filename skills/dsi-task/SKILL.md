@@ -111,6 +111,21 @@ schedule id (and `schedule_create`); every other candidate reads 0. Verify befor
 refusal is proof you picked yourself, not a reason to ask the operator.
 <!-- RCA: 2026-12-17 deepseek-insight The Start Handshake — Step 1's fallback (2) named the delivered-to session as the dispatcher; the executor 'resolved' its own id, skipped Step 8 as a self-send, and the operator had to demand the report. -->
 
+**Return channel — prove it at KICKOFF, before Wave 1 (2026-12-28, RCA "The Doorbell That Was Never Rung").**
+Resolving the dispatcher id is not enough: the planner is PAUSED after `schedule_create` (AGENTS.md,
+NO POLLING ROUNDS) and only a message wakes its DoD gate — the doorbell is mandatory, not a courtesy.
+So Step 1 also proves you can REACH the dispatcher, in this order: (1) a `session_send_message` tool
+declared in this session; (2) the operator's DSI floor — `POST http://127.0.0.1:5175/api/dsh/session/<planner>/prompt`
+with JSON `{"text":"…"}`, expecting `{"ok":true,"accepted":true}` (`deepseek-insight/src/routes/api/dsh/session/[sessionId]/prompt/+server.ts`;
+any HTTP client works). Send ONE kickoff line through the first channel that answers: "executor <spec> started,
+return-channel=<1|2>, report → <report file>" and append `<time> return-channel=<1|2>` to the report file.
+If neither answers: append `<time> STOPPED wave 0 reason=no-return-channel` and make that the FIRST line of
+your chat answer, asking the operator how to reach the planner — never run four waves on an unproven loop.
+At the end (Step 8) ring the SAME channel; if it fails, try the other once; if both fail, write
+`STOPPED … reason=doorbell` and say so — never end silently. Finding a channel needs no wider access;
+rule 6 (no escalation) is untouched. **For the planner:** a kickoff line is proof of life, not the report —
+keep waiting; resume on the final doorbell or on the operator's word.
+
 > **Handoff-valid (2026-11-07, the 5.7M lesson):** this skill is designed to be loaded by a FRESH
 > NORMAL session dispatched by the planner via `schedule_create` `new_once` (AGENTS.md, Split-Session
 > Execution — never a subagent: Step 3.10/Step 4 need depth-1 children) — Step 1's

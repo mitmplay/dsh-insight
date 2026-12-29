@@ -197,6 +197,91 @@ describe('resolveWorkspaceToken', () => {
 		const r = await resolveWorkspaceToken('whatever');
 		expect(r.note).toContain('the registry is empty'); // every row filtered
 	});
+
+	// ── D5′ ladder (2026-12-29, New Resolver Matches the Chips) ──────────────
+	const RENAMED = [
+		{ title: 'Agentic-AI Loh', path: '/Users/op/agentic-ai' },
+		{ title: 'deepseek-chat', path: '/Users/op/deepseek-chat' }
+	];
+	function stubRegistry(workspaces: unknown[], sessions?: unknown) {
+		stubFetch([{ test: (u) => u.endsWith('/api/dsh/sessions'), respond: () => jsonRes({ ok: true, workspaces, sessions }) }]);
+	}
+
+	it('a renamed workspace is aimable by its folder name, case-insensitively (tier 4); the title still wins (tier 1)', async () => {
+		stubRegistry(RENAMED, []);
+		expect(await resolveWorkspaceToken('agentic-ai')).toEqual({ path: '/Users/op/agentic-ai' });
+		expect(await resolveWorkspaceToken('Deepseek-Chat')).toEqual({ path: '/Users/op/deepseek-chat' });
+		expect(await resolveWorkspaceToken('Agentic-AI Loh')).toEqual({ path: '/Users/op/agentic-ai' });
+	});
+
+	it('a ghost cwd resolves to its path by chip label and by exact path (tier 3 / tier 2)', async () => {
+		stubRegistry([{ title: 'alpha', path: '/w/alpha' }], [{ workspace: '/g/tmp', sessionId: 's1' }]);
+		expect(await resolveWorkspaceToken('tmp')).toEqual({ path: '/g/tmp' });
+		expect(await resolveWorkspaceToken('/g/tmp')).toEqual({ path: '/g/tmp' });
+	});
+
+	it('an ambiguous basename refuses at the tier it repeats — chip label, then case-insensitive basename', async () => {
+		stubRegistry([], [{ workspace: '/a/tmp', sessionId: 's1' }, { workspace: '/b/tmp', sessionId: 's2' }]);
+		const ghostDup = await resolveWorkspaceToken('tmp');
+		expect(ghostDup.note).toContain('matches several workspaces — /a/tmp ("tmp"), /b/tmp ("tmp")');
+		expect(ghostDup.path).toBeUndefined();
+		stubRegistry([{ title: 'A WS', path: '/a/tmp' }, { title: 'B WS', path: '/b/tmp' }], []);
+		const titledDup = await resolveWorkspaceToken('TMP');
+		expect(titledDup.note).toContain('matches several workspaces — /a/tmp ("A WS"), /b/tmp ("B WS")');
+		expect(titledDup.path).toBeUndefined();
+	});
+
+	it('the miss note lists the chips — title (basename) when they differ, title or basename alone otherwise, ghosts included', async () => {
+		stubRegistry(RENAMED, [{ workspace: '/g/scratch', sessionId: 's1' }]);
+		const miss = await resolveWorkspaceToken('zzz-not-a-ws');
+		expect(miss.note).toBe('/new: no workspace "zzz-not-a-ws" — the registry holds: Agentic-AI Loh (agentic-ai), deepseek-chat, scratch; adopt a new one with /workspace <full-path>');
+	});
+
+	it('legacy fixtures stay green: no sessions key, or a malformed one, leaves tiers 3/4 seeing registry rows only', async () => {
+		stubRegistry([{ title: 'alpha', path: '/w/alpha' }]);
+		expect(await resolveWorkspaceToken('alpha')).toEqual({ path: '/w/alpha' });
+		expect(await resolveWorkspaceToken('ALPHA')).toEqual({ path: '/w/alpha' }); // the registry row's own basename
+		stubRegistry([{ title: 'alpha', path: '/w/alpha' }], 'not-an-array');
+		const miss = await resolveWorkspaceToken('nope');
+		expect(miss.note).toContain('the registry holds: alpha');
+		expect(miss.note).not.toContain('(');
+	});
+
+	// ── D5″ ghost normalization (2026-12-29, Ghost Normalization amendment) ──
+
+	it('N1: a ghost whose path holds a /~ segment is dropped — the basename tier no longer sees a phantom twin', async () => {
+		stubRegistry(RENAMED, [
+			{ workspace: '/Users/op/agentic-ai', sessionId: 's1' },
+			{ workspace: '/Users/op/agentic-ai/deepseek-harness/~/agentic-ai', sessionId: 's2' }
+		]);
+		expect(await resolveWorkspaceToken('agentic-ai')).toEqual({ path: '/Users/op/agentic-ai' });
+		const miss = await resolveWorkspaceToken('zzz-not-a-ws');
+		expect(miss.note).toBe('/new: no workspace "zzz-not-a-ws" — the registry holds: Agentic-AI Loh (agentic-ai), deepseek-chat; adopt a new one with /workspace <full-path>');
+	});
+
+	it('N2: a trailing-slash ghost merges into its un-slashed twin — ghost twins sum, a lone ghost is re-keyed', async () => {
+		stubRegistry([], [
+			{ workspace: '/g/tmp', sessionId: 's1' },
+			{ workspace: '/g/tmp/', sessionId: 's2' },
+			{ workspace: '/g/other/', sessionId: 's3' }
+		]);
+		expect(await resolveWorkspaceToken('tmp')).toEqual({ path: '/g/tmp' }); // was: matches several
+		expect(await resolveWorkspaceToken('/g/other')).toEqual({ path: '/g/other' }); // re-keyed, count kept
+		const miss = await resolveWorkspaceToken('zzz-not-a-ws');
+		expect(miss.note).toContain('the registry holds: other, tmp;'); // one chip per folder
+	});
+
+	it('N2 spares the registry: a registry row with a trailing slash keeps its key; its slashed ghost twin is absorbed unchanged', async () => {
+		stubRegistry([{ title: 'Slash WS', path: '/w/slash/' }], [
+			{ workspace: '/w/slash/', sessionId: 's1' },
+			{ workspace: '/w/slash//', sessionId: 's2' }
+		]);
+		expect(await resolveWorkspaceToken('Slash WS')).toEqual({ path: '/w/slash/' });
+		expect(await resolveWorkspaceToken('/w/slash/')).toEqual({ path: '/w/slash/' });
+		expect(await resolveWorkspaceToken('SLASH')).toEqual({ path: '/w/slash/' }); // unique, not several
+		const miss = await resolveWorkspaceToken('zzz-not-a-ws');
+		expect(miss.note).toContain('the registry holds: Slash WS (slash);');
+	});
 });
 describe('runWorkspaceLine — degraded-wire arms', () => {
 	it('a non-JSON directory reply falls back to the HTTP status in the tilde note', async () => {

@@ -98,6 +98,8 @@ function expectedMixedPrefs(): PanelPrefs {
 				collapsedRepos: ['/r'],
 				openTabs: [],
 				activeFile: '/f',
+				// ADR-0155 D4 (2026-12-29): the revealed folder revives explicitly — absent ⇒ null.
+				revealedFolder: null,
 				width: 850
 			},
 			{ id: 'p8', kind: 'workspace-file', sessionId: 's8', path: '/a.ts', explorerPanelId: 'p7', view: 'diff', width: 900 },

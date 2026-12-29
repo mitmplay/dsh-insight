@@ -9,6 +9,51 @@
  */
 
 import type { ExecutorContext, ExecutorResult, NoteSink } from '../command-executor';
+import { workspaceLabel, workspaceOptions } from '$lib/utils/session-filters';
+import type { FilterOption } from '$lib/utils/session-filters';
+import type { DsiSessionSummary, DsiWorkspaceSummary } from '$lib/types';
+
+/**
+ * D5″ ghost normalization (2026-12-29, Ghost Normalization amendment): the
+ * resolver's row set with GHOST rows (no registry entry carries the path)
+ * normalized before the match ladder. Registry rows pass through untouched.
+ *   N1  a ghost whose path holds a `/~` segment is dropped — a folder cannot
+ *       be named `~` mid-path; it is a pre-D3 un-expanded tilde typo.
+ *   N2  one trailing `/` is stripped (root `/` except) and the ghost merges
+ *       into the un-slashed twin — a registry twin absorbs it unchanged, a
+ *       ghost twin sums the counts; a lone ghost keeps its count under the
+ *       un-slashed key.
+ * Tiers 1–4 and every note read this row set; the sidebar chips do not.
+ * @param rows `workspaceOptions` output over `sessions` ∪ registry.
+ * @param workspaces the host registry rows (title + path).
+ * @returns registry rows in their original order, ghosts normalized.
+ */
+function normalizeGhostRows(
+	rows: FilterOption[],
+	workspaces: Array<Pick<DsiWorkspaceSummary, 'title' | 'path'>>
+): FilterOption[] {
+	const registryPaths = new Set(workspaces.map((w) => w.path));
+	const ghostByKey = new Map<string, FilterOption>();
+	const out: FilterOption[] = [];
+	for (const row of rows) {
+		if (registryPaths.has(row.key)) {
+			out.push(row);
+			continue;
+		}
+		if (row.key.split('/').includes('~')) continue;
+		const key = row.key !== '/' && row.key.endsWith('/') ? row.key.slice(0, -1) : row.key;
+		if (registryPaths.has(key)) continue;
+		const twin = ghostByKey.get(key);
+		if (twin !== undefined) {
+			twin.count += row.count;
+			continue;
+		}
+		const ghost: FilterOption = { ...row, key, path: key };
+		ghostByKey.set(key, ghost);
+		out.push(ghost);
+	}
+	return out;
+}
 
 
 /**
@@ -176,41 +221,72 @@ export async function runWorkspaceLine(
 }
 
 /**
- * The D5 resolution (2026-09-15): one workspace token against the host
- * registry (GET /api/dsh/sessions carries the rows). Match order — a
- * UNIQUE exact title first, then an exact canonical path; anything else is
- * an honest note (ambiguous → the candidates, path + title; miss → the
- * /workspace pointer). Never a guess, never a client-side registry.
+ * The D5 resolution (2026-09-15; D5′ ladder 2026-12-29): one workspace
+ * token against the SAME rows the sidebar chips render — `workspaceOptions`
+ * over `sessions` ∪ the host registry, both carried by GET
+ * /api/dsh/sessions. Match order, uniqueness required at every tier: a
+ * UNIQUE exact registry title, then an exact canonical path, then an exact
+ * chip label (`workspaceDisplayLabel` — renamed workspaces and ghost cwds),
+ * then a case-insensitive basename. Anything else is an honest note
+ * (ambiguous → the candidates, path + chip label; miss → what the chips
+ * show, `title (basename)`, plus the /workspace pointer). Never a guess,
+ * never a client-side registry, never a new wire call.
+ * Ghost rows are normalized first (D5″, `normalizeGhostRows`).
  */
 export async function resolveWorkspaceToken(
 	token: string
 ): Promise<{ path?: string; note?: string }> {
-	let rows: Array<{ title: string; path: string }> = [];
+	let workspaces: Array<Pick<DsiWorkspaceSummary, 'title' | 'path'>> = [];
+	let sessions: DsiSessionSummary[] = [];
 	try {
 		const res = await fetch('/api/dsh/sessions');
 		const body = (await res.json().catch(() => null)) as
-			| { ok?: boolean; workspaces?: Array<{ title?: unknown; path?: unknown }> }
+			| {
+					ok?: boolean;
+					workspaces?: Array<{ title?: unknown; path?: unknown }>;
+					sessions?: unknown;
+				}
 			| null;
 		if (!res.ok || body?.ok !== true || !Array.isArray(body.workspaces)) {
 			return { note: `/new: the workspace registry is unavailable (HTTP ${res.status}) — try again` };
 		}
-		rows = body.workspaces
+		workspaces = body.workspaces
 			.filter((w) => typeof w.title === 'string' && typeof w.path === 'string')
 			.map((w) => ({ title: w.title as string, path: w.path as string }));
+		// Ghost cwds ride the sessions array; a malformed one reads as none.
+		sessions = Array.isArray(body.sessions)
+			? body.sessions.filter((s): s is DsiSessionSummary => typeof s === 'object' && s !== null)
+			: [];
 	} catch {
 		return { note: '/new: the workspace registry is unavailable — try again' };
 	}
-	const byTitle = rows.filter((w) => w.title === token);
-	if (byTitle.length === 1) return { path: byTitle[0].path };
-	if (byTitle.length > 1) {
-		return {
-			note: `/new: "${token}" matches several workspaces — ${byTitle.map((w) => `${w.path} ("${w.title}")`).join(', ')} — repeat with the full path`
-		};
-	}
-	const byPath = rows.find((w) => w.path === token);
-	if (byPath !== undefined) return { path: byPath.path };
+	// workspaceOptions reads only title/path off the registry rows; its `key`
+	// is the cwd path (the optional `path` mirrors it for pill tooltips).
+	const rows = normalizeGhostRows(
+		workspaceOptions(sessions, workspaces as DsiWorkspaceSummary[]),
+		workspaces
+	);
+	const registryTitle = (path: string): string | undefined => workspaces.find((w) => w.path === path)?.title;
+	const basename = (path: string): string => workspaceLabel(path);
+	const several = (hits: FilterOption[]): { note: string } => ({
+		note: `/new: "${token}" matches several workspaces — ${hits.map((w) => `${w.key} ("${w.label}")`).join(', ')} — repeat with the full path`
+	});
+	const byTitle = rows.filter((w) => registryTitle(w.key) === token);
+	if (byTitle.length === 1) return { path: byTitle[0].key };
+	if (byTitle.length > 1) return several(byTitle);
+	const byPath = rows.find((w) => w.key === token);
+	if (byPath !== undefined) return { path: byPath.key };
+	const byLabel = rows.filter((w) => w.label === token);
+	if (byLabel.length === 1) return { path: byLabel[0].key };
+	if (byLabel.length > 1) return several(byLabel);
+	const needle = token.toLowerCase();
+	const byBasename = rows.filter((w) => basename(w.key).toLowerCase() === needle);
+	if (byBasename.length === 1) return { path: byBasename[0].key };
+	if (byBasename.length > 1) return several(byBasename);
 	if (rows.length === 0) {
 		return { note: `/new: no workspace "${token}" — the registry is empty; adopt one with /workspace <full-path>` };
 	}
-	return { note: `/new: no workspace "${token}" — the registry holds: ${rows.map((w) => w.title).join(', ')}; adopt a new one with /workspace <full-path>` };
+	// The chip list verbatim: `title (basename)` when they differ, else the label.
+	const holds = rows.map((w) => (w.label === basename(w.key) ? w.label : `${w.label} (${basename(w.key)})`));
+	return { note: `/new: no workspace "${token}" — the registry holds: ${holds.join(', ')}; adopt a new one with /workspace <full-path>` };
 }

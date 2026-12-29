@@ -22,6 +22,7 @@
  * Mounting conventions copied from page-branch-mop3.test.ts /
  * root-page-branches-coverage.test.ts (reactiveTestPage seed + settle()).
  */
+import { readFileSync } from 'node:fs';
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Page from '../../src/routes/+page.svelte';
@@ -328,5 +329,15 @@ describe('+page.svelte WP4 — explorer onOpenFile arms (L841/L845)', () => {
 		expect(home.activeFile).toBe('wp4/README.md');
 		// L841 false arm -> L845 true arm: openWorkspaceFile published an intent.
 		expect(st.pendingFileIntents['pex-s']?.path).toBe('wp4/README.md');
+	});
+});
+
+// ── ADR-0155 W2.3-T: the folder-intent props ──────────────────────────
+describe('+page.svelte WP4 — folder intent props (ADR-0155 W2.3-T)', () => {
+	it('the explorer branch wires pendingOpenFolder, revealedFolder and onFolderConsumed into WorkspaceExplorerPanel', () => {
+		const page = readFileSync('src/routes/+page.svelte', 'utf8');
+		expect(page).toContain('pendingOpenFolder={floorApi.floor.pendingFolderIntents[panel.id] ?? null}');
+		expect(page).toContain('revealedFolder={panel.revealedFolder ?? null}');
+		expect(page).toContain('onFolderConsumed={(nonce) => floorApi.consumeFolderIntent(panel.id, nonce)}');
 	});
 });

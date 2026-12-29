@@ -194,14 +194,22 @@ export function setExplorerTab(panelId: string, tab: 'explorer' | 'changes'): vo
 
 /** Explorer Layout tabs (amendment 2026-09-16): the tab list and the
  * active tab are OWNER-PERSISTED entry facts. The file tabs die with
- * the panel (D5). */
+ * the panel (D5). Every path that makes a FILE active — open, activate,
+ * or a published file intent — ends a revealed folder's highlight (ADR-0155
+ * D3 amendment 2026-12-29): the file row takes over. */
+function withFileActive(ex: DsiWorkspaceExplorerPanel, patch: Partial<DsiWorkspaceExplorerPanel>): void {
+	const idx = st.panels.findIndex((p) => p.id === ex.id);
+	if (idx < 0) return;
+	st.panels = st.panels.with(idx, { ...ex, ...patch, revealedFolder: null });
+}
+
 export function openExplorerTab(panelId: string, path: string): void {
 	const idx = st.panels.findIndex((p) => p.id === panelId);
 	if (idx < 0 || st.panels[idx].kind !== 'workspace-explorer') return;
 	const ex = st.panels[idx] as DsiWorkspaceExplorerPanel;
 	const tabs = ex.openTabs ?? [];
 	const openTabs = tabs.includes(path) ? tabs : [...tabs, path];
-	st.panels = st.panels.with(idx, { ...ex, openTabs, activeFile: path });
+	withFileActive(ex, { openTabs, activeFile: path });
 }
 
 export function closeExplorerTab(panelId: string, path: string): void {
@@ -224,7 +232,7 @@ export function activateExplorerTab(panelId: string, path: string): void {
 	if (idx < 0 || st.panels[idx].kind !== 'workspace-explorer') return;
 	const ex = st.panels[idx] as DsiWorkspaceExplorerPanel;
 	if (!(ex.openTabs ?? []).includes(path)) return;
-	st.panels = st.panels.with(idx, { ...ex, activeFile: path });
+	withFileActive(ex, { activeFile: path });
 }
 
 /** The Explorer Layout drag settle (ADR D4): one DESK fact — the split
@@ -285,13 +293,20 @@ export function openWorkspaceFile(
 }
 
 /** Publish a file intent to an explorer panel and focus it. `lines` is
- * the optional #L anchor target — display metadata, not persisted. */
+ * the optional #L anchor target — display metadata, not persisted. ADR-0155
+ * D3 amendment 2026-12-29: opening a file ends a revealed folder's highlight
+ * (the file row takes over) — cleared only when one is set, so a plain file
+ * click is not an extra entry write. */
 export function publishFileIntent(
 	explorerId: string,
 	path: string,
 	lines?: { start: number; end: number } | null
 ): void {
 	st.pendingFileIntents[explorerId] = { path, nonce: ++st.fileIntentSeq, lines: lines ?? null };
+	const host = st.panels.find((p) => p.id === explorerId);
+	if (host?.kind === 'workspace-explorer' && host.revealedFolder != null) {
+		withFileActive(host, {});
+	}
 	st.selectedPanelId = explorerId;
 }
 
@@ -299,6 +314,36 @@ export function publishFileIntent(
 export function consumeFileIntent(explorerId: string, nonce: number): void {
 	if (st.pendingFileIntents[explorerId]?.nonce === nonce) {
 		st.pendingFileIntents[explorerId] = null;
+	}
+}
+
+// ── Folder intents (ADR-0155 D3) ──────────────────────────────────────
+/** Reveal a WORKSPACE FOLDER in the session's explorer: the entry switches
+ *  to the 'explorer' tab and records `revealedFolder` (persisted) in ONE
+ *  write, then a transient folder intent asks the panel to expand the
+ *  ancestors. openTabs/activeFile are untouched — a folder never opens a
+ *  tab — and `expanded` is not written here: the panel expands through
+ *  its own onToggle. No open explorer for the session ⇒ dropped (the
+ *  drag gate opens one first). */
+export function openWorkspaceFolder(sessionId: string, path: string): void {
+	const host = sessionWorkspaceExplorer(sessionId); // Shared Tree D1: the root key
+	if (!host) return;
+	const idx = st.panels.findIndex((p) => p.id === host.id);
+	if (idx < 0) return;
+	st.panels = st.panels.with(idx, { ...host, tab: 'explorer', revealedFolder: path });
+	publishFolderIntent(host.id, path);
+}
+
+/** Publish a folder intent to an explorer panel and focus it. */
+export function publishFolderIntent(explorerId: string, path: string): void {
+	st.pendingFolderIntents[explorerId] = { path, nonce: ++st.folderIntentSeq };
+	st.selectedPanelId = explorerId;
+}
+
+/** The panel consumed folder-intent nonce N — clear exactly that publish. */
+export function consumeFolderIntent(explorerId: string, nonce: number): void {
+	if (st.pendingFolderIntents[explorerId]?.nonce === nonce) {
+		st.pendingFolderIntents[explorerId] = null;
 	}
 }
 

@@ -174,28 +174,28 @@ describe('workspaceFileExists — remaining arms', () => {
 
 describe('resolveFileLinkTarget — fallback refusal arms', () => {
 	it('listRoot throws → null (drop stands)', async () => {
-		const exists = vi.fn(async () => false);
+		const exists = vi.fn(async (): Promise<null> => null);
 		const listRoot = vi.fn(async () => {
 			throw new Error('refused');
 		});
 		await expect(resolveFileLinkTarget('s1', 'src/a.ts', '/ws', exists, listRoot)).resolves.toBeNull();
 	});
 	it('resolved with dot-dot skips the deep fallback', async () => {
-		const exists = vi.fn(async () => false);
+		const exists = vi.fn(async (): Promise<null> => null);
 		const listRoot = vi.fn(async () => ['x']);
 		await expect(resolveFileLinkTarget('s1', '../a.ts', null, exists, listRoot)).resolves.toBeNull();
 		expect(listRoot).not.toHaveBeenCalled();
 	});
 	it('empty resolved path skips the deep fallback', async () => {
-		const exists = vi.fn(async () => false);
+		const exists = vi.fn(async (): Promise<null> => null);
 		const listRoot = vi.fn(async () => ['x']);
 		await expect(resolveFileLinkTarget('s1', '', null, exists, listRoot)).resolves.toBeNull();
 		expect(listRoot).not.toHaveBeenCalled();
 	});
 	it('fallback skips junk dir names and keeps probing', async () => {
-		const exists = vi.fn(async (_s: string, p2: string) => p2 === 'ok/src/a.ts');
+		const exists = vi.fn(async (_s: string, p2: string): Promise<'file' | null> => (p2 === 'ok/src/a.ts' ? 'file' : null));
 		const listRoot = vi.fn(async () => ['', '.', '..', 'ok']);
-		await expect(resolveFileLinkTarget('s1', 'src/a.ts', null, exists, listRoot)).resolves.toBe('ok/src/a.ts');
+		await expect(resolveFileLinkTarget('s1', 'src/a.ts', null, exists, listRoot)).resolves.toEqual({ path: 'ok/src/a.ts', kind: 'file' });
 	});
 });
 

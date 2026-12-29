@@ -357,6 +357,10 @@ describe('+page.svelte mop — seed/cold ?? fallbacks', () => {
 		expect(addPanelFromSidebar({ sessionId: 's-tail', agentPreset: null })).toBe(true);
 		await settle();
 		await settle();
+		// The cold twin's two fetches each cross the ADR-0152 D3 deadlineFetch
+		// boundary (one extra async hop per fetch); the chain lands on the
+		// third settle, not the second.
+		await settle();
 		expect(target.querySelector('[data-testid="load-older-sentinel"]')).not.toBeNull();
 	});
 });

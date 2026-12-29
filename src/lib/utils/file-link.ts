@@ -224,19 +224,26 @@ export function resolveFileLinkPath(path: string, root: string | null | undefine
 		if (idx > 0) return value.slice(idx + marker.length);
 	}
 	return value;
-}/**
- * The existence gate (ADR D3): probe the dirname via the confined tree
- * route and require the basename in the listing. Any refusal (404
- * missing/outside, 415, 502, transport) resolves false — the click
- * drops. Uses the injected fetch so tests mount the double.
+}
+
+/** What the host says a workspace entry is: a file or a directory. An
+ *  `'other'` entry (socket, broken symlink) is neither — it resolves null. */
+export type WorkspaceEntryKind = 'file' | 'directory';
+
+/**
+ * The kind gate (ADR-0155 D2): probe the dirname via the confined tree
+ * route and read the matching entry's `type`. Any refusal (404
+ * missing/outside, 415, 502, transport), an absent name, or an `'other'`
+ * entry resolves null — the click drops. Uses the injected fetch so tests
+ * mount the double.
  */
-export async function workspaceFileExists(
+export async function workspaceEntryKind(
 	sessionId: string,
 	path: string,
 	fetchImpl: typeof fetch = fetch
-): Promise<boolean> {
+): Promise<WorkspaceEntryKind | null> {
 	const clean = path.split('#')[0];
-	if (clean === '' || hasDotDotSegment(clean)) return false;
+	if (clean === '' || hasDotDotSegment(clean)) return null;
 	const slash = clean.lastIndexOf('/');
 	const dir = slash === -1 ? '.' : clean.slice(0, slash);
 	const base = slash === -1 ? clean : clean.slice(slash + 1);
@@ -244,23 +251,39 @@ export async function workspaceFileExists(
 		const res = await fetchImpl(
 			`/api/dsh/workspace-tree?sessionId=${encodeURIComponent(sessionId)}&path=${encodeURIComponent(dir)}`
 		);
-		if (!res.ok) return false;
+		if (!res.ok) return null;
 		const body = (await res.json()) as {
 			ok?: boolean;
 			listing?: { entries?: { name: string; type: WorkspaceDirEntryType }[] };
 		};
-		if (body?.ok !== true || !Array.isArray(body.listing?.entries)) return false;
-		return body.listing.entries.some((entry) => entry.name === base);
+		if (body?.ok !== true || !Array.isArray(body.listing?.entries)) return null;
+		const type = body.listing.entries.find((entry) => entry.name === base)?.type;
+		return type === 'file' || type === 'directory' ? type : null;
 	} catch {
-		return false;
+		// transport failure → null; nothing else can throw here
+		return null;
 	}
+}
+
+/**
+ * The boolean existence gate over `workspaceEntryKind`: true for a file
+ * OR a directory, false for an absent name and for `'other'` entries.
+ */
+export async function workspaceFileExists(
+	sessionId: string,
+	path: string,
+	fetchImpl: typeof fetch = fetch
+): Promise<boolean> {
+	return (await workspaceEntryKind(sessionId, path, fetchImpl)) !== null;
 }
 /**
  * The floor's probe order (Fullpath Bow ADR 2026-09-26 D1): resolve against
  * the root, probe the resolved candidate, then ONE as-is retry when the
  * resolution changed — a root-basename collision must not silently win.
- * Returns the workspace-relative path to publish, or null when both
- * candidates refuse (the click drops).
+ * Returns the workspace-relative path to publish together with the kind
+ * the probe reported for it (ADR-0155 D2 — the gate, not the panel, reads
+ * the file-or-directory fact), or null when every candidate refuses (the
+ * click drops).
  *
  * ADR-0151 The Second Spelling D2: the path as written (raw) is probed
  * completely FIRST — classic candidates, then the deep fallback — and only
@@ -273,9 +296,9 @@ export async function resolveFileLinkTarget(
 	sessionId: string,
 	path: string,
 	root: string | null | undefined,
-	exists: (sessionId: string, path: string) => Promise<boolean> = workspaceFileExists,
+	kindOf: (sessionId: string, path: string) => Promise<WorkspaceEntryKind | null> = workspaceEntryKind,
 	listRoot?: (sessionId: string) => Promise<string[]>
-): Promise<string | null> {
+): Promise<{ path: string; kind: WorkspaceEntryKind } | null> {
 	const decoded = decodePercentPath(path);
 	const spellings: string[] = [path];
 	if (decoded !== null) spellings.push(decoded);
@@ -293,7 +316,8 @@ export async function resolveFileLinkTarget(
 		if (slash !== -1 && resolved !== spelling) candidates.push(resolved.slice(slash + 1));
 		if (!candidates.includes(spelling)) candidates.push(spelling);
 		for (const candidate of candidates) {
-			if (await exists(sessionId, candidate)) return candidate;
+			const kind = await kindOf(sessionId, candidate);
+			if (kind !== null) return { path: candidate, kind };
 		}
 		// Deep fallback (2026-10-05 incident): the harness floor can be the
 		// session root while the assistant's bare link lives under a repo
@@ -312,7 +336,8 @@ export async function resolveFileLinkTarget(
 					for (const dir of rootDirs) {
 						if (dir === '' || dir === '.' || dir === '..') continue;
 						const candidate = dir + '/' + resolved;
-						if (await exists(sessionId, candidate)) return candidate;
+						const kind = await kindOf(sessionId, candidate);
+						if (kind !== null) return { path: candidate, kind };
 					}
 				}
 			} catch {

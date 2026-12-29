@@ -1,3 +1,25 @@
+## 0.28.0
+
+Bumped from 0.27.3 — the CRID base: a Telegram prompt says it came from Telegram, with a chat-and-message id that is unique across every chat and bot, built by one module both doors import; a folder link reveals the tree instead of opening a file tab; `/new` resolves its workspace from the chip list.
+
+### Features
+- **The CRID Base (ADR-0154; amends ADR-0115 D3/D7)** — `packages/chat-bridge/src/crid.ts` is the one builder (`cleanCrid`, `cridTag`, `cridLine({ id, channel, botName, scope })`, `withCridLine`, `telegramCridId`), pure and import-free; WhatsApp's line is byte for byte what it was (`20381044`). A Telegram prompt begins `[crid:<chatId>/<messageId>] via Telegram · <bot> · <group | private>`, stacked under an armed chat's notebook header and above the `From …` line on every path — the funnel stacks it after the media shapers, so an `Attached files:` block never sits above it (`d10e4b14`, `081a5a5b`); the bot's `message from` log line carries the same tag; the notebook beat carries none. Pinned by `packages/chat-bridge/tests/crid.test.ts` (AC1–AC14) and `packages/telegram-bot/tests/crid.test.ts` (AC15–AC34); suites chat-bridge 413 + 1 skipped, telegram-bot 441, whatsapp-bot 507. Spec `dev/specs/2026-12/2026-12-29 - The CRID Base` — `aa5c8797`, `20381044`, `d10e4b14`, `21532e21`, `081a5a5b`.
+- **The Folder Link (ADR-0155, D2–D4)** — a directory link reveals the tree, never a file tab: the file-link resolver returns `{ path, kind }` and the workspace gate reads the kind (`a7e0dc1c`); `openWorkspaceFolder` publishes a folder intent and the drag gate dispatches on it (`fa702ee6`); the explorer consumes the intent — expand, highlight, persist (`22426f4e`); every file-active path clears the revealed folder — tree open, tab activate, intent (`134a7f84`, `acd2f1d7`).
+- **`/new` resolves its workspace from the chip list (ADR 2026-09-15 D5′)** — the `/new` resolver matches the chip list (`5ca17f47`).
+
+### Bug fixes
+- Ghost rows are normalized before the `/new` resolver ladder (D5″) — `079e1bdb`.
+- Mermaid no longer leaks stray error diagrams onto `document.body` — `00b57d85`.
+- Five suites caught up to ADR-0152/0155 and the lockstep gate — `5beb4b25`.
+
+### Docs & decisions
+- ADR-0154 The CRID Base (approved 2026-12-29; amendments — D1 cleaner direction, D3 verbatim Telegram id, D5 ruling A), spec with four waves and executor records, KB `dev/kb/telegram/telegram-bridge.md` and `dev/kb/whatsapp/whatsapp-bridge.md`, the dsi-telegram and dsi-whatsapp skills — `116e76a0`, `07d90c80`, `21532e21`, `53a20317`.
+- ADR-0155 The Folder Link and its spec; The Ghost in the Chip List amendment; bootstrap notes for slots 2–9; the DSI summary refresh — `d7929fbf`, `3bc5f306`, `afc3f387`, `bb0aba3f`, `035bbf46`.
+
+### Sub-packages
+- chat-bridge 0.13.0 → 0.14.0 — `crid.ts`, the CRID base (published separately; the installed dsi requires it through its range)
+- telegram-bot 0.13.2 → 0.14.0 — the Telegram door signs its prompts and stacks the line after the shapers (pinned in root `package.json` `bots.telegram`; `--tg` installs/aligns it)
+- whatsapp-bot 0.13.0 → 0.13.1 — the builder imported from the bridge, the line unchanged (pinned in root `package.json` `bots.whatsapp`; `--wa` installs/aligns it)
 ## 0.27.3
 
 Bumped from 0.27.2 — a WhatsApp bot is silent to strangers by default: no `Not authorized.`, no `/id` answer, one log line naming the sender; `strangers: notAuthorized` brings the reply back per bot (ADR-0153, The Silent Stranger). The behavior ships in the two sub-packages. The root also carries the /pair page's one-click Re-pair (The Refresh That Re-Pairs) and the `bots.whatsapp` pin.

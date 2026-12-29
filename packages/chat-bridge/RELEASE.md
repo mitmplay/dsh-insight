@@ -1,5 +1,11 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
+## 0.14.0
+
+2026-12-29 — **The CRID Base (ADR-0154).** Publish is **operator-gated**. Bumped from 0.13.0 as MINOR (pre-1.0: feature). Lockstep with `@deepseek-insight/dsi` 0.28.0, `@deepseek-insight/telegram-bot` 0.14.0 and `@deepseek-insight/whatsapp-bot` 0.13.1 (both bots compile these sources in).
+
+- **`crid.ts` — the CRID base (ADR-0154 D1–D3) (`src/crid.ts`, `20381044`)** — `cleanCrid` (the one cleaner; `chat-map.ts` re-exports it), `cridTag`, `cridLine({ id, channel, botName, scope })`, `withCridLine`, `telegramCridId(chatId, messageId)`. Pure, imports nothing. Pinned by `tests/crid.test.ts` (AC1–AC14). CB 413 passed + 1 skipped.
+
 ## 0.13.0
 
 2026-12-27 — **The Silent Stranger (ADR-0153).** Publish is **operator-gated**. Bumped from 0.12.0 as MINOR (pre-1.0: feature). Lockstep with `@deepseek-insight/dsi` 0.27.3 and `@deepseek-insight/whatsapp-bot` 0.13.0 (the bot compiles these sources in).

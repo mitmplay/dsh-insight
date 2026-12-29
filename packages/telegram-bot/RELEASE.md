@@ -1,5 +1,12 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.14.0
+
+2026-12-29 — **The CRID Base (ADR-0154).** Publish is **operator-gated**. Bumped from 0.13.2 as MINOR (pre-1.0: feature). Lockstep: root `bots.telegram` pin = 0.14.0; the bot compiles `@deepseek-insight/chat-bridge` 0.14.0 sources in (`dist/chat-bridge/src/crid.js` is the 21st bridge module — the dist lists in `tests/publish/*.test.ts` grew with it).
+
+- **A Telegram prompt says where it came from (`src/index.ts`, `d10e4b14`)** — `routeUpdate` builds `[crid:<chatId>/<messageId>] via Telegram · <bot> · <group | private>` once, under an armed chat's notebook header and above the `From …` line; `BotDeps.botName` is the declared name; the skill launch prefixes it; the per-update log line ends with the tag (commands included). The notebook beat carries none. Tests: `tests/crid.test.ts` (AC15–AC26). Tg 436/436.
+- **The line is stacked after the shapers (`src/index.ts`, `081a5a5b`)** — `promptAndStream(deps, sessionId, input, lead?: { header?, crid? })` stacks the notebook header and the crid line on the first prompt AND the model-no-images retry, so an `Attached files:` block never sits above them (ruling A of 2026-12-29 — the WhatsApp shape); `routeUpdate` passes the bare body with `{ header, crid }`, the skill launch passes `{ crid }`, the notebook beat passes nothing. Tests AC20b (flipped), AC31–AC34. Tg 441/441.
+
 ## 0.13.2
 
 2026-12-23 — **The Bots Read the Stamp (ADR-0140, D1–D3).** Publish is **operator-gated**. Bumped from 0.13.1 as PATCH (fix). Lockstep: root `bots.telegram` pin = 0.13.2; the bot compiles `@deepseek-insight/chat-bridge` 0.11.0 sources in (`dist/chat-bridge/src/home.js` carries the resolver).

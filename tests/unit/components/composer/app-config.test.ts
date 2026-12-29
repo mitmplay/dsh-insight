@@ -61,6 +61,7 @@ describe('app-config store', () => {
 			conversation: {
 				pollRunningMs: 500,
 				pollIdleMs: 2000,
+				pollStarveMs: 10_000,
 				statsBar: 'full-ledger',
 				collapsable: false,
 				progressiveFold: false,
@@ -190,6 +191,9 @@ describe('app-config store', () => {
 		expect(c.conversation).toEqual({
 			pollRunningMs: 250,
 			pollIdleMs: 4000,
+			// not in the served body → the intWithin gate keeps the default
+			// (ADR-0152 D2: the starve timeout, default 10 000)
+			pollStarveMs: 10_000,
 			statsBar: 'partial',
 			collapsable: true,
 			progressiveFold: true,

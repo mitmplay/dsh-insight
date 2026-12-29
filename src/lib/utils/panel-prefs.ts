@@ -486,6 +486,9 @@ export const PANEL_KIND_DECLARATIONS: readonly DsiPanelKindDeclaration[] = [
 				// beside them; junk/absent ⇒ no tabs, no active file.
 				openTabs: clampExpanded(entry.openTabs),
 				activeFile: typeof entry.activeFile === 'string' ? entry.activeFile : null,
+				// ADR-0155 D4: the revealed folder persists beside the tabs — the
+				// field-wise revive carries it explicitly; junk/absent ⇒ none.
+				revealedFolder: typeof entry.revealedFolder === 'string' ? entry.revealedFolder : null,
 				width
 			} as DsiPanelEntry;
 		},

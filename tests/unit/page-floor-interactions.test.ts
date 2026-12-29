@@ -255,6 +255,11 @@ describe('+page.svelte — dead session error card', () => {
 		const { target } = await mountPage();
 		expect(addPanelFromSidebar({ sessionId: 's-reaped', agentPreset: null })).toBe(true);
 		await settle();
+		// The cold twin's two fetches each cross the ADR-0152 D3 deadlineFetch
+		// boundary (one extra async hop per fetch); the classified failure
+		// reaches deadSessions on the third settle, not the first.
+		await settle();
+		await settle();
 		const card = target.querySelector('[data-testid="panel-error"]');
 		expect(card).not.toBeNull();
 		// ADR-0145 D4: the HTTP twin never reads a refused route's body — any

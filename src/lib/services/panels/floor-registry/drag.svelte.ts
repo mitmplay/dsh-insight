@@ -36,6 +36,7 @@ import {
 	openWorkspaceExplorer,
 	sessionWorkspaceExplorer,
 	openWorkspaceFile,
+	openWorkspaceFolder,
 	showFloorToast,
 	disposeFloorToast
 } from '$lib/services/panels/floor-registry.svelte';
@@ -193,8 +194,11 @@ export function applyWidthPreset(agentPx?: number, glassPx?: number): void {
 
 // ── Markdown file-link gate (File Link Intent ADR 2026-09-25 D3) ─────
 /** A transcript file link publishes ONLY after the tree route proves
- * the file exists inside the session's workspace — the gate lives in
- * the shared util; anything else drops the click. No navigation ever
+ * the entry exists inside the session's workspace and reports its kind
+ * (ADR-0155 D2) — the gate lives in the shared util; anything else drops
+ * the click. A FILE publishes the file intent; a DIRECTORY reveals the
+ * folder (openWorkspaceFolder — no tab, no file read); an `other` entry
+ * never passes the gate. No navigation ever
  * happens. No explorer yet ⇒ OPEN ONE (amendment 2026-09-25): the link
  * itself opens the panel; without a workspace root there is nothing to
  * open. W2 (T2.3): moved wholesale from the route — pure machine over
@@ -205,14 +209,14 @@ export async function openFileLinkFromMarkdown(sessionId: string, rawHref: strin
 	// Fullpath Bow ADR 2026-09-26 D1: resolve against the session's
 	// workspace root BEFORE the gate; the helper owns the resolved-first,
 	// as-is-retry probe order and returns null when both candidates refuse.
-	const target = await resolveFileLinkTarget(
+	const resolved = await resolveFileLinkTarget(
 		sessionId,
 		path,
 		d().getWorkspaceFor(sessionId),
 		undefined,
 		workspaceRootDirs
 	);
-	if (target === null) {
+	if (resolved === null) {
 		showFloorToast(path);
 		return;
 	}
@@ -221,7 +225,15 @@ export async function openFileLinkFromMarkdown(sessionId: string, rawHref: strin
 		if (!root) return;
 		openWorkspaceExplorer(sessionId, root);
 	}
-	openWorkspaceFile(sessionId, target, lines);
+	const { path: target, kind } = resolved;
+	switch (kind) {
+		case 'directory':
+			openWorkspaceFolder(sessionId, target);
+			return;
+		case 'file':
+			openWorkspaceFile(sessionId, target, lines);
+			return;
+	}
 }
 
 // ── Runtime cold load — wire frame (ADR-0088 D2) ─────────────────────

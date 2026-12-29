@@ -10,6 +10,9 @@ const STUB_PORT = 4590;
 const stubCtl = `http://127.0.0.1:${STUB_PORT}/__e2e/state`;
 const SID = 'e2e-flink-session';
 const MISSING_WORKTREE_PATH = 'deepseek-insight/.worktrees/the-split-floor/Completion-Notes.md';
+/** ADR-0155: a DIRECTORY link — the stub lists every level, the chain is never read. */
+const FOLDER_PATH = 'dev/specs/2026-12/2026-12-29 - The CRID Base';
+const FOLDER_NAME = '2026-12-29 - The CRID Base';
 
 let stub: DshStubHost | undefined;
 
@@ -47,7 +50,8 @@ test.beforeAll(async () => {
 														`Deleted worktree: [Completion Notes.md](${MISSING_WORKTREE_PATH})`,
 														'Root file: [README.md](README.md)',
 														'Bare subfolder file: [bare plain.txt](plain.txt)',
-										'Encoded link: [spaced](notes/space%20name.txt)'
+										'Encoded link: [spaced](notes/space%20name.txt)',
+										`Spec folder: [the spec folder](<${FOLDER_PATH}>)`
 													].join('\n\n')
 												}
 											]
@@ -184,4 +188,74 @@ test('clicking a percent-encoded file link opens the decoded file with no toast 
 	await expect(page.getByTestId('floor-toast')).toHaveCount(0);
 	expect(await navStarted).toBe(false);
 	expect(page.url()).toBe(urlBefore);
+});
+
+test('clicking a FOLDER link reveals the tree — Explorer tab, ancestors expanded, row highlighted, no file tab, no read, survives F5 (ADR-0155)', async ({
+	page
+}) => {
+	test.setTimeout(45_000);
+	const workspaceFileRequests: string[] = [];
+	page.on('request', (r) => {
+		if (r.url().includes('workspace-file?')) workspaceFileRequests.push(r.url());
+	});
+	await page.goto(`/?sessionKey=${SID}`);
+	const link = page.getByRole('link', { name: 'the spec folder' }).first();
+	await expect(link).toBeVisible();
+	await expect(link.locator('.flink-icon')).toBeVisible();
+
+	await link.click();
+	const explorer = page.getByTestId('workspace-explorer');
+	await expect(explorer).toBeVisible();
+	// the folder row renders once its own level has landed, highlighted
+	// the DIRECT row button names the entry — an ancestor li also contains the nested text
+	const folderRow = explorer.locator(`li[role="treeitem"]:has(> button .entry-name:text-is("${FOLDER_NAME}"))`);
+	await expect(folderRow.first()).toBeVisible({ timeout: 10_000 });
+	await page.waitForTimeout(800);
+
+	const snap = await page.evaluate(() => {
+		const root = document.querySelector('[data-testid="workspace-explorer"]');
+		if (!root) return null;
+		const rows = [...root.querySelectorAll('li[role="treeitem"]')];
+		// the DIRECT row button names the entry; nested levels live in a child <ul>
+		const rowByName = (name: string) =>
+			rows.find((li) => li.querySelector(':scope > button .entry-name')?.textContent?.trim() === name) ?? null;
+		const folder = rowByName('2026-12-29 - The CRID Base');
+		return {
+			dataActiveFile: root.querySelector('ul.tree')?.getAttribute('data-active-file'),
+			activeTab: root
+				.querySelector('[data-testid="explorer-tabs"] [role="tab"][aria-selected="true"]')
+				?.textContent?.trim(),
+			ancestors: ['dev', 'specs', '2026-12'].map((n) => ({
+				name: n,
+				expanded: rowByName(n)?.getAttribute('aria-expanded') ?? 'MISSING'
+			})),
+			folder: folder && {
+				active: folder.classList.contains('active'),
+				selected: folder.getAttribute('aria-selected'),
+				expanded: folder.getAttribute('aria-expanded')
+			},
+			filePanels: document.querySelectorAll('[data-testid="workspace-file-panel"]').length
+		};
+	});
+	console.log('FOLDER REVEAL EVIDENCE:', JSON.stringify(snap));
+	expect(snap?.dataActiveFile).toBe(FOLDER_PATH);
+	expect(snap?.activeTab).toBe('Explorer');
+	expect(snap?.ancestors).toEqual([
+		{ name: 'dev', expanded: 'true' },
+		{ name: 'specs', expanded: 'true' },
+		{ name: '2026-12', expanded: 'true' }
+	]);
+	expect(snap?.folder).toEqual({ active: true, selected: 'true', expanded: 'true' });
+	await expect(page.locator('[data-testid="workspace-file-panel"]')).toHaveCount(0);
+	await expect(page.getByTestId('floor-toast')).toHaveCount(0);
+	expect(workspaceFileRequests.filter((u) => u.includes('CRID'))).toEqual([]);
+
+	// F5: the revealed folder is PERSISTED — the highlight survives a hard reload
+	await page.reload();
+	const restored = page.locator(
+		`[data-testid="workspace-explorer"] li[role="treeitem"].active[aria-selected="true"]:has(> button .entry-name:text-is("${FOLDER_NAME}"))`
+	);
+	await expect(restored).toBeVisible({ timeout: 10_000 });
+	await expect(restored).toHaveAttribute('aria-selected', 'true');
+	await expect(page.locator('[data-testid="workspace-file-panel"]')).toHaveCount(0);
 });

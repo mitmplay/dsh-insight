@@ -14,6 +14,7 @@ import {
 	collapseExplorerRepos,
 	configureFloorRegistry,
 	consumeFileIntent,
+	consumeFolderIntent,
 	disposeFloorGestures,
 	doAdd,
 	doMovePanel,
@@ -41,8 +42,10 @@ import {
 	fetchColdFromWire,
 	openWorkspaceExplorer,
 	openWorkspaceFile,
+	openWorkspaceFolder,
 	pinnedSlotIndex,
 	publishFileIntent,
+	publishFolderIntent,
 	removePanel,
 	resetFloorState,
 	resizeAll,
@@ -391,6 +394,82 @@ describe('workspace opens and file intents', () => {
 		expect(floor.pendingFileIntents[host.id]?.path).toBe('a.ts');
 	});
 
+	// ── ADR-0155 D3: folder intents ────────────────────────────────────
+	it('openWorkspaceFolder reveals on the open explorer: tab, revealedFolder, intent, nonce — never a file tab', () => {
+		installDeps({ workspaces: { s1: '/repo' } });
+		const c = conv('s1');
+		const e = explorer('s9', '/repo');
+		initFloor([c, { ...e, tab: 'changes', openTabs: ['a.ts'], activeFile: 'a.ts', expanded: ['src'] }], c.id);
+		selectPanel(c.id);
+		openWorkspaceFolder('s1', 'dev/specs');
+		const after = sessionWorkspaceExplorer('s1')!;
+		expect(after.id).toBe(e.id);
+		expect(after.tab).toBe('explorer');
+		expect(after.revealedFolder).toBe('dev/specs');
+		expect(after.openTabs).toEqual(['a.ts']);
+		expect(after.activeFile).toBe('a.ts');
+		expect(after.expanded).toEqual(['src']);
+		expect(floor.pendingFolderIntents[e.id]?.path).toBe('dev/specs');
+		expect(floor.selectedPanelId).toBe(e.id);
+		expect(Object.values(floor.pendingFileIntents).every((v) => v === null)).toBe(true);
+		const n1 = floor.pendingFolderIntents[e.id]!.nonce;
+		openWorkspaceFolder('s1', 'dev/kb');
+		expect(floor.pendingFolderIntents[e.id]?.nonce).toBeGreaterThan(n1);
+	});
+
+	it('openWorkspaceFolder drops without an open explorer (the drag gate opens one first)', () => {
+		installDeps({ workspaces: { s1: '/repo' } });
+		const c = conv('s1');
+		initFloor([c], c.id);
+		openWorkspaceFolder('s1', 'dev/specs');
+		expect(floor.panels.length).toBe(1);
+		expect(Object.values(floor.pendingFolderIntents).every((v) => v === undefined)).toBe(true);
+	});
+
+	it('every file-active path ends a revealed folder highlight: tree open, tab activate, published intent (ADR-0155 D3 amendment)', () => {
+		const revealed = () => {
+			const id = sessionWorkspaceExplorer('s1')!.id;
+			openWorkspaceFolder('s1', 'dev/specs');
+			expect(sessionWorkspaceExplorer('s1')!.revealedFolder).toBe('dev/specs');
+			return id;
+		};
+		installDeps({ workspaces: { s1: '/repo' } });
+		const c = conv('s1');
+		initFloor([c], c.id);
+		openWorkspaceExplorer('s1', '/repo');
+		// tree click
+		openExplorerTab(revealed(), 'README.md');
+		expect(sessionWorkspaceExplorer('s1')!.revealedFolder).toBeNull();
+		expect(sessionWorkspaceExplorer('s1')!.activeFile).toBe('README.md');
+		// tab click on an already-open tab
+		const id = revealed();
+		activateExplorerTab(id, 'README.md');
+		expect(sessionWorkspaceExplorer('s1')!.revealedFolder).toBeNull();
+		// transcript file link
+		publishFileIntent(revealed(), 'README.md');
+		expect(sessionWorkspaceExplorer('s1')!.revealedFolder).toBeNull();
+	});
+
+	it('consumeFolderIntent clears exactly the matching nonce', () => {
+		const e = explorer('s', '/repo');
+		initFloor([e], e.id);
+		publishFolderIntent(e.id, 'a/b');
+		const nonce = floor.pendingFolderIntents[e.id]!.nonce;
+		consumeFolderIntent(e.id, nonce + 1);
+		expect(floor.pendingFolderIntents[e.id]).not.toBeNull();
+		consumeFolderIntent(e.id, nonce);
+		expect(floor.pendingFolderIntents[e.id]).toBeNull();
+	});
+
+	it('a persisted explorer blob restores with, with null, and without revealedFolder (ADR-0155 D4)', () => {
+		const withFolder = { ...explorer('s', '/repo'), revealedFolder: 'dev/specs' };
+		initFloor([withFolder], withFolder.id);
+		expect((floor.panels[0] as DsiWorkspaceExplorerPanel).revealedFolder).toBe('dev/specs');
+		initFloor([{ ...explorer('s', '/repo'), revealedFolder: null }], null);
+		expect((floor.panels[0] as DsiWorkspaceExplorerPanel).revealedFolder).toBeNull();
+		initFloor([explorer('s', '/repo')], null);
+		expect((floor.panels[0] as DsiWorkspaceExplorerPanel).revealedFolder).toBeUndefined();
+	});
 	it('makeSettingsHomePanel titles the home and carries a null sessionId', () => {
 		const h = makeSettingsHomePanel('dsi');
 		expect(h.sessionId).toBeNull();
@@ -916,6 +995,31 @@ describe('openFileLinkFromMarkdown (File Link Intent gate, W2 T2.3-T)', () => {
 		expect(floor.toast).toBeNull();
 	});
 
+	it('a DIRECTORY link reveals the folder — folder intent published, no file intent, no tab (ADR-0155)', async () => {
+		installDeps({ workspaces: { s1: '/repo' } });
+		const c = conv('s1');
+		initFloor([c], c.id);
+		stubTree([{ name: 'specs', type: 'directory' }]);
+		await openFileLinkFromMarkdown('s1', 'dev/specs');
+		const host = sessionWorkspaceExplorer('s1')!;
+		expect(host).not.toBeUndefined();
+		expect(host.tab).toBe('explorer');
+		expect(host.revealedFolder).toBe('dev/specs');
+		expect(host.openTabs ?? []).toEqual([]);
+		expect(floor.pendingFolderIntents[host.id]?.path).toBe('dev/specs');
+		expect(Object.values(floor.pendingFileIntents).every((v) => v === null)).toBe(true);
+		expect(floor.toast).toBeNull();
+	});
+
+	it("an 'other' entry never passes the gate — toast, no explorer (ADR-0155 D2)", async () => {
+		installDeps({ workspaces: { s1: '/repo' } });
+		const c = conv('s1');
+		initFloor([c], c.id);
+		stubTree([{ name: 'sock', type: 'other' }]);
+		await openFileLinkFromMarkdown('s1', 'run/sock');
+		expect(floor.panels.length).toBe(1);
+		expect(floor.toast).toMatchObject({ kind: 'file-not-found', path: 'run/sock' });
+	});
 	it('disposeFloorGestures clears any active missing-file toast (ADR-0120)', async () => {
 		installDeps({ workspaces: { s1: '/repo' } });
 		const c = conv('s1');

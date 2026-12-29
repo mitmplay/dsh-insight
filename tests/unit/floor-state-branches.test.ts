@@ -15,6 +15,7 @@ import {
 	floorSeam,
 	initFloor,
 	makePanel,
+	makeWorkspaceExplorerPanel,
 	nextPanelId,
 	openLoupe,
 	publishTerminalDeskMirror,
@@ -159,6 +160,7 @@ describe('floor getters — null/empty paths', () => {
 		expect(floor.focusComposerId).toBeNull();
 		expect(floor.terminalDeskMirrors).toEqual({});
 		expect(floor.pendingFileIntents).toEqual({});
+		expect(floor.pendingFolderIntents).toEqual({});
 		expect(floor.drag).toBeNull();
 		expect(floor.widthBadgeFading).toBe(false);
 		expect(floor.widthBadgeIds.size).toBe(0);
@@ -175,5 +177,23 @@ describe('floor getters — null/empty paths', () => {
 	it('publishTerminalDeskMirror writes the desk mirror keyed by panel id', () => {
 		publishTerminalDeskMirror('panel-1', { cols: 80, rows: 24 } as never);
 		expect(floor.terminalDeskMirrors['panel-1']).toEqual({ cols: 80, rows: 24 });
+	});
+});
+
+describe('resetFloorState — folder intents (ADR-0155 D3)', () => {
+	it('clears pendingFolderIntents and folderIntentSeq exactly as the file twins', () => {
+		st.pendingFileIntents['p'] = { path: 'a.ts', nonce: 3 };
+		st.fileIntentSeq = 3;
+		st.pendingFolderIntents['p'] = { path: 'dev', nonce: 4 };
+		st.folderIntentSeq = 4;
+		resetFloorState();
+		expect(floor.pendingFileIntents).toEqual({});
+		expect(floor.pendingFolderIntents).toEqual({});
+		expect(st.fileIntentSeq).toBe(0);
+		expect(st.folderIntentSeq).toBe(0);
+	});
+
+	it('a fresh workspace explorer carries no revealedFolder', () => {
+		expect(makeWorkspaceExplorerPanel('s', '/repo').revealedFolder).toBeUndefined();
 	});
 });

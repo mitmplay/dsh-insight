@@ -90,6 +90,8 @@ export const st = $state({
 		{ path: string; nonce: number; lines?: { start: number; end: number } | null } | null
 	>,
 	fileIntentSeq: 0,
+	pendingFolderIntents: {} as Record<string, { path: string; nonce: number } | null>,
+	folderIntentSeq: 0,
 	drag: null as { startX: number; widths: number[]; shift: boolean } | null,
 	widthBadgeFading: false,
 	toast: null as FloorToastState | null
@@ -113,6 +115,8 @@ export function resetFloorState(): void {
 	st.terminalDeskMirrors = {};
 	st.pendingFileIntents = {};
 	st.fileIntentSeq = 0;
+	st.pendingFolderIntents = {};
+	st.folderIntentSeq = 0;
 	dragRefs.startIndex = -1;
 	st.drag = null;
 	dragRefs.ids.clear();
@@ -145,6 +149,9 @@ export const floor = {
 		{ path: string; nonce: number; lines?: { start: number; end: number } | null } | null
 	> {
 		return st.pendingFileIntents;
+	},
+	get pendingFolderIntents(): Record<string, { path: string; nonce: number } | null> {
+		return st.pendingFolderIntents;
 	},
 	get drag(): { startX: number; widths: number[]; shift: boolean } | null {
 		return st.drag;

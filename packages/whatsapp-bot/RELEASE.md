@@ -1,5 +1,11 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
+## 0.13.1
+
+2026-12-29 — **The CRID Base (ADR-0154).** Publish is **operator-gated**. Bumped from 0.13.0 as PATCH (pre-1.0: an internal move — the line is byte for byte the same). Lockstep: root `bots.whatsapp` pin = 0.13.1; the bot compiles `@deepseek-insight/chat-bridge` 0.14.0 sources in (`dist/chat-bridge/src/crid.js` — the dist list in `tests/publish/manifest.test.ts` grew with it).
+
+- **The line builder moved to the bridge (`src/index.ts`, `20381044`)** — `cridLine`, `cridTag`, `withCridLine` are imported from `@deepseek-insight/chat-bridge/crid.ts` and called with `channel: 'WhatsApp'`; `src/crid.ts` is gone and the line is byte for byte the same (the router's crid block and the moved `crid.test.ts` rows AC1–AC9 verbatim). Wa 507/507.
+
 ## 0.13.0
 
 2026-12-27 — **The Silent Stranger (ADR-0153).** Publish is **operator-gated**. Bumped from 0.12.2 as MINOR (pre-1.0: feature; the default for unknown private senders changes from a reply to silence). Lockstep: root `bots.whatsapp` pin = 0.13.0; the bot compiles `@deepseek-insight/chat-bridge` 0.13.0 sources in.

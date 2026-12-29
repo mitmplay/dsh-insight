@@ -57,6 +57,9 @@
 		onTreePctChange,
 		pendingOpenFile = null,
 		onPendingOpenConsumed,
+		pendingOpenFolder = null,
+		revealedFolder = null,
+		onFolderConsumed,
 		openTabs = [],
 		activeFile = null,
 		onOpenTab,
@@ -97,6 +100,14 @@
 		} | null;
 		/** Consumed intent — the route clears its pending publish. */
 		onPendingOpenConsumed?: (nonce: number) => void;
+		/** ADR-0155 D3: a published folder intent (nonce-guarded, consumed once) —
+		 *  the panel expands every ancestor through onToggle; never a tab. */
+		pendingOpenFolder?: { path: string; nonce: number } | null;
+		/** ADR-0155 D4: the OWNER-persisted revealed folder — the tree highlights
+		 *  its row; null ⇒ no folder highlighted (the active file rules). */
+		revealedFolder?: string | null;
+		/** Consumed folder intent — the owner clears its pending publish. */
+		onFolderConsumed?: (nonce: number) => void;
 		/** Explorer Layout (amendment 2026-09-16): the OWNER-persisted open
 		 *  file tabs (root-relative) — a hard reload restores them from
 		 *  panel-prefs, same discipline as expanded/tab. D5's
@@ -687,6 +698,26 @@
 		}
 	});
 
+	// ADR-0155 D3: a published folder intent (a transcript link to a
+	// DIRECTORY) is consumed ONCE per nonce. Expand every ancestor AND the
+	// folder itself — its own level must load so the children show — through
+	// the owner's onToggle; never handleFileClick: a folder opens no tab.
+	// A settings-home explorer ignores the intent (no session plane) but
+	// still reports the consume so the owner clears the publish.
+	let consumedFolderNonce = -1;
+	$effect(() => {
+		if (pendingOpenFolder === null || pendingOpenFolder.nonce === consumedFolderNonce) return;
+		consumedFolderNonce = pendingOpenFolder.nonce;
+		if (home === undefined) {
+			let acc = '';
+			for (const part of pendingOpenFolder.path.split('/')) {
+				acc = acc ? acc + '/' + part : part;
+				if (!expanded.includes(acc)) onToggle(acc);
+			}
+		}
+		onFolderConsumed?.(pendingOpenFolder.nonce);
+	});
+
 	// Fullpath Bow D3 AS AMENDED 2026-09-26 (operator decision): reveal is
 	// bound to the ACTIVE FILE, not to the intent — navigating WorkspaceFileTabs
 	// tabs also expands the file's ancestors and scrolls its row into view.
@@ -709,6 +740,26 @@
 			if (row && typeof (row as HTMLElement).scrollIntoView === 'function') {
 				(row as HTMLElement).scrollIntoView({ block: 'nearest' });
 				revealedFile = file;
+			}
+		});
+	});
+
+	// ADR-0155 D4: the highlighted tree row is the OWNER-persisted revealed
+	// folder when one exists, else the active file tab (so a hard reload
+	// keeps the folder highlighted). One scroll per folder value, fired once
+	// the folder's own level has landed — its row sits in the parent level,
+	// which loads first.
+	const activePath = $derived(revealedFolder ?? activeFile);
+	let revealedFolderPath: string | null = null;
+	$effect(() => {
+		const folder = revealedFolder;
+		if (folder === null || folder === revealedFolderPath) return;
+		if (levels[folder]?.kind !== 'ready') return;
+		requestAnimationFrame(() => {
+			const row = splitRoot?.querySelector('[data-active-file] li.active');
+			if (row && typeof (row as HTMLElement).scrollIntoView === 'function') {
+				(row as HTMLElement).scrollIntoView({ block: 'nearest' });
+				revealedFolderPath = folder;
 			}
 		});
 	});
@@ -814,7 +865,7 @@
 	     custom properties set above (inherited by the component roots). -->
 	{#if !explorerHidden}
 	<WorkspaceExplorer
-		activeFile={activeFile}
+		activeFile={activePath}
 		{root}
 		{activeTab}
 		onTabChange={(t) => {

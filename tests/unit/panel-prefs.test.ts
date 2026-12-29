@@ -654,8 +654,23 @@ describe('panel-prefs — F5 restore composition (5.1-T)', () => {
 		// re-fetches fresh on mount; a dirty draft stays dead by design.
 		expect((loaded.panels[2] as unknown as Record<string, unknown>).path).toBe('notes/plain.txt');
 	});
-});
 
+	it('the explorer\'s revealedFolder survives the field-wise revive; junk/absent ⇒ null (ADR-0155 D4)', () => {
+		const base = { kind: 'workspace-explorer', sessionId: 's1', root: '/tmp/ws', expanded: [], width: 600 };
+		storeBlob({
+			panels: [
+				{ ...base, id: 'w1', revealedFolder: 'dev/specs' },
+				{ ...base, id: 'w2', revealedFolder: 7 },
+				{ ...base, id: 'w3' }
+			],
+			selectedPanelId: 'w1',
+			panelWidth: 640,
+			zoom: 1
+		});
+		const loaded = loadPanelPrefs().panels as unknown as Array<Record<string, unknown>>;
+		expect(loaded.map((p) => p.revealedFolder)).toEqual(['dev/specs', null, null]);
+	});
+});
 describe('panel-prefs — workspace-file explorer edge restore (2026-09-10)', () => {
 	beforeEach(() => {
 		localStorage.clear();

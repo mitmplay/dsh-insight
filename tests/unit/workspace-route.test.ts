@@ -86,6 +86,16 @@ async function flushEffects(): Promise<void> {
 	await Promise.resolve();
 }
 
+/** Flush until `ready` holds (bounded, then fails loud). The cold
+ *  ladder's async depth is not a contract: ADR-0152 D3 (218a4db4) wrapped
+ *  each cold-twin fetch in the deadlineFetch helper, adding microtask
+ *  hops before coldCache lands and ConversationPanel leaves the
+ *  panel-loading branch — a fixed flush count is not a "mounted" signal. */
+async function flushUntil(ready: () => boolean, rounds = 10): Promise<void> {
+	for (let i = 0; i < rounds && !ready(); i++) await flushEffects();
+	expect(ready(), 'condition not reached within the flush rounds').toBe(true);
+}
+
 function storedPrefs(): Record<string, unknown> {
 	const raw = localStorage.getItem('dsi-panels');
 	return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
@@ -390,7 +400,10 @@ describe('workspace route — RESTORE (R2: localStorage is the workspace truth)'
 			}
 		});
 		const { target } = await mountPage();
-		await flushEffects();
+		// Wait for the header to MOUNT (not for the chip itself): the panel
+		// sits in the panel-loading branch until the cold twin answers, and
+		// that ladder's hop count grew in 218a4db4 (see flushUntil).
+		await flushUntil(() => target.querySelector('[data-testid="session-id-and-name"]') !== null);
 		const chip = target.querySelector('[data-testid="session-workspace"]') as HTMLElement;
 		expect(chip).not.toBeNull();
 		expect(chip.getAttribute('title')).toBe('/Users/wharsojo/Projects/dsi');

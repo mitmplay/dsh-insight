@@ -564,6 +564,12 @@
 			if (mermaidInitTheme !== themePrefs.resolved) {
 				mermaid.initialize({
 					startOnLoad: false,
+					// A parse failure must throw to the catch below, which draws
+					// the inline error box. With the default false, mermaid draws
+					// its own error diagram into a temp div on document.body and
+					// throws BEFORE removing it (mermaid 11.17.2 render()) — one
+					// stray 'Syntax error in text' SVG leaked per failed diagram.
+					suppressErrorRendering: true,
 					// 'base' + variables (2026-10-06): lets the injected
 					// Zed-style classDefs show through, keeps the canvas
 					// transparent over any surface, and drops the mono

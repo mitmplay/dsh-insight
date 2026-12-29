@@ -16,6 +16,10 @@ The one contract both readers share is `parseBots(doc, 'telegram')` in `bots-con
 that answers "which bots are declared?" from `~/.dsi/settings.yaml`. Import it; never copy its key
 names (RCA 2026-12-07, *The Door That Kept the Old Names*).
 
+`crid.ts` is the CRID base (ADR-0154 D1–D3): `cleanCrid` (the one cleaner — `chat-map.ts` re-exports it), `cridTag`,
+`cridLine({ id, channel, botName, scope })`, `withCridLine` and `telegramCridId(chatId, messageId)` — the first line of
+every prompt on both doors. Pure: it imports nothing.
+
 ```js
 import { parseBots, BotsConfigError } from '@deepseek-insight/chat-bridge/bots-config.js';
 const bots = parseBots(yaml.parse(text), 'telegram'); // BotSpec[] or throws BotsConfigError

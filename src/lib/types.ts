@@ -880,6 +880,10 @@ export interface DsiWorkspaceExplorerPanel {
 	/** The active file tab's root-relative path, persisted beside
 	 *  openTabs. Absent or not in openTabs ⇒ the tree shows alone. */
 	activeFile?: string | null;
+	/** ADR-0155 D4: the last folder a transcript link revealed — root-relative,
+	 *  PERSISTED so a hard reload keeps its row highlighted. Absent/null ⇒ no
+	 *  folder highlighted. */
+	revealedFolder?: string | null;
 	/** Panel width in px, always within panel-prefs clamp bounds. */
 	width: number;
 }

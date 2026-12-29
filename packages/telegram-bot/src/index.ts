@@ -26,6 +26,7 @@ import { readDsiToken } from '@deepseek-insight/chat-bridge/dsi-token.ts';
 
 import { downloadTelegramMedia, landTelegramMedia, TELEGRAM_FILE_CAP_BYTES, type DownloadedTelegramMedia, type TelegramMediaLoader } from './attachments.ts';
 import { cleanCrid, clearCadence, clearSession, get, keyOf, loadChatMap, saveChatMap, setCadence, setCwd, setNotebook, setSession, touchChat, type ChatMap, type ChatTouchMeta } from '@deepseek-insight/chat-bridge/chat-map.ts';
+import { cridLine, cridTag, telegramCridId, withCridLine } from '@deepseek-insight/chat-bridge/crid.ts';
 import { beatText, dueCadences, everyLabel, parseEveryArg, settleCadence, type BeatOutcome } from '@deepseek-insight/chat-bridge/cadence.ts';
 import { createDsiClient, DsiClientError, type DsiClient, type DsiSkillRow } from '@deepseek-insight/chat-bridge/dsi-client.ts';
 import { classifyPromptError, confirmSessionMissing, imagesToLandings, isSessionNotFound, noImagesLine, recoverStaleSession, withLandedPaths } from '@deepseek-insight/chat-bridge/prompt-fallback.ts';
@@ -263,6 +264,11 @@ export interface BotDeps {
 	ownership?: TurnOwnership;
 	/** ADR-0133 D6: appends one decision line to the notebook log; absent → nothing is logged (a router test without a home). */
 	notebookLog?: (entry: NotebookLogEntry) => void;
+	/**
+	 * ADR-0154 D4 — the bot's declared name, signed into the crid line of every prompt the router sends. Absent → no
+	 * line and no change to the text (a router test without a name); the heartbeat never gets one either (D5).
+	 */
+	botName?: string;
 	/** Seam for tests; defaults to chat-bridge's rotateNotebook (the real STATE turn + create). */
 	rotateNotebook?: typeof rotateNotebook;
 }
@@ -391,8 +397,13 @@ export function matchSkill(skills: readonly DsiSkillRow[], name: string): DsiSki
 async function promptAndStream(
 	deps: BotDeps,
 	sessionId: string,
-	input: Parameters<DsiClient['prompt']>[1]
+	input: Parameters<DsiClient['prompt']>[1],
+	lead?: { header?: string; crid?: string }
 ): Promise<boolean> {
+	// ADR-0154 D5 as amended 2026-12-29 (ruling A): the funnel stacks the notebook header and the crid line AFTER the
+	// shapers — on the first prompt and on the retry — so `Attached files:` never sits above them (the WhatsApp shape,
+	// whatsapp-bot/src/index.ts promptAndStream). `input.text` is the BODY; the line is still BUILT only in routeUpdate.
+	const stack = (t: string): string => withCridLine(withCridLine(t, lead?.crid ?? ''), lead?.header ?? '');
 	deps.ownership?.claim(sessionId);
 	const log = deps.log ?? console.error;
 	let delivered = false;
@@ -401,7 +412,7 @@ async function promptAndStream(
 		// prompt, so the turn loop reads only what this prompt causes — never an earlier answer.
 		let since = (await deps.client.events(sessionId, LEDGER_HEAD)).lastSeq;
 		try {
-			await deps.client.prompt(sessionId, input);
+			await deps.client.prompt(sessionId, { ...input, text: stack(input.text) });
 		} catch (err) {
 			// ADR-0110 D4: busy means busy — only the host's `session/agent-busy` says so; anything else is re-thrown.
 			if (classifyPromptError(err)?.kind === 'busy') {
@@ -424,7 +435,9 @@ async function promptAndStream(
 			const line = noImagesLine(landed.length, images.length);
 			await replyText(deps, line);
 			if (landed.length === 0 && input.text.trim().length === 0) return false; // an empty retry is not sent
-			const retry = { text: withLandedPaths(input.text, landed) + '\n\n' + line };
+			// withLandedPaths puts its Attached files block at the top of the BODY, so stacking after it keeps the header and
+			// the crid line first — exactly once (BC-9), as on WhatsApp.
+			const retry = { text: stack(withLandedPaths(input.text, landed) + '\n\n' + line) };
 			// ADR-0106 D1: the retry is a new start — the baseline is re-read BEFORE the stream watches it.
 			since = (await deps.client.events(sessionId, LEDGER_HEAD)).lastSeq;
 			try {
@@ -724,7 +737,8 @@ export function startTurnWatcher(deps: {
 }
 
 /** `/skills` — the single door (ADR-0092 D4-D8): lazy session, catalog per invocation, list or run. */
-async function skillsCommand(deps: BotDeps, arg: string, meta: ChatTouchMeta): Promise<void> {
+/** `crid` is the router's line for THIS update (ADR-0154 D5): the skill launch prefixes the same line at its own call site. */
+async function skillsCommand(deps: BotDeps, arg: string, meta: ChatTouchMeta, crid: string): Promise<void> {
 	const { client, map } = deps;
 	// D7: no session → create one in the chat's cwd before the catalog read (the prompt path's own rule).
 	const { sessionId: initialSessionId, created: createdOnEntry } = await ensureSession(deps, meta);
@@ -772,7 +786,7 @@ async function skillsCommand(deps: BotDeps, arg: string, meta: ChatTouchMeta): P
 		return;
 	}
 	// D6: forward verbatim in the catalog's spelling; the host injects the body.
-	await promptAndStream(deps, activeSessionId, { text: `/${skill.name}${rest.length > 0 ? ` ${rest.join(' ')}` : ''}` });
+	await promptAndStream(deps, activeSessionId, { text: `/${skill.name}${rest.length > 0 ? ` ${rest.join(' ')}` : ''}` }, { crid });
 }
 
 /* ===================== ADR-0100 D5 — @mention routing in a shared group ===================== */
@@ -836,6 +850,10 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 	}
 	if (isGroup && raw.length === 0 && update.photo === undefined && update.document === undefined && update.voice === undefined) return;
 	const { client, map } = deps;
+	// ADR-0154 D5: the ONE place the line is built — after the allow checks, so a refused update is never tagged. Every path from here
+	// that sends a prompt (the text below, a skill launch, and the retry inside promptAndStream) carries it, once. The id is
+	// `<chatId>/<messageId>` (D3); a router with no name (D4) or an update without a message id gets the text exactly as before.
+	const crid = cridLine({ id: telegramCridId(deps.chatId, update.messageId), channel: 'Telegram', botName: deps.botName, scope: isGroup ? 'group' : 'private' });
 	const rec = get(map, deps.chatId);
 	const meta = touchMetaFor(update);
 	const hasMedia = update.photo !== undefined || update.document !== undefined || update.voice !== undefined;
@@ -976,7 +994,7 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 				}
 			}
 			case '/skills':
-				await skillsCommand(deps, arg, meta);
+				await skillsCommand(deps, arg, meta, crid);
 				return;
 			default: {
 				const m = /^\/(\d{1,2})$/.exec(command);
@@ -1013,8 +1031,11 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 	if (groupText !== undefined && update.topic !== undefined) deps.rememberTopic?.(update.topic); // ADR-0100 D5-R4 — the same rule that shows the clause remembers the return address
 	// ADR-0133 D4 + Amendment 2 (D15): in an armed chat the notebook header is the FIRST line of every prompt — the recency
 	// edge of the context — and its second line is the clock (the record's cadence, or the no-clock warning).
-	const notebookLine = rec.notebook === true ? `${NOTEBOOK_HEADER(rec.cwd, rec)}\n\n` : '';
-	const baseText = notebookLine + (groupText === undefined ? raw : groupPromptText({ ...update, ...(topic === undefined ? {} : { topic }) }, groupText));
+	// ADR-0154 D5: the crid line goes UNDER the header and ABOVE the `From …` line: header → crid → From → text.
+	// Amendment 2026-12-29 (ruling A): promptAndStream stacks both AFTER the media shapers, from the BODY built here —
+	// the header is the bare line (the funnel adds the blank pair), as on WhatsApp.
+	const notebookLine = rec.notebook === true ? NOTEBOOK_HEADER(rec.cwd, rec) : '';
+	const baseText = groupText === undefined ? raw : groupPromptText({ ...update, ...(topic === undefined ? {} : { topic }) }, groupText);
 // One logger for the whole function: an absent deps.log (production) falls back to stderr — the D5 voice line must reach it too.
 	const log = deps.log ?? console.error;
 	let downloaded: DownloadedTelegramMedia | null = null;
@@ -1059,7 +1080,7 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 				images = shaped.images;
 				text = shaped.text;
 			}
-			await promptAndStream(deps, sid, { text, ...(images.length > 0 ? { images } : {}) });
+			await promptAndStream(deps, sid, { text, ...(images.length > 0 ? { images } : {}) }, { header: notebookLine, crid });
 		}
 	});
 	if (!createdOnEntry && !healed) {
@@ -1288,8 +1309,12 @@ export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly 
 		const update = toBotUpdate(ctx as unknown as Parameters<typeof toBotUpdate>[0]);
 		if (!update) return;
 		const chatId = update.chat.id;
+		// ADR-0154 D6: one line per update, commands included — a command sends no prompt, so only this log carries its id.
+		const text = (update.text ?? update.caption ?? '').trim();
+		const cridSuffix = cridTag(telegramCridId(chatId, update.messageId));
+		console.log(`[telegram-bot] message from ${update.from.id} in ${chatId}: ${text.length > 0 ? JSON.stringify(text.slice(0, 60)) : '(media)'}${cridSuffix.length > 0 ? ' ' + cridSuffix : ''}`);
 		const out: TelegramOut = createTelegramOut(ctx.api, chatId, console.error, topicMemory.reader(chatId), () => topicMemory.forget(chatId));
-			const deps: BotDeps = { settings, client, map, save, chatId, out, load, ownership, ...(group === undefined ? {} : { group }), topicName, notebookLog: (entry) => appendNotebookLog(notebookLogFor(env, ident.name, chatId), entry) };
+			const deps: BotDeps = { settings, client, map, save, chatId, out, load, ownership, ...(group === undefined ? {} : { group }), topicName, notebookLog: (entry) => appendNotebookLog(notebookLogFor(env, ident.name, chatId), entry), botName: ident.name };
 		deps.rememberTopic = (topic) => topicMemory.set(chatId, topic); // ADR-0100 D5-R4 — this chat's return address
 		try {
 			await routeUpdate(update, deps);

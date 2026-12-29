@@ -92,6 +92,10 @@ DSI_MERMAID_CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google C
 
 `/notebook on` arms this chat: every prompt then starts with one line telling the agent that `GOAL.md` and `STATE.md` live in the workspace, and after each reply the bot reads the session's context load from the ledger (uncached input + cache read + cache write). At `notebook.rotateAtPercent` (default 40) it asks the old session to write `STATE.md`, opens a fresh session in the same cwd, and appends one line to `~/.dsi/notebook/<bot>/<chatId>.jsonl`. `/ctx` shows the load; `/ctx rotate` forces a rotation. The window comes from `notebook.contextWindow` in `~/.dsi/settings.yaml` — absent means tokens-only lines and no automatic rotation.
 
+## The first line of a prompt (ADR-0154)
+
+- Every prompt this bot forwards begins with `[crid:<chatId>/<messageId>] via Telegram · <bot> · <group | private>`, then a blank line, then the message — in a group the `From …` line comes under it, and in a notebook-armed chat the notebook header stays above it. The id is the chat's id and the message's id as Telegram numbers them (nothing generated, nothing hashed), so every answer one message caused — in this bot's session and in a sibling bot's — carries the same tag; the bot's own `message from …` log line ends with it, commands included. A prompt typed in the Web GUI has no such line, and neither does the bot-owned notebook beat (ADR-0133): a timer causes it, not a message.
+
 ## Commands
 
 | Command | What it does |

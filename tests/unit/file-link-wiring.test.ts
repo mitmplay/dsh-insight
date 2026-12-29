@@ -68,26 +68,22 @@ describe('resolveFileLinkTarget probe order (Fullpath Bow D1)', () => {
 	const root = '/Users/op/agentic-ai/deepseek-insight';
 
 	it('resolved candidate exists → published, ONE probe call', async () => {
-		const exists = vi.fn(async (_s: string, p2: string) => p2 === 'src/lib/Composer.svelte');
-		await expect(resolveFileLinkTarget('s1', root + '/src/lib/Composer.svelte', root, exists)).resolves.toBe(
-			'src/lib/Composer.svelte'
-		);
+		const exists = vi.fn(async (_s: string, p2: string): Promise<'file' | null> => (p2 === 'src/lib/Composer.svelte' ? 'file' : null));
+		await expect(resolveFileLinkTarget('s1', root + '/src/lib/Composer.svelte', root, exists)).resolves.toEqual({ path: 'src/lib/Composer.svelte', kind: 'file' });
 		expect(exists).toHaveBeenCalledTimes(1);
 	});
 
 	it('repo-folder prefix resolves and publishes', async () => {
-		const exists = vi.fn(async (_s: string, p2: string) => p2 === 'src/lib/app.ts');
-		await expect(resolveFileLinkTarget('s1', 'deepseek-insight/src/lib/app.ts', root, exists)).resolves.toBe(
-			'src/lib/app.ts'
-		);
+		const exists = vi.fn(async (_s: string, p2: string): Promise<'file' | null> => (p2 === 'src/lib/app.ts' ? 'file' : null));
+		await expect(resolveFileLinkTarget('s1', 'deepseek-insight/src/lib/app.ts', root, exists)).resolves.toEqual({ path: 'src/lib/app.ts', kind: 'file' });
 		expect(exists).toHaveBeenCalledTimes(1);
 	});
 
 	it('resolved refuses → next candidate (first segment stripped) wins, bounded probes', async () => {
 		// spine root above the session DSH root: 'src/real.ts' does not exist
 		// at the spine-relative resolution, but 'real.ts' does (RCA 2026-09-26)
-		const exists = vi.fn(async (_s: string, p2: string) => p2 === 'real.ts');
-		await expect(resolveFileLinkTarget('s1', root + '/src/real.ts', root, exists)).resolves.toBe('real.ts');
+		const exists = vi.fn(async (_s: string, p2: string): Promise<'file' | null> => (p2 === 'real.ts' ? 'file' : null));
+		await expect(resolveFileLinkTarget('s1', root + '/src/real.ts', root, exists)).resolves.toEqual({ path: 'real.ts', kind: 'file' });
 		expect(exists).toHaveBeenCalledTimes(2);
 		// order pinned: resolved candidate probed FIRST
 		expect((exists as ReturnType<typeof vi.fn>).mock.calls[0]?.[1]).toBe('src/real.ts');
@@ -95,7 +91,7 @@ describe('resolveFileLinkTarget probe order (Fullpath Bow D1)', () => {
 	});
 
 	it('ALL candidates refuse → null with exactly the candidate count of probes', async () => {
-		const exists = vi.fn(async () => false);
+		const exists = vi.fn(async (): Promise<null> => null);
 		await expect(resolveFileLinkTarget('s1', 'deepseek-insight/src/real.ts', root, exists)).resolves.toBeNull();
 		expect(exists).toHaveBeenCalledTimes(3); // resolved, stripped, as-is
 	});
@@ -105,14 +101,14 @@ describe('resolveFileLinkTarget probe order (Fullpath Bow D1)', () => {
 		// absolute and the file may sit AT the root itself, not under a
 		// repo subdir — the ladder must walk segment suffixes down to it.
 		const root2 = '/Users/op/agentic-ai';
-		const exists = vi.fn(async (_s: string, p2: string) => p2 === 'glass-live-capture.png');
+		const exists = vi.fn(async (_s: string, p2: string): Promise<'file' | null> => (p2 === 'glass-live-capture.png' ? 'file' : null));
 		return expect(
 			resolveFileLinkTarget('s1', root2 + '/glass-live-capture.png', root2, exists)
-		).resolves.toBe('glass-live-capture.png');
+		).resolves.toEqual({ path: 'glass-live-capture.png', kind: 'file' });
 	});
 
 	it('both refuse → null (the click drops)', async () => {
-		const exists = vi.fn(async () => false);
+		const exists = vi.fn(async (): Promise<null> => null);
 		await expect(resolveFileLinkTarget('s1', 'nope/missing.ts', root, exists)).resolves.toBeNull();
 	});
 
@@ -120,11 +116,11 @@ describe('resolveFileLinkTarget probe order (Fullpath Bow D1)', () => {
 		// Session root is the harness floor (~/agentic-ai); the assistant's
 		// bare link src/lib/... actually lives under deepseek-insight/. The
 		// three classic candidates all miss; the root listing finds it.
-		const exists = vi.fn(async (_s: string, p2: string) => p2 === 'deepseek-insight/src/lib/card.svelte');
+		const exists = vi.fn(async (_s: string, p2: string): Promise<'file' | null> => (p2 === 'deepseek-insight/src/lib/card.svelte' ? 'file' : null));
 		const listRoot = vi.fn(async () => ['notes', 'deepseek-insight']);
 		await expect(
 			resolveFileLinkTarget('s1', 'src/lib/card.svelte', '/Users/op/agentic-ai', exists, listRoot)
-		).resolves.toBe('deepseek-insight/src/lib/card.svelte');
+		).resolves.toEqual({ path: 'deepseek-insight/src/lib/card.svelte', kind: 'file' });
 		// 1 classic candidate (resolved === path for a bare relative link)
 		// + 2 dir probes (early exit on the hit)
 		expect(exists).toHaveBeenCalledTimes(3); // 1 classic + 2 dir probes (early exit)
@@ -137,7 +133,7 @@ describe('resolveFileLinkTarget probe order (Fullpath Bow D1)', () => {
 	it('deep fallback skipped when first segment is already a root dir (ADR-0120 D4)', async () => {
 		// Deleted worktree under an existing top-level repo folder: probing
 		// notes/deepseek-insight/... or deepseek-insight/deepseek-insight/... is pointless.
-		const exists = vi.fn(async () => false);
+		const exists = vi.fn(async (): Promise<null> => null);
 		const listRoot = vi.fn(async () => ['deepseek-insight', 'notes']);
 		await expect(
 			resolveFileLinkTarget(
@@ -156,14 +152,14 @@ describe('resolveFileLinkTarget probe order (Fullpath Bow D1)', () => {
 	});
 
 	it('deep fallback off by default: no listRoot → null after the classic candidates', async () => {
-		const exists = vi.fn(async () => false);
+		const exists = vi.fn(async (): Promise<null> => null);
 		await expect(resolveFileLinkTarget('s1', 'src/lib/card.svelte', '/Users/op/agentic-ai', exists)).resolves.toBeNull();
 		expect(exists).toHaveBeenCalledTimes(1); // resolved === path → single candidate
 	});
 
 	it('workspace-relative path unchanged → single probe, no retry possible', async () => {
-		const exists = vi.fn(async () => true);
-		await expect(resolveFileLinkTarget('s1', 'src/a.ts', root, exists)).resolves.toBe('src/a.ts');
+		const exists = vi.fn(async (): Promise<'file'> => 'file');
+		await expect(resolveFileLinkTarget('s1', 'src/a.ts', root, exists)).resolves.toEqual({ path: 'src/a.ts', kind: 'file' });
 		expect(exists).toHaveBeenCalledTimes(1);
 	});
 });

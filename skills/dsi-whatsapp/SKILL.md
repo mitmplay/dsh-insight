@@ -56,6 +56,7 @@ Do **NOT** fall back to running local `dsi-whatsapp` in `bash` or reading local 
 - **The settings write needs full file access** (ADR-0105 D8): `pair` and `unpair` edit `~/.dsi/settings.yaml` themselves — a backup `settings.yaml.bak-<ts>` first, a temp file beside it, a rename over. The bot never edits the file. A session that cannot write it is told so and nothing is started.
 - `--slot k` overrides WHICH slot/port is used; `DSI_UI` is always the upstream. Slot 0 does not exist.
 - `/new --coder` answers on WhatsApp as on Telegram: that one session is built from `bot-coder`; `/new` with anything else answers `usage: /new [--coder]`.
+- Every prompt a bot forwards begins with `[crid:<message id>] via WhatsApp · <bot> · <group | private>` (ADR-0115; the builder lives in `@deepseek-insight/chat-bridge/crid.ts` since ADR-0154), and that bot's `message from …` log line ends with the same tag — the first line of a session and the log name one message the same way (a GUI-typed prompt and the notebook beat carry no line).
 
 ## What you report — verbatim
 

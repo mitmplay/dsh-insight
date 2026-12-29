@@ -1,9 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { cridLine, cridTag, withCridLine } from '../src/crid.ts';
+import { cridLine, cridTag, telegramCridId, withCridLine } from '../src/crid.ts';
+import { cleanCrid as cleanCridFromMap } from '../src/chat-map.ts';
+import { cleanCrid } from '../src/crid.ts';
 
-const line = (id: string | null | undefined, botName: string | undefined, group: boolean) => cridLine({ id, botName, group });
+/** The WhatsApp rows (AC1–AC8) kept verbatim from whatsapp-bot/tests/crid.test.ts: the old `group: boolean` fact maps onto the base's `channel` + `scope` (ADR-0154 D2). */
+const line = (id: string | null | undefined, botName: string | undefined, group: boolean) =>
+	cridLine({ id, channel: 'WhatsApp', botName, scope: group ? 'group' : 'private' });
 
 describe('crid — the line a bot prompt begins with (ADR-0115 D1–D4)', () => {
 	it('AC1 — a group message: [crid:<id>] via WhatsApp · <bot> · group', () => {
@@ -51,15 +55,44 @@ describe('crid — the line a bot prompt begins with (ADR-0115 D1–D4)', () => 
 	it('AC8 — an empty text: the line and the blank line, nothing else', () => {
 		expect(withCridLine('', '[crid:3EB0TEST] via WhatsApp · whatsapp-2 · private')).toBe('[crid:3EB0TEST] via WhatsApp · whatsapp-2 · private\n\n');
 	});
+
+	it('AC10 — a Telegram group message: [crid:<chatId>/<messageId>] via Telegram · <bot> · group, the `-` and the `/` kept (ADR-0154 D3)', () => {
+		expect(cridLine({ id: telegramCridId(-100, 4123), channel: 'Telegram', botName: 'tg-1', scope: 'group' })).toBe('[crid:-100/4123] via Telegram · tg-1 · group');
+	});
+
+	it('AC11 — a Telegram private message: the same, saying private', () => {
+		expect(cridLine({ id: telegramCridId(7, 4123), channel: 'Telegram', botName: 'tg-1', scope: 'private' })).toBe('[crid:7/4123] via Telegram · tg-1 · private');
+	});
+
+	it('AC12 — the Telegram id is the two numbers on the update, joined by a `/`: nothing generated, nothing hashed', () => {
+		expect(telegramCridId(-100, 4123)).toBe('-100/4123');
+		expect(telegramCridId(7, 4123)).toBe('7/4123');
+	});
+
+	it('AC13 — an update without a message id → no id, and so no line', () => {
+		expect(telegramCridId(7, undefined)).toBeUndefined();
+		expect(cridLine({ id: telegramCridId(7, undefined), channel: 'Telegram', botName: 'tg-1', scope: 'private' })).toBe('');
+	});
 });
 
-describe('crid.ts — the source gate (BC-11)', () => {
+describe('cleanCrid — ONE cleaner, re-exported by the chat map (ADR-0154 D1)', () => {
+	it('AC14 — cleanCrid from chat-map.ts IS the function from crid.ts, and still returns null for undefined/empty', () => {
+		expect(cleanCridFromMap).toBe(cleanCrid);
+		expect(cleanCridFromMap(undefined)).toBeNull();
+		expect(cleanCridFromMap('')).toBeNull();
+		expect(cleanCridFromMap('3EB0-TEST')).toBe('3EB0TEST');
+	});
+});
+
+describe('crid.ts — the source gate (BC-11, ADR-0154 D1)', () => {
 	const src = readFileSync(new URL('../src/crid.ts', import.meta.url), 'utf8');
 
-	it('AC9 — imports nothing: no node: module, no Baileys, no console, no index.ts; never an @ or a # in the tag', () => {
+	it('AC9 — imports nothing: no node: module, no chat-map.ts, no console; never an @ or a # in the tag', () => {
 		expect(src).not.toMatch(/^\s*import\b/m);
-		expect(src).not.toMatch(/[Bb]aileys/);
+		expect(src).not.toMatch(/chat-map/);
 		expect(src).not.toMatch(/\bconsole\b/);
+		expect(src).not.toMatch(/^\s*export\s+.*\sfrom\b/m); // a re-export would be an import too
 		expect(cridTag('3EB0TEST')).not.toMatch(/[@#]/);
+		expect(cridTag('-100/4123')).toBe('[crid:1004123]'); // the cleaner drops `-` and `/` — which is why a Telegram id never goes through cridTag's input raw (D3)
 	});
 });

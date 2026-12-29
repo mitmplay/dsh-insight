@@ -49,7 +49,7 @@ import { renderWhatsAppChunks } from './markdown-whatsapp.ts';
 import type { PresenceHandle } from './presence.ts';
 import { createWhatsAppOut, type WhatsAppOut } from './whatsapp-out.ts';
 import { readEnvelope } from './envelope.ts';
-import { cridLine, cridTag, withCridLine } from './crid.ts';
+import { cridLine, cridTag, withCridLine } from '@deepseek-insight/chat-bridge/crid.ts';
 import { classify, parseNewArg, unknownCommandHint } from './commands.ts';
 import { DEFAULT_PRIVATE_MODE, DEFAULT_WAKEUP, privateGate, splitWake, type PrivateMessageMode } from './private-gate.ts';
 import { onQr, qrMatrix } from './qr.ts';
@@ -395,7 +395,8 @@ async function promptAndTurn(deps: BotDeps, msg: WaMessage, sessionId: string, i
 	// prompt, so the turn loop reads only what this prompt causes — never an earlier answer.
 	// ADR-0115 D3: the ONE place the line is added. Every path that reaches this funnel — a text, media, a skill launch, and the
 	// retry below — carries it, once. A router with no name (D4) or a key with no usable id gets the text exactly as before.
-	const crid = cridLine({ id: msg.key.id, botName: deps.botName, group: isGroupJid(msg.key.remoteJid ?? '') });
+	// ADR-0154 D2: the builder lives in the bridge now; `channel: 'WhatsApp'` prints the literal this door always printed.
+	const crid = cridLine({ id: msg.key.id, channel: 'WhatsApp', botName: deps.botName, scope: isGroupJid(msg.key.remoteJid ?? '') ? 'group' : 'private' });
 	// ADR-0133 D4: in an armed chat the notebook header is the FIRST line — above the crid line — on every prompt and retry.
 	// Amendment 2 (D15): the header's second line is the clock, read from THIS chat's record (its cadence, or the no-clock warning).
 	const headerRec = get(deps.map, deps.chatId);

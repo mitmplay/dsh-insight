@@ -102,12 +102,18 @@ interface StubListRow {
 const STUB_WS_LEVELS = new Map<string, StubListRow[]>([
 	['', [
 		{ name: 'README.md', type: 'file' },
-		{ name: 'notes', type: 'directory' }
+		{ name: 'notes', type: 'directory' },
+		{ name: 'dev', type: 'directory' }
 	]],
 	['notes', [
 		{ name: 'plain.txt', type: 'file' },
 		{ name: 'space name.txt', type: 'file' }
-	]]
+	]],
+	// ADR-0155 The Folder Link: a deep directory chain a transcript link reveals.
+	['dev', [{ name: 'specs', type: 'directory' }]],
+	['dev/specs', [{ name: '2026-12', type: 'directory' }]],
+	['dev/specs/2026-12', [{ name: '2026-12-29 - The CRID Base', type: 'directory' }]],
+	['dev/specs/2026-12/2026-12-29 - The CRID Base', [{ name: 'PRD.md', type: 'file' }]]
 ]);
 
 /** The fixture tree: relative path → entry. Directories exist only to refuse reads. */
@@ -116,7 +122,13 @@ const STUB_WS_FS: Record<string, StubWsEntry> = {
 	'notes/plain.txt': { kind: 'file', text: STUB_WS_NOTES },
 	// ADR-0151 The Second Spelling: a spaced name behind a %20-encoded href.
 	'notes/space name.txt': { kind: 'file', text: 'spaced fixture line 1\nspaced fixture line 2' },
-	notes: { kind: 'dir', text: '' }
+	notes: { kind: 'dir', text: '' },
+	// ADR-0155 The Folder Link: the chain exists only to be LISTED, never read.
+	dev: { kind: 'dir', text: '' },
+	'dev/specs': { kind: 'dir', text: '' },
+	'dev/specs/2026-12': { kind: 'dir', text: '' },
+	'dev/specs/2026-12/2026-12-29 - The CRID Base': { kind: 'dir', text: '' },
+	'dev/specs/2026-12/2026-12-29 - The CRID Base/PRD.md': { kind: 'file', text: 'crid base prd' }
 };
 
 /**

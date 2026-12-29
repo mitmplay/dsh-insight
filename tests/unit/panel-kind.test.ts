@@ -265,6 +265,7 @@ describe('workspace branches (Workspace Explorer ADR D2)', () => {
 			collapsedRepos?: string[];
 			openTabs?: string[];
 			activeFile?: string | null;
+			revealedFolder?: string | null;
 			width: number;
 		}>();
 		expectTypeOf<DsiWorkspaceFilePanel>().toEqualTypeOf<{
@@ -298,6 +299,9 @@ describe('workspace branches (Workspace Explorer ADR D2)', () => {
 			// writes the (possibly empty) list and the active path back.
 			openTabs: ['README.md'],
 			activeFile: 'README.md',
+			// ADR-0155 D4: the revealed folder round-trips beside the tabs —
+			// the sanitize layer writes the (possibly null) path back.
+			revealedFolder: 'docs',
 			// Settings Tree D1: the explorer clamps in the WIDE file band —
 			// a 600 fixture would clamp UP, so store a lane-legal width.
 			width: 1000

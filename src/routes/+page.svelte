@@ -447,6 +447,9 @@
 			ontoggleexplorer={() => floorApi.setExplorerHidden(panel.id, !pagePrefs.explorerHidden)}
 			pendingOpenFile={floorApi.floor.pendingFileIntents[panel.id] ?? null}
 			onPendingOpenConsumed={(nonce) => floorApi.consumeFileIntent(panel.id, nonce)}
+			pendingOpenFolder={floorApi.floor.pendingFolderIntents[panel.id] ?? null}
+			revealedFolder={panel.revealedFolder ?? null}
+			onFolderConsumed={(nonce) => floorApi.consumeFolderIntent(panel.id, nonce)}
 			openTabs={panel.openTabs ?? []}
 			activeFile={panel.activeFile ?? null}
 			onOpenTab={(path) => floorApi.openExplorerTab(panel.id, path)}

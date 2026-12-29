@@ -9,6 +9,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { cleanCrid } from './crid.ts';
 
 /** Operator decision 2026-12-02: default workspace is ~/agentic-ai. */
 export const DEFAULT_CWD = join(homedir(), 'agentic-ai');
@@ -52,17 +53,8 @@ export type ChatId = number | string;
 
 const defaultNow = (): Date => new Date();
 
-/** Pure CRID sanitizer keeping ASCII letters and digits only (parity with ADR-0115 crid.ts); empty/missing → null. */
-export function cleanCrid(id: string | null | undefined): string | null {
-	if (typeof id !== 'string' || id.length === 0) return null;
-	let out = '';
-	for (const ch of id) {
-		const c = ch.codePointAt(0) ?? 0;
-		const kept = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
-		if (kept) out += ch;
-	}
-	return out.length > 0 ? out : null;
-}
+// ADR-0154 D1: the cleaner has ONE home — crid.ts. Both doors keep importing it from here, unchanged.
+export { cleanCrid } from './crid.ts';
 
 function applyTouchMeta(rec: ChatRecord, meta?: ChatTouchMeta): void {
 	rec.dtime = typeof meta?.dtime === 'string' && meta.dtime.length > 0 ? meta.dtime : (meta?.now ?? defaultNow)().toISOString();

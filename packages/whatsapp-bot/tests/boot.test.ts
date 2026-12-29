@@ -484,9 +484,9 @@ describe('the messages.upsert handler — the bot signs its prompts (ADR-0115 D3
 	it('AC18 — the adapter passes its own name into the deps, and the funnel is the ONE place the line is added', () => {
 		const handler = src.slice(src.indexOf("sock.ev.on('messages.upsert'"));
 		expect(handler).toContain('botName,');
-		expect(src).toContain("import { cridLine, cridTag, withCridLine } from './crid.ts';");
+		expect(src).toContain("import { cridLine, cridTag, withCridLine } from '@deepseek-insight/chat-bridge/crid.ts';");
 		expect(src.match(/cridLine\(/g)).toHaveLength(1); // ONE call site: promptAndTurn
-		expect(src).toContain("cridLine({ id: msg.key.id, botName: deps.botName, group: isGroupJid(msg.key.remoteJid ?? '') })");
+		expect(src).toContain("cridLine({ id: msg.key.id, channel: 'WhatsApp', botName: deps.botName, scope: isGroupJid(msg.key.remoteJid ?? '') ? 'group' : 'private' })");
 	});
 
 	it('AC19 — the message-from log line carries the same id, built by cridTag — never written by hand', () => {
