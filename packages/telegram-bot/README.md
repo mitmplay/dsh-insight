@@ -57,6 +57,8 @@ There is **no default DSI_URL**: without it the bot prints one line naming `DSI_
 
 On start it prints one line: `[telegram-bot] bridging Telegram → <DSI_URL> (…; status: http://127.0.0.1:<4k90>/)` then `[telegram-bot] long-polling — send /id to any chat to see your id`. If the `telegram:` section is missing or half-configured it prints **one** clear line naming the missing keys and exits 1 — never a crash loop.
 
+Voice notes (ADR-0126 D3/D6, ADR-0156): a push-to-talk note is transcribed on this host and reaches the prompt as `Voice note (N s): "…"`; `/voice` replies `voice notes: on (whisper-cli, model ggml-base.bin)`, or `voice notes: off — <detail>. Run: dsi dsh --voice (installs whisper-cpp, ffmpeg and the model)` — it reports, never toggles. The boot block prints the same status as `[telegram-bot] voice: …`, and a `dsi dsh --sync --tg` launch on a machine where voice is off prints one hint — `dsi dsh: voice notes are off — <detail>. Run: dsi dsh --voice` — without installing. The install is the operator's: `dsi dsh --voice`, once.
+
 On start the bot declares this command list to Telegram (setMyCommands), so the client's `/` menu matches this table after the first boot (ADR-0092 D1).
 
 `/start` (Telegram's Start button) and `/help` answer a greeting listing the same commands; neither is a menu row (ADR-0130).

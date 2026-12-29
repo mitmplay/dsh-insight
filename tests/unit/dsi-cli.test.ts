@@ -439,3 +439,65 @@ describe('host-launch — dsiVersion and browserOpenUrl (ADR-0121 D2/D3)', () =>
 		expect(bpBranch).toContain("dsi dsh v${dsiVersion()}: blueprints provisioning incomplete");
 	});
 });
+
+// ─── ADR-0156 The Voice Shelf (Task 2.3-T): dsh --voice, the --tg/--wa hint, USAGE ───
+describe('dsi.mjs — dsh --voice and the --tg/--wa hint (ADR-0156 D1/D3)', () => {
+	it('(AC31) USAGE carries the --voice block, [--voice] on the web/--blueprints/--sync lines, and the --tg/--wa hint sentence', () => {
+		expect(cli).toContain('--voice   install what voice notes need');
+		expect(cli).toContain('Nothing downloads unless you');
+		expect(cli).toContain('pass this flag (ADR-0156 D1/D2)');
+		expect(cli).toContain('[--tg[=<name>]] [--wa[=<name>]] [--voice]\'');
+		expect(cli).toContain('dsi dsh --blueprints [--zai] [--ov] [--voice]\'');
+		expect(cli).toContain('dsi dsh --sync [--zai] [--dev] [--ov] [--voice]\'');
+		expect(cli).toContain('--tg / --wa print one hint when voice notes are off (run:');
+		expect(cli).toContain('dsi dsh --voice) — they never install it (ADR-0156 D3)\'');
+	});
+
+	it('(AC32) source pins: standalone branch; voiceHint( twice, each after ensureWhatsAppBot(); ensureVoice( four places; --voice stripped beside --zai', () => {
+		expect(cli).toContain("if (flag === '--voice') {");
+		expect(cli).toContain("from './lib/voice-shelf.mjs'");
+		expect(cli.split('voiceHint(').length - 1).toBe(2);
+		expect(cli.split('ensureVoice(').length - 1).toBe(4);
+		expect(cli.split("rest.includes('--voice')").length - 1).toBeGreaterThanOrEqual(3);
+		// each hint call sits after an ensureWhatsAppBot(); line
+		const hints = [...cli.matchAll(/voiceHint\(readSettingsDoc\(\)\)/g)].map((m) => m.index ?? -1);
+		const ensures = [...cli.matchAll(/if \(wa\.flag\) ensureWhatsAppBot\(\);/g)].map((m) => m.index ?? -1);
+		expect(hints.length).toBe(2);
+		expect(ensures.length).toBe(2);
+		for (const i of [0, 1]) {
+			expect(hints[i]!).toBeGreaterThan(ensures[i]!);
+			expect(hints[i]!).toBeLessThan(i === 0 ? ensures[1]! : Number.MAX_SAFE_INTEGER);
+		}
+		// the strip: --voice is filtered out beside the other dsi-side flags, on --sync and on web
+		expect(cli).toContain("rest.filter((a) => a !== '--voice')");
+		expect(cli.match(/const restNoVoice = withVoice \? rest\.filter\(\(a\) => a !== '--voice'\) : rest;/g)?.length).toBe(2);
+		// the four call sites: standalone, --sync, --blueprints, web — in file order
+		const sites = [...cli.matchAll(/ensureVoice\(\{ settings: readSettingsDoc\(\) \}\)/g)].map((m) => m.index ?? -1);
+		expect(sites.length).toBe(4);
+		expect(sites[0]!).toBeLessThan(cli.indexOf("if (flag === '--sync')"));
+		expect(sites[1]!).toBeGreaterThan(cli.indexOf("if (flag === '--sync')"));
+		expect(sites[1]!).toBeLessThan(cli.indexOf("flag === '--blueprints'"));
+		expect(sites[2]!).toBeGreaterThan(cli.indexOf("flag === '--blueprints'"));
+		expect(sites[2]!).toBeLessThan(cli.indexOf("if (command === 'web')"));
+		expect(sites[3]!).toBeGreaterThan(cli.indexOf("if (command === 'web')"));
+		// the hint prints the seam's text verbatim (AC35) — never a second spelling
+		expect(cli).toContain('if (hint) console.log(hint);');
+		expect(cli.split('console.log(hint)').length - 1).toBe(2);
+		expect(cli).not.toMatch(/voice notes are off — \$\{/);
+	});
+
+	it('(AC33 — by design NO behavioural spawn; the standalone branch is the same function AC26 drives) the --voice branch exits by the report', () => {
+		const branch = cli.slice(cli.indexOf("if (flag === '--voice') {"), cli.indexOf("if (flag === '--sync')"));
+		expect(branch).toContain('process.exit(report.ok ? 0 : 1);');
+		expect(branch.indexOf('ensureVoice(')).toBeLessThan(branch.indexOf('process.exit('));
+	});
+
+	it('(AC34) node bin/dsi.mjs --help prints the --voice block and exits 0', () => {
+		const r = spawnSync(process.execPath, [join(repoRoot, 'bin', 'dsi.mjs'), '--help'], { encoding: 'utf-8', env: { ...process.env, DSH_WEB_CMD: 'true' } });
+		expect(r.status).toBe(0);
+		const out = (r.stdout ?? '') + (r.stderr ?? '');
+		expect(out).toContain('--voice   install what voice notes need');
+		expect(out).toContain('[--voice]');
+		expect(out).toContain('--tg / --wa print one hint when voice notes are off');
+	});
+});

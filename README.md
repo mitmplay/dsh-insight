@@ -66,6 +66,7 @@ DSI has three commands — one for running everything on one computer, one for c
 | `--zai` | **Optional (on the Harness machine: `dsh --sync` or `dsh --blueprints`).** Adds the GLM (Z.AI) provider to `~/.dsh`. Refused on `dsi web` so an attached desk never accidentally edits the wrong machine's `~/.dsh`. **No GLM account? Leave it off** |
 | `--tg[=<name>]` | **Optional (one-time setup).** Installs `@deepseek-insight/telegram-bot` (matching this DSI release) and starts your declared Telegram bots once the desk is up — or just `<name>` |
 | `--wa[=<name>]` | **Optional (one-time QR scan).** Installs `@deepseek-insight/whatsapp-bot` (matching this DSI release) and starts your declared WhatsApp bots once the desk is up — or just `<name>`. Unpaired bots open the live `/pair?bot=<name>` QR screen (or print a copy-paste URL on SSH/OrbStack VMs) |
+| `--voice` | **Optional (one-time setup).** Installs `whisper-cpp` and `ffmpeg` via Homebrew when missing, downloads the whisper model into `~/.dsi/models/`, runs a speech smoke test — idempotent, nothing downloads unless you pass it. `--tg`/`--wa` print one hint when voice notes are off; they never install it (ADR-0156) |
 | `DSI_SLOT=2` *(env)* | Adds a second floor on the same machine with one digit — picks non-colliding ports for the web desk, Harness, Glass helper, and bots automatically, and gives the floor its own homes (`~/.dsi-2`, `~/.dsh-2`). **One Vite dev floor per checkout** (both `dsh --sync` and `web`): a `--dev` boot is refused, exit 64 naming the holder, when another `--dev` floor already runs from the same folder; a built floor (`dsh --sync` without `--dev`) is always admitted beside it (ADR-0141 D4) |
 
 </details>
@@ -129,6 +130,12 @@ telegram:
 </details>
 
 `--tg` installs `@deepseek-insight/telegram-bot` globally the first time (you watch it run), reads `telegram.bots[]`, and starts every declared bot once the page answers — following `DSI_PORT` / `DSI_SLOT` automatically so a second floor gets its own bot slots. Start a single bot with `--tg=<name>`. Invalid settings print one clear warning quoting the parser and boot the floor without the bot. Bots run detached so Ctrl-C on the floor leaves them up; check status with `dsi-telegram` (or `/dsi-telegram` at the desk once the `mcp-server-dsi` row is in your profile — `--tg`/`--wa` or `dsi dsh --blueprints` writes it) and stop one with `dsi-telegram off --bot <name>`. Full command list and manual controls live in the `@deepseek-insight/telegram-bot` README on npm.
+
+### Voice notes
+
+A voice (push-to-talk) note is transcribed on the bot host — nothing leaves the machine — and the transcript replaces the file in the prompt as `Voice note (N s): "…"` (ADR-0126 D3). A note that cannot be heard answers `Voice note could not be transcribed (<reason>)`; when the reason is `engine-missing` or `model-missing` the line ends with `— send /voice to enable voice`, and `/voice` replies with what is off and the command to run: `voice notes: off — <detail>. Run: dsi dsh --voice (installs whisper-cpp, ffmpeg and the model)`. The bot's boot block prints the same status — `[telegram-bot] voice: on (whisper-cli, model ggml-base.bin)` or `off — <detail>; run: dsi dsh --voice`.
+
+Install once, before anything boots: `dsi dsh --voice` (also accepted on `--sync`, `--blueprints` and `web`). It installs the engine, downloads `ggml-base.bin` (pinned sha256) into `~/.dsi/models/`, and proves the chain on a spoken clip — `dsi dsh: voice notes ready — smoke heard "…"`. Without Homebrew it prints one line with the command for your platform: macOS `brew install whisper-cpp ffmpeg`; Debian/Ubuntu `sudo apt-get install ffmpeg whisper-cpp` (the binary is `whisper-cpp`; other distros: whisper.cpp and ffmpeg from your package manager). A `--tg`/`--wa` launch on a machine where voice is off prints one hint — `dsi dsh: voice notes are off — <detail>. Run: dsi dsh --voice` — and never installs.
 
 ## WhatsApp (`--wa`)
 

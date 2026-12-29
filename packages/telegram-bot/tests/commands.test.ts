@@ -1354,8 +1354,24 @@ describe('router — voice notes (ADR-0126 D3/D4/D5/D6)', () => {
 		expect(on.client.createSession).not.toHaveBeenCalled();
 		const off = deps({ voiceStatus: () => ({ on: false, detail: 'whisper-cli not found on PATH' }) });
 		await routeUpdate(upd({ text: '/voice@mybot' }), off.d);
-		expect(replies(off.out)).toEqual(['voice notes: off — whisper-cli not found on PATH']);
+		expect(replies(off.out)).toEqual(['voice notes: off — whisper-cli not found on PATH. Run: dsi dsh --voice (installs whisper-cpp, ffmpeg and the model)']);
 		expect(off.client.createSession).not.toHaveBeenCalled();
+	});
+
+	// ADR-0156 D5: the text is the bridge's (voiceReplyText), the status is the seam's — the door spells neither.
+	it('/voice off (model missing) → the bridge text names the flag (AC8); on → unchanged (AC9)', async () => {
+		const off = deps({ voiceStatus: () => ({ on: false, detail: 'model missing at /x/y.bin' }) });
+		await routeUpdate(upd({ text: '/voice' }), off.d);
+		expect(replies(off.out)).toEqual(['voice notes: off — model missing at /x/y.bin. Run: dsi dsh --voice (installs whisper-cpp, ffmpeg and the model)']);
+		const on = deps({ voiceStatus: () => ({ on: true, detail: 'on (whisper-cli, model ggml-base.bin)' }) });
+		await routeUpdate(upd({ text: '/voice' }), on.d);
+		expect(replies(on.out)).toEqual(['voice notes: on (whisper-cli, model ggml-base.bin)']);
+	});
+
+	it('a routed note whose transcriber says model-missing → the prompt carries the AC1 line with the enable hint (AC10)', async () => {
+		const h = deps({ transcribeVoice: async () => ({ ok: false as const, seconds: 3, reason: 'model-missing' }) });
+		await routeUpdate(upd({ voice: { file_id: 'v1', duration: 3 } }), h.d);
+		expect(h.client.prompt).toHaveBeenCalledWith(expect.any(String), { text: 'Voice note (3 s) could not be transcribed (model-missing) — send /voice to enable voice' });
 	});
 
 	it('(1) a voice note + a transcriber seam returning ok → the prompt carries the voice line; the file route is never called', async () => {
@@ -1372,7 +1388,7 @@ describe('router — voice notes (ADR-0126 D3/D4/D5/D6)', () => {
 		const log = vi.fn();
 		const h = deps({ log, transcribeVoice: async () => ({ ok: false as const, seconds: 9, reason: 'model-missing', detail: '/m.bin' }) });
 		await routeUpdate(upd({ voice: { file_id: 'v1', duration: 9 } }), h.d);
-		expect(h.client.prompt).toHaveBeenCalledWith(expect.any(String), { text: 'Voice note (9 s) could not be transcribed (model-missing)' });
+		expect(h.client.prompt).toHaveBeenCalledWith(expect.any(String), { text: 'Voice note (9 s) could not be transcribed (model-missing) — send /voice to enable voice' });
 		expect(log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('voice:'))).toEqual(['[telegram-bot] voice: model-missing — /m.bin']);
 	});
 

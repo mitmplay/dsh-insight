@@ -37,7 +37,7 @@ import { diagramPictures } from '@deepseek-insight/chat-bridge/diagram-pictures.
 import { refusalLine } from '@deepseek-insight/chat-bridge/refusal-line.ts';
 import { renderMermaidImage } from '@deepseek-insight/chat-bridge/mermaid-image.ts';
 import { LEDGER_HEAD } from '@deepseek-insight/chat-bridge/turn-loop.ts';
-import { resolveVoiceSettings, transcribeVoice, voiceStatus, type VoiceSettings } from '@deepseek-insight/chat-bridge/voice-note.ts';
+import { resolveVoiceSettings, transcribeVoice, voiceReplyText, voiceStatus, VOICE_INSTALL_CMD, type VoiceSettings } from '@deepseek-insight/chat-bridge/voice-note.ts';
 import {
 	FAILED_LINE,
 	ROTATED_LINE,
@@ -865,8 +865,9 @@ export async function routeUpdate(update: BotUpdate, deps: BotDeps): Promise<voi
 			switch (command) {
 				case '/voice': {
 					// ADR-0126 D6: reports, never toggles — answered before any session exists.
+					// ADR-0156 D5: the probe stays behind the door's `deps.voiceStatus` seam; the text is the bridge's.
 					const st = (deps.voiceStatus ?? voiceStatus)(deps.voice ?? deps.settings.voice ?? resolveVoiceSettings({}));
-					await replyText(deps, `voice notes: ${st.on ? st.detail : 'off — ' + st.detail}`);
+					await replyText(deps, voiceReplyText(st));
 					return;
 				}
 				case '/id':
@@ -1344,6 +1345,10 @@ export async function main(env: NodeJS.ProcessEnv = process.env, argv: readonly 
 	const watched = mappedSessions(map, ownership).length;
 	console.log(`[telegram-bot] turn watcher on: ${watched} mapped session${watched === 1 ? '' : 's'} — every turn on them is streamed, whoever started it (ADR-0101 D7)`);
 	console.log(`[telegram-bot] bridging Telegram → ${baseUrl} (${ident.label}; chats: ${chatMapPath}; ${statusLine})`);
+	// ADR-0156 D4/D5: the boot log says whether voice notes are on, and names the flag when they are not — the same
+	// status `/voice` answers, from the settings resolved once above. No `deps` exists at boot scope, so the probe is the bridge's.
+	const vst = voiceStatus(settings.voice ?? resolveVoiceSettings({}));
+	console.log(`[telegram-bot] voice: ${vst.on ? vst.detail : 'off — ' + vst.detail + '; run: ' + VOICE_INSTALL_CMD}`);
 	try {
 		await bot.start({
 			onStart: () => console.log('[telegram-bot] long-polling — send /id to any chat to see your id')

@@ -415,6 +415,28 @@ describe('voice notes — source gate (ADR-0126 D1/D2): no door src/ names the e
 		expect(idx).toContain("...(msg.voice === undefined ? {} : { voice: msg.voice }),");
 		expect(idx).toContain('voice: settings.voice ?? resolveVoiceSettings({})');
 	});
+
+	// ADR-0156 D4/D5 (Task 1.2-T): the boot line names the flag; the reply text is the bridge's, behind the seam.
+	// Erratum vs Tasks.md 1.2-T: the per-note failure log (`[telegram-bot] voice: ${v.reason}…`, ADR-0126 D5) predates this wave,
+	// so the bare prefix is NOT unique — the BOOT line (the one that names the flag) is what is pinned to exactly once.
+	it('src/index.ts prints the boot line `[telegram-bot] voice: ${vst.…}` exactly once, after the `bridging Telegram →` line; still names neither binary (AC11)', () => {
+		const idx = readFileSync(join(src, 'index.ts'), 'utf8');
+		const boot = idx.indexOf('`[telegram-bot] voice: ${vst.');
+		expect(boot).toBeGreaterThan(idx.indexOf('`[telegram-bot] bridging Telegram →'));
+		expect(idx.split('`[telegram-bot] voice: ${vst.').length - 1).toBe(1);
+		expect(idx).toContain("'; run: ' + VOICE_INSTALL_CMD}");
+		for (const file of readdirSync(src)) expect(readFileSync(join(src, file), 'utf8'), file).not.toMatch(/whisper|ffmpeg/);
+	});
+
+	it('voiceReplyText( is called exactly once, on the `st` the seam expression produced; the /voice branch probes once (AC12)', () => {
+		const idx = readFileSync(join(src, 'index.ts'), 'utf8');
+		expect(idx.split('voiceReplyText(').length - 1).toBe(1);
+		const branch = idx.slice(idx.indexOf("case '/voice': {"), idx.indexOf("case '/id':"));
+		expect(branch).toMatch(/const st = \(deps\.voiceStatus \?\? voiceStatus\)\([^\n]*\);\s*await replyText\(deps, voiceReplyText\(st\)\);/);
+		expect(branch.split('?? voiceStatus)(').length - 1).toBe(1);
+		expect(idx).toContain("from '@deepseek-insight/chat-bridge/voice-note.ts'");
+		expect(idx.split('dsi dsh --voice').length - 1).toBe(0);
+	});
 });
 
 /** ADR-0140 D1/D2 (Task 1.4-T): the stamp reaches the settings file through the spawned process's env — no DSI_CONFIG_PATH bridge. */

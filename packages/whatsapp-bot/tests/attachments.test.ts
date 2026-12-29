@@ -192,7 +192,7 @@ describe('attachments — the audio branch (ADR-0126 D3/D5)', () => {
 		const s = await shapeInbound({ audioMessage: OGG }, { fullMessage: FULL, downloadMediaMessage: downloader(bytes(2)), transcribe: async () => ({ ok: false, seconds: 7, reason: 'engine-missing' }) });
 		expect(s.files).toEqual([]);
 		expect(s.caption).toBe('');
-		expect(s.notes).toEqual(['Voice note (7 s) could not be transcribed (engine-missing)']);
+		expect(s.notes).toEqual(['Voice note (7 s) could not be transcribed (engine-missing) — send /voice to enable voice']);
 		expect(s.voice).toEqual([{ ok: false, seconds: 7, reason: 'engine-missing' }]);
 	});
 

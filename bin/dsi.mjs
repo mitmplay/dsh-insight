@@ -62,6 +62,8 @@ import { parseProcs, sweepOrphans } from './lib/floor-sweep.mjs';
 import { ensureTelegramBot, startTelegramBot, parseTg } from './lib/telegram-door.mjs';
 // ADR-0107: the WhatsApp face of the same door — --wa[=<name>].
 import { ensureWhatsAppBot, startWhatsAppBots, parseWa } from './lib/whatsapp-door.mjs';
+import { settingsDoc } from './lib/bot-door.mjs';
+import { ensureVoice, voiceHint } from './lib/voice-shelf.mjs';
 import { applySlotHomes, applySlotSugar, parseSlot, slotPorts } from './lib/slot-sugar.mjs';
 import { isDevFloorAlive, devFloorPid, floorCommand, readFloorEnv } from './lib/dev-floor-procs.mjs';
 import { dsiConfigPath, dsiTemplatePath, ensureDsiConfig, ensureDsiToken, setDshAuthToken } from './lib/dsi-config.mjs';
@@ -116,6 +118,12 @@ const USAGE = [
 	'      --ov    install the OpenViking memory plugin into the active dsh',
 	'              profile (dsh plugin ... add). Client only — the memory',
 	'              server itself is set up separately (dsi-ov-setup skill)',
+	'      --voice   install what voice notes need on this machine, before',
+	'              anything boots: whisper-cpp and ffmpeg (Homebrew when',
+	'              present — otherwise one line says what to run), the whisper',
+	'              model ggml-base.bin (pinned sha256) into ~/.dsi/models, then',
+	'              a speech smoke test. Idempotent. Nothing downloads unless you',
+	'              pass this flag (ADR-0156 D1/D2)',
 	'      --tg[=<name>]',
 	'              start every declared Telegram bot (or just <name>) once the',
 	'              page answers (ADR-0093 D7, ADR-0102 D2/D3); installs the bot',
@@ -134,6 +142,8 @@ const USAGE = [
 	'              per run, and the terminal says where its QR is; the others',
 	'              are named. --wa=<name> for an undeclared name → one line',
 	'              naming the declared bots, nothing started',
+	'              --tg / --wa print one hint when voice notes are off (run:',
+	'              dsi dsh --voice) — they never install it (ADR-0156 D3)',
 	'      --plugin <add|remove> <pkg> [--profile <p>]',
 	'              run the dsh plugin command, then bounce the floor:',
 	'              killOrphans + token re-sync + re-serve (The Plugin Rack',
@@ -154,13 +164,13 @@ const USAGE = [
 	'',
 	'  All commands (flags — see above):',
 	'',
-	'      dsi web [--port <n> | --dsh-url <url>] [--token <token>] [--dev] [--tg[=<name>]] [--wa[=<name>]]',
+	'      dsi web [--port <n> | --dsh-url <url>] [--token <token>] [--dev] [--tg[=<name>]] [--wa[=<name>]] [--voice]',
 	'                   attach the DSI Face to an existing DSH host over HTTP',
 	'                   (in-memory token; never touches ~/.dsh; DSI_PORT default',
 	'                   5174 / 5175 with --dev, HOST default 127.0.0.1 — the root',
 	'                   script pnpm dsi sets HOST=0.0.0.0 (LAN-reachable);',
 	'                   HOST=127.0.0.1 pnpm dsi … restores loopback)',
-	'      dsi dsh --blueprints [--zai] [--ov]',
+	'      dsi dsh --blueprints [--zai] [--ov] [--voice]',
 	'                   one-shot Brain provisioning on the DSH machine: installs',
 	'                   bot blueprints, sealed skills, and optional --zai/--ov',
 	'                   into ~/.dsh without starting a host or page',
@@ -168,7 +178,7 @@ const USAGE = [
 	'                   active profile so /dsi-telegram and /dsi-whatsapp work at the desk',
 	'      dsi dsh --token <token>',
 	'                   store the dsh launch token in ~/.dsi/settings.yaml',
-	'      dsi dsh --sync [--zai] [--dev] [--ov]',
+	'      dsi dsh --sync [--zai] [--dev] [--ov] [--voice]',
 	'                   run dsh-web-synced.sh (dsh web + token sync) AND serve',
 	'                   dsi — see the recommended command above',
 	'                   --tg / --wa also write the Face MCP row (mcp-server-dsi) into',
@@ -248,6 +258,11 @@ if (command === 'dsh') {
 		runOvPlugin();
 		process.exit(0);
 	}
+	// ADR-0156 D1: the installer runs alone, before anything boots — the one path that downloads.
+	if (flag === '--voice') {
+		const report = await ensureVoice({ settings: readSettingsDoc() });
+		process.exit(report.ok ? 0 : 1);
+	}
 	if (flag === '--sync') {
 		// --zai and --dev are dsi-side flags, stripped from the args the sync
 		// script forwards to `dsh web` (which would refuse them):
@@ -258,6 +273,10 @@ if (command === 'dsh') {
 		const rest = process.argv.slice(4);
 		const withZai = rest.includes('--zai');
 		const withOv = rest.includes('--ov');
+		// ADR-0156 D1: --voice is a dsi-side flag — installed here, before the host spawns, and
+		// stripped from the args the sync script forwards to `dsh web` (which would refuse it).
+		const withVoice = rest.includes('--voice');
+		const restNoVoice = withVoice ? rest.filter((a) => a !== '--voice') : rest;
 		// ADR-0093 D7 (--tg), amended by ADR-0102 D2/D3: --tg = every declared
 		// bot, --tg=<name> = just that one. Install the bot package before
 		// anything boots (so the operator watches the install); start after the
@@ -270,8 +289,8 @@ if (command === 'dsh') {
 		// opts ANY floor into the in-process MCP brain — a dsi-side flag,
 		// stripped before the host spawn (dsh web would refuse it) and carried
 		// to the server as an env marker (DSI_MCP_IN_PROCESS, dev-mode.mjs).
-		const withPlaywrightMcp = rest.includes('--playwright-mcp');
-		const restNoMcp = withPlaywrightMcp ? rest.filter((a) => a !== '--playwright-mcp') : rest;
+		const withPlaywrightMcp = restNoVoice.includes('--playwright-mcp');
+		const restNoMcp = withPlaywrightMcp ? restNoVoice.filter((a) => a !== '--playwright-mcp') : restNoVoice;
 		// A6 D7d: say out loud what the flag chose, in plain language, BEFORE
 		// any child spawns — an unannounced behavior change is a silent trap.
 		if (withPlaywrightMcp) {
@@ -282,6 +301,17 @@ if (command === 'dsh') {
 		if (withOv) runOvPlugin();
 		if (tg.flag) ensureTelegramBot();
 		if (wa.flag) ensureWhatsAppBot();
+		// ADR-0156 D1/D3: --voice installs BEFORE the hint is judged (a just-installed engine prints no
+		// stale "off"), and the hint is one line per launch, after the bot packages are ensured and
+		// before the host boots — --tg/--wa never install voice.
+		if (withVoice) {
+			const report = await ensureVoice({ settings: readSettingsDoc() });
+			if (!report.ok) process.exit(1);
+		}
+		if (tg.flag || wa.flag) {
+			const hint = voiceHint(readSettingsDoc());
+			if (hint) console.log(hint);
+		}
 		// ADR-0129 D1/D3: a door flag writes the desk row BEFORE the host spawns,
 		// so it is composed on this very boot (a bare --sync writes nothing).
 		// ADR-0137 D1: one row per floor that has a home here. The k ≥ 2 url is
@@ -433,7 +463,9 @@ if (command === 'dsh') {
 		const rest = process.argv.slice(4);
 		const withZai = rest.includes('--zai');
 		const withOv = rest.includes('--ov');
-		const unknown = rest.filter((arg) => arg !== '--zai' && arg !== '--ov');
+		// ADR-0156 D1: --voice is accepted anywhere in argv; it runs after the blueprints, exit by its report.
+		const withVoice = rest.includes('--voice');
+		const unknown = rest.filter((arg) => arg !== '--zai' && arg !== '--ov' && arg !== '--voice');
 		if (unknown.length > 0) {
 			console.error(`dsi dsh --blueprints: unknown flag "${unknown[0]}"`);
 			console.error(USAGE);
@@ -459,6 +491,10 @@ if (command === 'dsh') {
 			console.log(`dsi dsh v${dsiVersion()}: blueprints ready on this machine — restart dsh web if it is already running`);
 		} else {
 			console.error(`dsi dsh v${dsiVersion()}: blueprints provisioning incomplete${report.error ? ` — ${report.error}` : ''}`);
+		}
+		if (withVoice && report.ok) {
+			const voice = await ensureVoice({ settings: readSettingsDoc() });
+			if (!voice.ok) process.exit(1);
 		}
 		process.exit(report.ok ? 0 : 70);
 	} else {
@@ -511,6 +547,19 @@ function stampedFloorEnv(uiPort) {
  *  bounce chain and the --sync-kills verb only. Until that amendment this
  *  preflight reached the takeover through killOrphans and SIGTERMed
  *  whatever listened on 3080/5174/5175, a live foreign floor included. */
+/**
+ * The settings document the doors read (`DSI_CONFIG_PATH` → ~/.dsi/settings.yaml). An absent
+ * or invalid file is the empty document: the hint then reports the defaults, and the door
+ * prints its own YAML error (bot-door.mjs settingsWarning).
+ * @returns {Record<string, unknown>}
+ */
+function readSettingsDoc() {
+	const file = dsiConfigPath();
+	if (!existsSync(file)) return {};
+	const { doc, error } = settingsDoc(readFileSync(file, 'utf-8'));
+	return error ? {} : doc;
+}
+
 async function preflightPort(port, label, hint = undefined, host = '127.0.0.1') {
 	if (!(await portInUse(host, port))) return;
 	console.log(`dsi dsh: port ${port} (${label}) is busy — sweeping orphaned dsh/dsi processes`);
@@ -1064,11 +1113,14 @@ if (command === 'web') {
 	// memory only, and stamps DSI_HOST_OWNERSHIP=attached on the UI child.
 	void (async () => {
 		const rest = process.argv.slice(3);
+		// ADR-0156 D1: --voice is a dsi-side flag — installed before the page boots, never forwarded.
+		const withVoice = rest.includes('--voice');
+		const restNoVoice = withVoice ? rest.filter((a) => a !== '--voice') : rest;
 		if (rest.includes('--zai') || rest.includes('--ov')) {
 			console.error('dsi web: --zai/--ov mutate ~/.dsh on the Brain machine — run `npx -y @deepseek-insight/dsi@latest dsh --blueprints --zai [--ov]` on the machine running dsh web instead');
 			process.exit(64);
 		}
-		const targetArgs = parseWebTargetArgs(rest);
+		const targetArgs = parseWebTargetArgs(restNoVoice);
 		if (targetArgs.error) {
 			console.error(`dsi web: ${targetArgs.error}`);
 			process.exit(64);
@@ -1113,6 +1165,15 @@ if (command === 'web') {
 		await preflightPort(uiPort, 'DSI page', 'use DSI_SLOT=2 or DSI_PORT=<n> to run beside another floor', uiProbeHost);
 		if (tg.flag) ensureTelegramBot();
 		if (wa.flag) ensureWhatsAppBot();
+		// ADR-0156 D1/D3: the same order as --sync — install first, then at most one hint, before the page boots.
+		if (withVoice) {
+			const report = await ensureVoice({ settings: readSettingsDoc() });
+			if (!report.ok) process.exit(1);
+		}
+		if (tg.flag || wa.flag) {
+			const hint = voiceHint(readSettingsDoc());
+			if (hint) console.log(hint);
+		}
 		ensureDsiConfig();
 		ensureDsiToken();
 		runSkillsMirror();

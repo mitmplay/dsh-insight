@@ -1617,8 +1617,24 @@ describe('router — voice notes (ADR-0126 D3/D5/D6)', () => {
 		expect(await routeUpdate(msg({ text: '/voice' }), on.d)).toEqual({ action: 'reply', text: 'voice notes: on (whisper-cli, model ggml-base.bin)' });
 		expect(on.client.createSession).not.toHaveBeenCalled();
 		const off = deps({ voiceStatus: () => ({ on: false, detail: 'model missing at /x/ggml-base.bin' }) });
-		expect(await routeUpdate(msg({ text: '/voice' }), off.d)).toEqual({ action: 'reply', text: 'voice notes: off — model missing at /x/ggml-base.bin' });
+		expect(await routeUpdate(msg({ text: '/voice' }), off.d)).toEqual({ action: 'reply', text: 'voice notes: off — model missing at /x/ggml-base.bin. Run: dsi dsh --voice (installs whisper-cpp, ffmpeg and the model)' });
 		expect(off.client.createSession).not.toHaveBeenCalled();
+	});
+
+	// ADR-0156 D5: the text is the bridge's (voiceReplyText), the status is the seam's — the door spells neither.
+	it('/voice off → the bridge text names the flag (AC13); on → unchanged (AC14)', async () => {
+		const off = deps({ voiceStatus: () => ({ on: false, detail: 'model missing at /x/y.bin' }) });
+		expect(await routeUpdate(msg({ text: '/voice' }), off.d)).toEqual({ action: 'reply', text: 'voice notes: off — model missing at /x/y.bin. Run: dsi dsh --voice (installs whisper-cpp, ffmpeg and the model)' });
+		const on = deps({ voiceStatus: () => ({ on: true, detail: 'on (whisper-cli, model ggml-base.bin)' }) });
+		expect(await routeUpdate(msg({ text: '/voice' }), on.d)).toEqual({ action: 'reply', text: 'voice notes: on (whisper-cli, model ggml-base.bin)' });
+	});
+
+	it('(AC16) an audio message whose transcriber says engine-missing → the prompt line ends with the enable hint', async () => {
+		const { d, log } = deps({ downloadMediaMessage: async () => Buffer.from('ogg'), transcribeVoice: async () => ({ ok: false as const, seconds: 4, reason: 'engine-missing' }) });
+		await routeUpdate(msg({ text: '', message: OGG }), d);
+		const line = vi.mocked(d.client.prompt).mock.calls.map((c) => String(c[1]?.text)).find((t) => t.startsWith('Voice note'))!;
+		expect(line).toBe('Voice note (4 s) could not be transcribed (engine-missing) — send /voice to enable voice');
+		expect(voiceLines(log)).toEqual(['[whatsapp-bot] voice: engine-missing']);
 	});
 
 	it('/voice with the real voiceStatus and an empty-PATH env is NOT reachable through deps (no env seam) — the probe itself is pinned by chat-bridge 1.1-T(12)', () => {

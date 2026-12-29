@@ -564,6 +564,29 @@ describe('pairing lifecycle publisher (ADR-0117 D2)', () => {
 });
 
 /** ADR-0140 D1/D2 (Task 1.2-T): the stamp reaches the settings file through the spawned process's env — no DSI_CONFIG_PATH bridge. */
+// ─── ADR-0156 D4/D5 (Task 1.3-T): the voice source gate — WhatsApp had no twin of Telegram's ADR-0126 gate; this is it ───
+describe('voice notes — source gate (ADR-0126 D1/D2 × ADR-0156 D4/D5): no door src/ names the engine binaries; the boot line names the flag', () => {
+	const src = join(pkgRoot, 'src');
+	it('every file under src/ names neither binary; voice-note pieces come ONLY from the chat-bridge module (AC15)', () => {
+		for (const file of readdirSync(src)) {
+			const text = readFileSync(join(src, file), 'utf8');
+			expect(text, file).not.toMatch(/whisper|ffmpeg/);
+			if (!/voice-note/.test(text)) continue;
+			const froms = [...text.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]!);
+			expect(froms.filter((f) => /voice-note/.test(f)), file).toEqual(['@deepseek-insight/chat-bridge/voice-note.ts']);
+		}
+	});
+
+	it('src/index.ts prints `[whatsapp-bot] voice: ${` exactly once, after the `bridging WhatsApp →` line; voiceReplyText( once; the command spelled zero times (AC15)', () => {
+		const idx = readFileSync(join(src, 'index.ts'), 'utf8');
+		expect(idx.indexOf('`[whatsapp-bot] voice: ${')).toBeGreaterThan(idx.indexOf("' bridging WhatsApp → '"));
+		expect(idx.split('`[whatsapp-bot] voice: ${').length - 1).toBe(1);
+		expect(idx.split('voiceReplyText(').length - 1).toBe(1);
+		expect(idx.split('dsi dsh --voice').length - 1).toBe(0);
+		expect(idx).toContain("const text = voiceReplyText(st);");
+	});
+});
+
 describe('boot — the home comes from the handed env (ADR-0140 D1)', () => {
 	it('DSI_HOME set, DSI_CONFIG_PATH unset → boots from <home>/settings.yaml (the file the line names is under the stamped home)', () => {
 		const home = join(mkdtempSync(join(tmpdir(), 'wa-boot-home-')), '.dsi-2');

@@ -1,5 +1,11 @@
 # RELEASE — @deepseek-insight/telegram-bot
 
+## 0.15.0
+
+2026-12-29 — **The Voice Shelf (ADR-0156).** Publish is **operator-gated**. Bumped from 0.14.1 as MINOR (pre-1.0: feature). Lockstep: root `bots.telegram` pin = 0.15.0; the bot compiles `@deepseek-insight/chat-bridge` 0.15.0 sources in.
+
+- **The boot block names the flag (ADR-0156 D4/D5).** `[telegram-bot] voice: <on (whisper-cli, model ggml-base.bin) | off — <detail>; run: dsi dsh --voice>` prints after the `bridging Telegram →` line, and `/voice` answers the bridge's `voiceReplyText(st)` — `off` now ends with `. Run: dsi dsh --voice (installs whisper-cpp, ffmpeg and the model)`. The prompt line for `engine-missing`/`model-missing` ends with `— send /voice to enable voice`; the four other reasons are byte-identical. Pinned by `tests/commands.test.ts` (AC8–AC10) and the `tests/boot.test.ts` source gate (AC11–AC12). Tg 445/445.
+
 ## 0.14.1
 
 2026-12-29 — **The log line carries the prompt's tag (ADR-0154 D3/D6, live-gate finding).** Publish is **operator-gated**. Bumped from 0.14.0 as PATCH (pre-1.0: fix). Lockstep: root `bots.telegram` pin = 0.14.1; the bot compiles `@deepseek-insight/chat-bridge` 0.14.1 sources in.

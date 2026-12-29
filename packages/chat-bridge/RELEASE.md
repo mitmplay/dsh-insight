@@ -1,5 +1,11 @@
 # RELEASE — @deepseek-insight/chat-bridge
 
+## 0.15.0
+
+2026-12-29 — **The Voice Shelf (ADR-0156).** Publish is **operator-gated**. Bumped from 0.14.1 as MINOR (pre-1.0: new exports). Lockstep with `@deepseek-insight/dsi` 0.29.0, `telegram-bot` 0.15.0 and `whatsapp-bot` 0.14.0.
+
+- **One home for the voice text (ADR-0156 D5).** `voice-note.ts` exports `VOICE_ENABLE_HINT` (`send /voice to enable voice`), `VOICE_INSTALL_CMD` (`dsi dsh --voice`, the one spelling) and `voiceReplyText(st)` (the `/voice` reply from the door-seam's status). `voiceNoteLine` appends the hint for `engine-missing` and `model-missing` only; the other four reasons and the ok line are byte-identical. No new module, so the bots' bundled dist list is unchanged. Pinned by `tests/voice-note.test.ts` (AC1–AC7). CB 421 passed + 1 skipped.
+
 ## 0.14.1
 
 2026-12-29 — **The log line carries the prompt's tag (ADR-0154 D3/D6, live-gate finding).** Publish is **operator-gated**. Bumped from 0.14.0 as PATCH (pre-1.0: fix). Lockstep with `@deepseek-insight/dsi` 0.28.1 and `@deepseek-insight/telegram-bot` 0.14.1.

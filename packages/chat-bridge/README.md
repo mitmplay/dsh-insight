@@ -20,6 +20,8 @@ names (RCA 2026-12-07, *The Door That Kept the Old Names*).
 `cridTagFor({ id, channel })` (the tag a prompt's line and the bot's log line both carry — a Telegram id verbatim, never cleaned), `cridLine({ id, channel, botName, scope })`, `withCridLine` and `telegramCridId(chatId, messageId)` — the first line of
 every prompt on both doors. Pure: it imports nothing.
 
+`voice-note.ts` is the heard voice note (ADR-0126 D1–D6; ADR-0156 D5 names the flag): `transcribeVoice`, `resolveVoiceSettings`, `voiceStatus`, `findWhisperBin`, `resetVoiceProbeCache`, `voiceNoteLine`, `voiceReplyText(st)` (the `/voice` reply — takes the STATUS a door's seam produced, never the settings), and the constants `VOICE_ENABLE_HINT`, `VOICE_INSTALL_CMD` (the one spelling of `dsi dsh --voice`), `VOICE_MAX_S`, `VOICE_BUDGET_MS`, `DEFAULT_MODEL`, `WHISPER_BINS`, `VOICE_TMP_PREFIX`, `VOICE_TMP_STALE_MS`. The only module that names the engine binaries; the doors import it through `@deepseek-insight/chat-bridge/voice-note.ts` and the launcher through `@deepseek-insight/chat-bridge/voice-note.js`.
+
 ```js
 import { parseBots, BotsConfigError } from '@deepseek-insight/chat-bridge/bots-config.js';
 const bots = parseBots(yaml.parse(text), 'telegram'); // BotSpec[] or throws BotsConfigError

@@ -1,3 +1,20 @@
+## 0.29.0
+
+Bumped from 0.28.1 — The Voice Shelf (ADR-0156): `dsi dsh --voice` installs what the bots only look up, and every surface that reports a missing voice engine names the flag.
+
+### Features
+- **`dsi dsh --voice` (ADR-0156 D1/D2)** — a bootstrap flag beside `--zai`/`--ov`: checks `whisper-cli` and `ffmpeg` (Homebrew installs them when present, otherwise one line says what to run and the exit is non-zero), downloads `ggml-base.bin` into `~/.dsi/models/` through `resolveAsset` with a pinned size and sha256 (`.part` unlinked on mismatch), then smoke-tests the real pipeline on a committed speech clip and requires words. Idempotent; accepted on `--sync`, `--blueprints`, `web` and standalone; never runs at note time. `bin/lib/voice-shelf.mjs`, `bin/lib/assets/voice-smoke.wav`; pinned by `tests/unit/voice-shelf.test.ts` (AC17–AC30) and `tests/unit/dsi-cli.test.ts` (AC31–AC35).
+- **The door flags say it (ADR-0156 D3)** — `--tg`/`--wa` print one line when voice is off (`voice notes are off — <reason>. Run: dsi dsh --voice`), after the bot packages are ensured and before the host boots; they never install it (`bin/dsi.mjs`).
+- **README** — the `--voice` row in the flags table and a `### Voice notes` section under Telegram.
+
+### Bug fixes
+- **A voice note that could not be transcribed said a code, not a remedy (RCA 2026-12-29)** — the prompt line for `engine-missing`/`model-missing` now ends with `— send /voice to enable voice`; `/voice` ends with `. Run: dsi dsh --voice (installs whisper-cpp, ffmpeg and the model)`; both bots print `[<door>] voice: on (…) | off — …; run: dsi dsh --voice` in their boot block. Pinned by `tests/voice-note.test.ts` (AC1–AC7), telegram `tests/commands.test.ts` + `tests/boot.test.ts` (AC8–AC12), whatsapp `tests/router.test.ts` + a new voice source gate in `tests/boot.test.ts` (AC13–AC16).
+
+### Sub-packages
+- chat-bridge 0.14.1 → 0.15.0 — `VOICE_ENABLE_HINT`, `VOICE_INSTALL_CMD`, `voiceReplyText(st)`; the failure-line suffix (published separately; the installed dsi requires it through its range)
+- telegram-bot 0.14.1 → 0.15.0 — boot line + `/voice` text (pinned in root `package.json` `bots.telegram`; `--tg` installs/aligns it)
+- whatsapp-bot 0.13.1 → 0.14.0 — boot line + `/voice` text (pinned in root `package.json` `bots.whatsapp`; `--wa` installs/aligns it)
+
 ## 0.28.1
 
 Bumped from 0.28.0 — one fix from the CRID live gate: the Telegram bot's `message from` log line carries the prompt's tag byte for byte, so a ledger row and a log row are matched by one grep.

@@ -1,5 +1,11 @@
 # RELEASE — @deepseek-insight/whatsapp-bot
 
+## 0.14.0
+
+2026-12-29 — **The Voice Shelf (ADR-0156).** Publish is **operator-gated**. Bumped from 0.13.1 as MINOR (pre-1.0: feature). Lockstep: root `bots.whatsapp` pin = 0.14.0; the bot compiles `@deepseek-insight/chat-bridge` 0.15.0 sources in.
+
+- **The boot block names the flag (ADR-0156 D4/D5).** `[whatsapp-bot] voice: <on (…) | off — <detail>; run: dsi dsh --voice>` prints after the `bridging WhatsApp →` line, and `/voice` answers the bridge's `voiceReplyText(st)` — `off` now ends with `. Run: dsi dsh --voice (installs whisper-cpp, ffmpeg and the model)`. An audio note whose engine is missing answers `… (engine-missing) — send /voice to enable voice`. Pinned by `tests/router.test.ts` (AC13, AC14, AC16) and a new voice source gate in `tests/boot.test.ts` (AC15). Wa 511/511.
+
 ## 0.13.1
 
 2026-12-29 — **The CRID Base (ADR-0154).** Publish is **operator-gated**. Bumped from 0.13.0 as PATCH (pre-1.0: an internal move — the line is byte for byte the same). Lockstep: root `bots.whatsapp` pin = 0.13.1; the bot compiles `@deepseek-insight/chat-bridge` 0.14.0 sources in (`dist/chat-bridge/src/crid.js` — the dist list in `tests/publish/manifest.test.ts` grew with it).

@@ -18,7 +18,7 @@ import type { renderMermaidImage } from '@deepseek-insight/chat-bridge/mermaid-i
 import { classifyPromptError, confirmSessionMissing, imagesToLandings, isSessionNotFound, noImagesLine, recoverStaleSession, withLandedPaths } from '@deepseek-insight/chat-bridge/prompt-fallback.ts';
 import { ARM_TIMEOUT_MS, LEDGER_HEAD, NO_REPLY, runTurn } from '@deepseek-insight/chat-bridge/turn-loop.ts';
 import { httpGet, parseStatusBody } from '@deepseek-insight/chat-bridge/floor-plan.ts';
-import { resolveVoiceSettings, transcribeVoice, voiceStatus, type VoiceSettings } from '@deepseek-insight/chat-bridge/voice-note.ts';
+import { resolveVoiceSettings, transcribeVoice, voiceReplyText, voiceStatus, VOICE_INSTALL_CMD, type VoiceSettings } from '@deepseek-insight/chat-bridge/voice-note.ts';
 import {
 	FAILED_LINE,
 	NOTEBOOK_HEADER,
@@ -812,8 +812,9 @@ export async function routeUpdate(msg: WaMessage, deps: BotDeps): Promise<RouteR
 		// ADR-0126 D6: `/voice` reports, never toggles — answered here, before any session exists. It stays out of COMMANDS
 		// (the pinned vocabulary and README table are byte-identical), so it arrives as an unknown slash word.
 		if (c.name === '/voice') {
+			// ADR-0156 D5: the probe stays behind the door's `deps.voiceStatus` seam; the text is the bridge's.
 			const st = (deps.voiceStatus ?? voiceStatus)(deps.voice ?? resolveVoiceSettings({}));
-			const text = `voice notes: ${st.on ? st.detail : 'off — ' + st.detail}`;
+			const text = voiceReplyText(st);
 			await replyText(deps, msg, text);
 			return { action: 'reply', text };
 		}
@@ -1520,8 +1521,12 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
 		}
 });
 
-	console.log(LOG_PREFIX + (logoutRun ? ' logging out' : ' bridging WhatsApp → ' + baseUrl) + ' (slot ' + slot + '; bot: ' + botName + '; auth: ' + authDir + '; chats: ' + chatMapPath + '; ' + statusLine + ')');
-	if (pairWindowMs !== undefined) {
+console.log(LOG_PREFIX + (logoutRun ? ' logging out' : ' bridging WhatsApp → ' + baseUrl) + ' (slot ' + slot + '; bot: ' + botName + '; auth: ' + authDir + '; chats: ' + chatMapPath + '; ' + statusLine + ')');
+// ADR-0156 D4/D5: the boot log says whether voice notes are on, and names the flag when they are not — the same
+// status `/voice` answers, from the settings resolved for the door above. No `deps` exists at boot scope, so the probe is the bridge's.
+const vst = voiceStatus(settings.voice ?? resolveVoiceSettings({}));
+console.log(`[whatsapp-bot] voice: ${vst.on ? vst.detail : 'off — ' + vst.detail + '; run: ' + VOICE_INSTALL_CMD}`);
+if (pairWindowMs !== undefined) {
 		// ADR-0105 D4: no scan inside the window → one line, exit 1; the entry stays and the bot shows unpaired.
 		setTimeout(() => lifecycle.pairWindowElapsed(), pairWindowMs);
 	}

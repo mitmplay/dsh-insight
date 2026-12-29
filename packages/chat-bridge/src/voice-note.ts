@@ -15,6 +15,11 @@
  *    log line; the audio is dropped and the turn is never failed.
  * D6 an absent `voice` settings block means defaults, which means on.
  *
+ * ADR-0156 D5: every surface that reports the gap names the flag. The two
+ * "installable" reasons (engine-missing, model-missing) carry VOICE_ENABLE_HINT on the
+ * prompt line, `/voice` answers VOICE_INSTALL_CMD when off, and the boot line of each
+ * door prints the same status — all spelled here, once.
+ *
  * Why a file and not a pipe: whisper-cli takes `-` to mean stdin for INPUT and also
  * treats it as its OUTPUT file name, so `-f -` silences stdout — exit 0, no transcript.
  * The file is what makes the transcript exist; the 0600 mode and the unlink keep D3 true.
@@ -40,6 +45,10 @@ export const WHISPER_BINS = ['whisper-cli', 'whisper-cpp'] as const;
 export const VOICE_TMP_PREFIX = 'dsi-voice-';
 /** A `dsi-voice-*.wav` older than this belongs to a process that died mid-transcription; the next call sweeps it. */
 export const VOICE_TMP_STALE_MS = 60 * 60_000;
+/** The sentence a failed note carries when the operator can fix it (ADR-0156 D5). */
+export const VOICE_ENABLE_HINT = 'send /voice to enable voice';
+/** The ONE spelling of the installer command (ADR-0156 D1): `dsi dsh --voice` runs before anything boots. */
+export const VOICE_INSTALL_CMD = 'dsi dsh --voice';
 
 export type VoiceReason = 'too-long' | 'engine-missing' | 'model-missing' | 'budget' | 'failed' | 'empty';
 
@@ -140,11 +149,18 @@ export function findWhisperBin(env: NodeJS.ProcessEnv = process.env): string | n
 
 const lead = (seconds: number | undefined): string => (seconds === undefined ? 'Voice note' : `Voice note (${seconds} s)`);
 
-/** The ONE prompt line for a note (ADR-0126 D3/D5). */
+/** The reasons whose fix is an install the operator runs (ADR-0156 D5); every other failure keeps ADR-0126's bare line. */
+const INSTALLABLE_REASONS: ReadonlySet<VoiceReason> = new Set(['engine-missing', 'model-missing']);
+
+/**
+ * The ONE prompt line for a note (ADR-0126 D3/D5; ADR-0156 D5 appends VOICE_ENABLE_HINT for the two installable reasons only).
+ * @param result The transcription result the door's seam produced.
+ * @returns The prompt line: `Voice note (N s): "text"` or `Voice note could not be transcribed (reason)`.
+ */
 export function voiceNoteLine(result: VoiceResult): string {
-  return result.ok
-    ? `${lead(result.seconds)}: "${result.text}"`
-    : `${lead(result.seconds)} could not be transcribed (${result.reason})`;
+	if (result.ok) return `${lead(result.seconds)}: "${result.text}"`;
+	const base = `${lead(result.seconds)} could not be transcribed (${result.reason})`;
+	return INSTALLABLE_REASONS.has(result.reason) ? `${base} — ${VOICE_ENABLE_HINT}` : base;
 }
 
 export interface VoiceStatus {
@@ -158,7 +174,18 @@ export function voiceStatus(settings: VoiceSettings, env?: NodeJS.ProcessEnv): V
   const bin = findWhisperBin(env);
   if (bin === null) return { on: false, detail: 'whisper-cli not found on PATH' };
   if (!isRegularFile(settings.model)) return { on: false, detail: `model missing at ${settings.model}` };
-  return { on: true, detail: `on (${basename(bin)}, model ${basename(settings.model)})` };
+	return { on: true, detail: `on (${basename(bin)}, model ${basename(settings.model)})` };
+}
+
+/**
+ * The `/voice` reply (ADR-0126 D6 reports, never toggles; ADR-0156 D5 names the flag when off).
+ * Takes the STATUS a door's `deps.voiceStatus` seam produced — never the settings — so the text
+ * cannot bypass the probe seam the door's tests fake.
+ * @param st The status the door's seam produced.
+ * @returns `voice notes: <detail>` when on; `voice notes: off — <detail>. Run: <VOICE_INSTALL_CMD> (...)` when off.
+ */
+export function voiceReplyText(st: VoiceStatus): string {
+	return st.on ? `voice notes: ${st.detail}` : `voice notes: off — ${st.detail}. Run: ${VOICE_INSTALL_CMD} (installs whisper-cpp, ffmpeg and the model)`;
 }
 
 /** The last `n` chars of a child's stderr, else a fallback naming the exit. */

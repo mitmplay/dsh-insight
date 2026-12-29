@@ -135,7 +135,7 @@ describe('attachments — voice notes (ADR-0126 D3/D4/D5)', () => {
 
 	it('(2) a failing transcriber → the could-not-be-transcribed line among the notes; a throwing one → (failed)', async () => {
 		const h = harness({ voice: { fileId: 'v1', duration: 9 }, transcribe: async () => ({ ok: false as const, seconds: 9, reason: 'engine-missing' }) });
-		expect((await shapeAttachments(h.input)).text).toBe('Voice note (9 s) could not be transcribed (engine-missing)');
+		expect((await shapeAttachments(h.input)).text).toBe('Voice note (9 s) could not be transcribed (engine-missing) — send /voice to enable voice');
 		const t = harness({ voice: { fileId: 'v1' }, transcribe: async () => { throw new Error('boom'); } });
 		const s = await shapeAttachments(t.input);
 		expect(s.text).toBe('Voice note could not be transcribed (failed)');

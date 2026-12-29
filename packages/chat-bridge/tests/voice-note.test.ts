@@ -13,11 +13,14 @@ import {
   VOICE_TMP_PREFIX,
   VOICE_TMP_STALE_MS,
   WHISPER_BINS,
+  VOICE_ENABLE_HINT,
+  VOICE_INSTALL_CMD,
   findWhisperBin,
   resetVoiceProbeCache,
   resolveVoiceSettings,
   transcribeVoice,
   voiceNoteLine,
+  voiceReplyText,
   voiceStatus,
   type SpawnFn,
   type VoiceResult,
@@ -271,13 +274,57 @@ describe('voice-note (ADR-0126)', () => {
   });
 
   describe('voiceNoteLine (D3/D5)', () => {
-    it('(9) every failure → `Voice note (12 s) could not be transcribed (<reason>)`; detail is not in the line', () => {
-      const reasons = ['too-long', 'engine-missing', 'model-missing', 'budget', 'failed', 'empty'] as const;
+    it('(9) every failure → `Voice note (12 s) could not be transcribed (<reason>)`; detail is not in the line (ADR-0156 D5: the two installable reasons are pinned separately below)', () => {
+      const reasons = ['too-long', 'budget', 'failed', 'empty'] as const;
       for (const reason of reasons) {
         const r: VoiceResult = { ok: false, seconds: 12, reason, detail: 'noise' };
         expect(voiceNoteLine(r)).toBe(`Voice note (12 s) could not be transcribed (${reason})`);
       }
+      expect(voiceNoteLine({ ok: false, seconds: 12, reason: 'engine-missing' })).toBe('Voice note (12 s) could not be transcribed (engine-missing) — send /voice to enable voice');
+      expect(voiceNoteLine({ ok: false, seconds: 12, reason: 'model-missing' })).toBe('Voice note (12 s) could not be transcribed (model-missing) — send /voice to enable voice');
       expect(voiceNoteLine({ ok: false, reason: 'failed' })).toBe('Voice note could not be transcribed (failed)');
+    });
+  });
+
+  describe('the flag named — voiceNoteLine suffix, voiceReplyText, the two constants (ADR-0156 D5)', () => {
+    it('(AC1) model-missing with seconds → the ADR-0126 line + VOICE_ENABLE_HINT', () => {
+      expect(voiceNoteLine({ ok: false, reason: 'model-missing', seconds: 3 })).toBe('Voice note (3 s) could not be transcribed (model-missing) — send /voice to enable voice');
+    });
+
+    it('(AC2) engine-missing without seconds → `Voice note could not be transcribed (engine-missing) — send /voice to enable voice`', () => {
+      expect(voiceNoteLine({ ok: false, reason: 'engine-missing' })).toBe('Voice note could not be transcribed (engine-missing) — send /voice to enable voice');
+    });
+
+    it('(AC3) the four other reasons keep today\'s string byte for byte — no suffix', () => {
+      for (const reason of ['too-long', 'budget', 'failed', 'empty'] as const) {
+        expect(voiceNoteLine({ ok: false, reason })).toBe(`Voice note could not be transcribed (${reason})`);
+        expect(voiceNoteLine({ ok: false, reason })).not.toContain(VOICE_ENABLE_HINT);
+      }
+    });
+
+    it('(AC4) an ok result is unchanged', () => {
+      expect(voiceNoteLine({ ok: true, seconds: 7, text: 'open slack' })).toBe('Voice note (7 s): "open slack"');
+      expect(voiceNoteLine({ ok: true, text: 'open slack' })).toBe('Voice note: "open slack"');
+    });
+
+    it('(AC5) off — whisper-cli not found on PATH → the status + the command, from the real status of a missing model and an empty PATH', () => {
+      const st = voiceStatus({ model: join(tmp, 'not-there.bin') }, { PATH: emptyDir });
+      expect(st).toEqual({ on: false, detail: 'whisper-cli not found on PATH' });
+      expect(voiceReplyText(st)).toBe('voice notes: off — whisper-cli not found on PATH. Run: dsi dsh --voice (installs whisper-cpp, ffmpeg and the model)');
+    });
+
+    it('(AC6) on → `voice notes: on (whisper-cli, model <basename>)` — a real temp model file and the injected env\'s fake whisper-cli', () => {
+      const model = join(tmp, 'ggml-base.bin');
+      writeFileSync(model, 'model');
+      const st = voiceStatus({ model }, okEnv());
+      expect(st).toEqual({ on: true, detail: 'on (whisper-cli, model ggml-base.bin)' });
+      expect(voiceReplyText(st)).toBe('voice notes: on (whisper-cli, model ggml-base.bin)');
+      expect(voiceReplyText(st)).not.toContain('Run:');
+    });
+
+    it('(AC7) the command is spelled once — VOICE_INSTALL_CMD', () => {
+      expect(VOICE_INSTALL_CMD).toBe('dsi dsh --voice');
+      expect(VOICE_ENABLE_HINT).toBe('send /voice to enable voice');
     });
   });
 
