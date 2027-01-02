@@ -19,6 +19,7 @@
  * "installable" reasons (engine-missing, model-missing) carry VOICE_ENABLE_HINT on the
  * prompt line, `/voice` answers VOICE_INSTALL_CMD when off, and the boot line of each
  * door prints the same status — all spelled here, once.
+ * ADR-0158 D2: a caller passes its own cap per call (`maxSeconds`); the bots pass nothing and keep VOICE_MAX_S.
  *
  * Why a file and not a pipe: whisper-cli takes `-` to mean stdin for INPUT and also
  * treats it as its OUTPUT file name, so `-f -` silences stdout — exit 0, no transcript.
@@ -74,6 +75,10 @@ export interface TranscribeOptions {
   settings: VoiceSettings;
   /** The note's duration as the door read it; absent or non-finite = unknown. */
   seconds?: number;
+  /**
+   * The caller's cap in seconds; absent or non-positive = VOICE_MAX_S (ADR-0158 D2 — the desk passes 180).
+   */
+  maxSeconds?: number;
   spawn?: SpawnFn;
   env?: NodeJS.ProcessEnv;
   budgetMs?: number;
@@ -245,7 +250,8 @@ const realSpawn: SpawnFn = (cmd, args) => nodeSpawn(cmd, args, { shell: false })
  */
 export async function transcribeVoice(bytes: Buffer, opts: TranscribeOptions): Promise<VoiceResult> {
   const seconds = finite(opts.seconds) ? opts.seconds : undefined;
-  if (seconds !== undefined && seconds > VOICE_MAX_S) return failed('too-long', seconds);
+  const cap = opts.maxSeconds !== undefined && Number.isFinite(opts.maxSeconds) && opts.maxSeconds > 0 ? opts.maxSeconds : VOICE_MAX_S;
+  if (seconds !== undefined && seconds > cap) return failed('too-long', seconds);
   const bin = findWhisperBin(opts.env);
   if (bin === null) return failed('engine-missing', seconds);
   if (!isRegularFile(opts.settings.model)) return failed('model-missing', seconds, opts.settings.model);

@@ -64,9 +64,10 @@ import { ensureTelegramBot, startTelegramBot, parseTg } from './lib/telegram-doo
 import { ensureWhatsAppBot, startWhatsAppBots, parseWa } from './lib/whatsapp-door.mjs';
 import { settingsDoc } from './lib/bot-door.mjs';
 import { ensureVoice, voiceHint } from './lib/voice-shelf.mjs';
+import { TLS_PORT, caddyBin, caddyDir, caddyfilePath, ensureTls, stopLeftoverCaddy } from './lib/tls-door.mjs';
 import { applySlotHomes, applySlotSugar, parseSlot, slotPorts } from './lib/slot-sugar.mjs';
 import { isDevFloorAlive, devFloorPid, floorCommand, readFloorEnv } from './lib/dev-floor-procs.mjs';
-import { dsiConfigPath, dsiTemplatePath, ensureDsiConfig, ensureDsiToken, setDshAuthToken } from './lib/dsi-config.mjs';
+import { dsiConfigPath, dsiTemplatePath, ensureDsiConfig, ensureDsiToken, readTlsBlock, setDshAuthToken } from './lib/dsi-config.mjs';
 import { runOvPlugin } from './lib/ov-plugin.mjs';
 import { ensureBlueprints, waitForBlueprints, REQUIRED_BLUEPRINTS } from './lib/blueprint-shelf.mjs';
 import { applyDshPathSugar, applyDshVersionSugar, browserOpenUrl, dshWebVersion, dshPackageCached, dsiVersion, warnIfFirstRunDownload, hostPortFromArgs } from './lib/host-launch.mjs';
@@ -124,6 +125,16 @@ const USAGE = [
 	'              model ggml-base.bin (pinned sha256) into ~/.dsi/models, then',
 	'              a speech smoke test. Idempotent. Nothing downloads unless you',
 	'              pass this flag (ADR-0156 D1/D2)',
+	'      --tls[=<hostname>]',
+	'              open the desk over https (ADR-0158 D4–D7): installs an',
+	'              xcaddy-built Caddy with the Dynu DNS module into ~/.dsi/bin,',
+	'              writes the tls block into ~/.dsi/settings.yaml and a',
+	'              Caddyfile into ~/.dsi/caddy (basic auth; one reverse_proxy',
+	'              to the DSI page only). Export DYNU_API_KEY first — it is read',
+	'              from the environment at run time and never written to disk.',
+	'              On --sync it starts Caddy with the pair and prints the https',
+	'              URL once the page answers. Floor 1 only (unset DSI_SLOT).',
+	'              Nothing is brewed, built or downloaded without this flag',
 	'      --tg[=<name>]',
 	'              start every declared Telegram bot (or just <name>) once the',
 	'              page answers (ADR-0093 D7, ADR-0102 D2/D3); installs the bot',
@@ -178,7 +189,7 @@ const USAGE = [
 	'                   active profile so /dsi-telegram and /dsi-whatsapp work at the desk',
 	'      dsi dsh --token <token>',
 	'                   store the dsh launch token in ~/.dsi/settings.yaml',
-	'      dsi dsh --sync [--zai] [--dev] [--ov] [--voice]',
+	'      dsi dsh --sync [--zai] [--dev] [--ov] [--voice] [--tls[=<host>]]',
 	'                   run dsh-web-synced.sh (dsh web + token sync) AND serve',
 	'                   dsi — see the recommended command above',
 	'                   --tg / --wa also write the Face MCP row (mcp-server-dsi) into',
@@ -231,7 +242,10 @@ const ORPHAN_PATTERNS = [
 	'deepseek-insight/build/index.js',
 	// --dev mode's UI half (scoped to the DSI checkout's vite, never a
 	// foreign project's dev server).
-	'deepseek-insight/node_modules/vite/bin/vite.js'
+	'deepseek-insight/node_modules/vite/bin/vite.js',
+	// The TLS door's third child (ADR-0158 D7), scoped to DSI's own binary and Caddyfile — only the
+	// dead-parent shape lands here; a reparented leftover (ppid 1) is stopLeftoverCaddy's, below.
+	'\\.dsi/bin/caddy run --config'
 ];
 
 if (command === 'dsh') {
@@ -258,6 +272,15 @@ if (command === 'dsh') {
 		runOvPlugin();
 		process.exit(0);
 	}
+	// ADR-0158 D4: the door installer runs ALONE — the binary, the tls block, the Caddyfile;
+	// nothing boots. `--tls` keeps the stored hostname, `--tls=<host>` sets it once. (argv[3] is
+	// `--tls=<host>` when typed, so the equality alone cannot see it.)
+	if (flag === '--tls' || (flag ?? '').startsWith('--tls=')) {
+		const hostname = (flag ?? '').startsWith('--tls=') ? flag.slice('--tls='.length) : null;
+		const r = await ensureTls({ hostname, uiPort: process.env.DSI_PORT ?? '5174' });
+		if (r.ok && r.url) console.log('desk at ' + r.url + ' (user dsi, the password printed above)');
+		process.exit(r.ok ? 0 : 1);
+	}
 	// ADR-0156 D1: the installer runs alone, before anything boots — the one path that downloads.
 	if (flag === '--voice') {
 		const report = await ensureVoice({ settings: readSettingsDoc() });
@@ -277,6 +300,9 @@ if (command === 'dsh') {
 		// stripped from the args the sync script forwards to `dsh web` (which would refuse it).
 		const withVoice = rest.includes('--voice');
 		const restNoVoice = withVoice ? rest.filter((a) => a !== '--voice') : rest;
+		// ADR-0158 D7: --tls is a dsi-side flag too — stripped the same way before the host spawn.
+		const tls = parseTls(rest);
+		const restNoTls = tls.flag ? restNoVoice.filter((a) => a !== '--tls' && !a.startsWith('--tls=')) : restNoVoice;
 		// ADR-0093 D7 (--tg), amended by ADR-0102 D2/D3: --tg = every declared
 		// bot, --tg=<name> = just that one. Install the bot package before
 		// anything boots (so the operator watches the install); start after the
@@ -289,8 +315,8 @@ if (command === 'dsh') {
 		// opts ANY floor into the in-process MCP brain — a dsi-side flag,
 		// stripped before the host spawn (dsh web would refuse it) and carried
 		// to the server as an env marker (DSI_MCP_IN_PROCESS, dev-mode.mjs).
-		const withPlaywrightMcp = restNoVoice.includes('--playwright-mcp');
-		const restNoMcp = withPlaywrightMcp ? restNoVoice.filter((a) => a !== '--playwright-mcp') : restNoVoice;
+		const withPlaywrightMcp = restNoTls.includes('--playwright-mcp');
+		const restNoMcp = withPlaywrightMcp ? restNoTls.filter((a) => a !== '--playwright-mcp') : restNoTls;
 		// A6 D7d: say out loud what the flag chose, in plain language, BEFORE
 		// any child spawns — an unannounced behavior change is a silent trap.
 		if (withPlaywrightMcp) {
@@ -307,6 +333,26 @@ if (command === 'dsh') {
 		if (withVoice) {
 			const report = await ensureVoice({ settings: readSettingsDoc() });
 			if (!report.ok) process.exit(1);
+		}
+		// ADR-0158 D4/D7 (--tls): the two refusals come FIRST — slot, then key — each BEFORE anything is
+		// installed; the install runs here, at the --voice slot, before any writer of the homes below and
+		// before the host spawns. The page port is the --sync rule itself (a slot ≥ 2 is refused above).
+		// The result rides to runSyncedPair through opts.tls — never a module global.
+		if (tls.flag) {
+			if (parseSlot(process.env.DSI_SLOT) !== null) {
+				console.error('dsi dsh: --tls serves one hostname on floor 1 only in v1 — unset DSI_SLOT (ADR-0158 D7)');
+				process.exit(64);
+			}
+			if (!process.env.DYNU_API_KEY) {
+				console.error('dsi dsh: --tls needs the Dynu API key in the environment — export DYNU_API_KEY=... (it is never written to disk)');
+				process.exit(1);
+			}
+			const uiPortForTls = process.env.DSI_PORT ?? (parseDevArg(restNoTls).mode === 'build' ? '5174' : '5175');
+			const r = await ensureTls({ hostname: tls.hostname, uiPort: uiPortForTls });
+			if (!r.ok) process.exit(1);
+			tls.url = r.url;
+			// bare --tls took the hostname from settings (ensureTls kept the block) — the vite child needs it for allowedHosts (D7).
+			tls.hostname = tls.hostname ?? readTlsBlock()?.hostname ?? null;
 		}
 		if (tg.flag || wa.flag) {
 			const hint = voiceHint(readSettingsDoc());
@@ -342,7 +388,7 @@ if (command === 'dsh') {
 		// DSI_SLOT (ADR-0094 D1): fill the floor's three ports from one digit —
 		// after the mode is known (build → 5k74, dev → 5k75), before the pair reads them.
 		if (!applySlotSugar(mode)) process.exit(64);
-		runSyncedPair(hostArgs, mode, inspectExecArgv, { playwrightMcp: withPlaywrightMcp, telegram: tg.flag, telegramOnly: tg.only, whatsapp: wa.flag, whatsappOnly: wa.only });
+		runSyncedPair(hostArgs, mode, inspectExecArgv, { playwrightMcp: withPlaywrightMcp, telegram: tg.flag, telegramOnly: tg.only, whatsapp: wa.flag, whatsappOnly: wa.only, tls });
 	} else if (flag === '--plugin' || flag === '--plugin-restart') {
 		// The Plugin Rack ADR (2026-09-27, D3/D5): the dsh CLI is the writer,
 		// dsi owns the bounce. Install/remove delegates to the launcher rule
@@ -560,6 +606,13 @@ function readSettingsDoc() {
 	return error ? {} : doc;
 }
 
+/** ADR-0158 D7: `--tls` (keep the stored hostname) or `--tls=<host>` (set it once) on --sync.
+ * @param {string[]} rest @returns {{ flag: boolean, hostname: string | null }} */
+function parseTls(rest) {
+	const typed = rest.find((a) => a.startsWith('--tls='));
+	return { flag: rest.includes('--tls') || typed !== undefined, hostname: typed === undefined ? null : typed.slice('--tls='.length), url: null };
+}
+
 async function preflightPort(port, label, hint = undefined, host = '127.0.0.1') {
 	if (!(await portInUse(host, port))) return;
 	console.log(`dsi dsh: port ${port} (${label}) is busy — sweeping orphaned dsh/dsi processes`);
@@ -736,6 +789,19 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 		await preflightPort(hostPort, 'dsh host', undefined, '127.0.0.1');
 		await preflightPort(uiPort, 'DSI page', undefined, uiProbeHost);
 	}
+	if (opts.tls?.flag === true) {
+		// ADR-0158 D7 (amended 2027-01-02): a Caddy from a previous run is reparented to launchd, so the
+		// orphan sweep never reaches it — stop DSI's OWN leftover (matched by its binary path), then preflight;
+		// a foreign holder of 443 is still only named, never killed.
+		await stopLeftoverCaddy({
+			holders: () => listeningPids(TLS_PORT),
+			commandOf: (pid) => { try { return spawnSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)]).stdout.toString().trim(); } catch { return undefined; } },
+			terminate: (pid, signal) => { try { process.kill(pid, signal); } catch { /* already gone */ } },
+			portFree: () => portInUse('127.0.0.1', TLS_PORT).then((busy) => !busy),
+			log: (line) => console.log(line)
+		});
+		await preflightPort(TLS_PORT, 'caddy', 'a caddy this launcher does not own is holding 443');
+	}
 	// ADR-0121 D2: self-identify DSI version and target addresses on startup.
 	console.log(`dsi dsh v${dsiVersion()}: serving http://localhost:${uiPort} → DSH host http://127.0.0.1:${hostPort} (mode: ${mode}), harness home ${process.env.DSH_HOME}`);
 	// IN-PROCESS: no sync script, no host child — the vite plugin owns the
@@ -748,6 +814,20 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 		env: { ...process.env, DSH_WEB_VERSION: process.env.DSH_WEB_VERSION ?? dshWebVersion(), ...stampedFloorEnv(uiPort) }
 	});
 	const ui = mode === 'build' ? startDsiServer(uiPort, dshBase, opts) : startDsiDevServer(uiPort, dshBase, mode, execArgv, opts);
+	// ADR-0158 D7: Caddy is a child like the others — role tls, torn down with the pair (floor-teardown).
+	// Its XDG homes sit under ~/.dsi/caddy so its certificates never touch the operator's own Caddy.
+	const tls = opts.tls?.flag === true
+		? spawn(caddyBin(), ['run', '--config', caddyfilePath()], {
+			stdio: 'inherit',
+			env: { ...process.env, ...stampedFloorEnv(uiPort), XDG_DATA_HOME: caddyDir(), XDG_CONFIG_HOME: caddyDir(), DYNU_API_KEY: process.env.DYNU_API_KEY }
+		})
+		: null;
+	if (tls !== null && opts.tls?.url) {
+		// once the page answers: the URL and where the password lives — never the password itself
+		void waitPortListening(uiProbeHost, Number(uiPort), 30000).then((up) => {
+			if (up) console.log(`desk at ${opts.tls.url} — user dsi, the password is in ~/.dsi/settings.yaml (tls.password)`);
+		});
+	}
 	// The browser follows the UI: the built page (5174) — or, in --dev mode,
 	// the dev server (5175). Gated on the HOST actually listening (bug
 	// 2026-10-17): the fixed 2s timer lost every race the host booted slower
@@ -774,6 +854,7 @@ async function runSyncedPair(extraArgs, dev = 'build', execArgv = [], opts = {})
 	wireFloorTeardown({
 		host,
 		ui,
+		tls,
 		exitProcess: (code) => process.exit(doorRefused ? 70 : code),
 		// ADR-0082 D3 (live gate 2026-12-23 FAIL-2): the host by OWNERSHIP — the
 		// spawned script's whole descendant chain (sh → npx → npm exec → sh → node
@@ -1069,7 +1150,11 @@ function startDsiDevServer(defaultPort = '5175', dshBase = undefined, mode = 'pa
 			...(execArgv.length ? { DSI_INSPECT_ARGS: execArgv.join(' ') } : {}),
 			...(dshBase !== undefined ? { DSH_BASE_URL: dshBase } : {}),
 			...(typeof opts.authToken === 'string' && opts.authToken.length > 0 ? { DSI_AUTH_TOKEN: opts.authToken } : {}),
-			...(opts.hostOwnership === 'attached' ? { DSI_HOST_OWNERSHIP: 'attached' } : {})
+			...(opts.hostOwnership === 'attached' ? { DSI_HOST_OWNERSHIP: 'attached' } : {}),
+			// ADR-0158 D7: vite's dev server refuses any Host outside server.allowedHosts (vite.config.ts) —
+			// behind the TLS door the Host IS the public hostname, so the launcher stamps it through
+			// vite's own allowed-hosts env seam (read at startup while server.allowedHosts is an array).
+			...(opts.tls?.flag === true && typeof opts.tls.hostname === 'string' && opts.tls.hostname.length > 0 ? { __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: opts.tls.hostname } : {})
 		}
 	});
 }

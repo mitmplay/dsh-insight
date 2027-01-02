@@ -70,9 +70,12 @@ export interface DshSurface {
 	 *   chrome — Chromium switches at the glass-browser spawn site (bin/dsi-chassis.mjs:121, 250-260)
 	 *   vite   — flags DSI passes the spawned Vite dev server (bin/dsi.mjs:935)
 	 *   dsi    — flags bin/dsi.mjs and bin/lib parse for themselves and strip before the host spawn
+	 *            (--voice since ADR-0156 and --tls since ADR-0158 D4 are stripped the same way)
 	 *            (--plugin-restart  0  dsi  (bin/lib/plugin-chain.mjs:22-31 — parsed, never forwarded; found by the ABSENT row 2026-12-25))
+	 *   caddy  — flags DSI passes the spawned Caddy: `run --config` (bin/dsi.mjs) and
+	 *            `hash-password --plaintext` (bin/lib/tls-door.mjs) (ADR-0158 D7)
 	 */
-	cli: { dsh: string[]; chrome: string[]; vite: string[]; dsi: string[] };
+	cli: { dsh: string[]; chrome: string[]; vite: string[]; dsi: string[]; caddy: string[] };
 	/** Config keys DSI reads from the host's settings file. Empty: DSI only resolves the settings.yaml path. */
 	config: string[];
 }
@@ -126,7 +129,10 @@ export const DSH_SURFACE: DshSurface = {
 			'--playwright-mcp',
 			'--inspect',
 			'--inspect-brk',
+			'--tls',
+			'--voice',
 		],
+		caddy: ['--config', '--plaintext'],
 	},
 	config: [],
 };

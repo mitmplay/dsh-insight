@@ -72,7 +72,10 @@ const serverOnlyTestFiles = [
 	'tests/unit/server/mcp/wake.test.ts',
 	// The Contract That Tests Itself (ADR-0142): git-spawning guard and process-spawning envelope suites.
 	'tests/unit/agents-md-guard.test.ts',
-	'tests/unit/dispatch-wave.test.ts'
+	'tests/unit/dispatch-wave.test.ts',
+	// The Desk Mic and the TLS Door (ADR-0158) W1: the desk's ASR home and its two routes (node project — no DOM).
+	'tests/unit/desk-asr.test.ts',
+	'tests/unit/api-asr-routes.test.ts'
 ];
 
 // Vitest 4 inline test.projects entries do NOT inherit the root vite

@@ -8,7 +8,7 @@
  * location (bin/lib → ../..) for the shipped template — the same rule the
  * launcher applies from bin/ (PRD S1).
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -96,6 +96,52 @@ export function setDshAuthToken(token) {
 	renameSync(temp, configPath);
 	// Tilde-compress $HOME so the log line stays portable (no /Users/<you> leak).
 	console.log(`dsi dsh: authToken updated in ${configPath.startsWith(homedir()) ? `~${configPath.slice(homedir().length)}` : configPath}`);
+}
+
+/** The `tls` block (ADR-0158 D4(b)): the public hostname, the basic-auth user and the PLAINTEXT
+ *  password — the ONE place the password lives in the clear (the Caddyfile carries only its bcrypt).
+ *  @typedef {{ hostname: string, username: string, password: string }} TlsBlock */
+
+/**
+ * Read-modify-write of the `tls` block (ADR-0158 D4(b)): every other key — `dsh.authToken`,
+ *  `dsitoken`, the doors — stays byte for byte. A new file is written 0600; an existing file keeps
+ * its mode. Atomic tmp+rename, the setDshAuthToken rule. Exits 65 when the file exists but is not
+ * parseable YAML. Never logs the password (the installer prints it once, ADR-0158 D6).
+ *  @param {TlsBlock} block */
+export function setTlsBlock(block) {
+	const configPath = dsiConfigPath();
+	/** @type {Record<string, any>} */
+	let doc = {};
+	let mode = 0o600;
+	if (existsSync(configPath)) {
+		try {
+			const parsed = parse(readFileSync(configPath, 'utf-8'));
+			if (!isRecord(parsed)) throw new Error('not a YAML mapping');
+			doc = parsed;
+			mode = statSync(configPath).mode & 0o777;
+		} catch (error) {
+			console.error(`dsi dsh: cannot parse ${configPath}: ${/** @type {any} */ (error)?.message ?? error}`);
+			process.exit(65);
+		}
+	}
+	doc['tls'] = { hostname: block.hostname, username: block.username, password: block.password };
+	mkdirSync(path.dirname(configPath), { recursive: true });
+	const temp = `${configPath}.${process.pid}.tmp`;
+	writeFileSync(temp, stringify(doc), { encoding: 'utf-8', mode });
+	renameSync(temp, configPath);
+	chmodSync(configPath, mode);
+}
+
+/**
+ * The `tls` block of the settings document, or null when there is none (ADR-0158 D4(b)).
+ *  @returns {TlsBlock | null} */
+export function readTlsBlock() {
+	const configPath = dsiConfigPath();
+	if (!existsSync(configPath)) return null;
+	const parsed = parse(readFileSync(configPath, 'utf-8'));
+	const tls = isRecord(parsed) ? parsed['tls'] : undefined;
+	if (!isRecord(tls) || typeof tls.hostname !== 'string') return null;
+	return { hostname: tls.hostname, username: typeof tls.username === 'string' ? tls.username : '', password: typeof tls.password === 'string' ? tls.password : '' };
 }
 
 /** Ensure top-level `dsitoken` is populated in `$DSI_CONFIG_PATH` / `~/.dsi/settings.yaml`

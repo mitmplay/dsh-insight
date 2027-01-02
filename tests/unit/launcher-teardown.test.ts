@@ -73,7 +73,8 @@ describe('floor teardown speech (ADR-0082 D1)', () => {
 		const registrations: string[] = [];
 		const wired = wireFloorTeardown({ host, ui, log: (l) => lines.push(l), exitProcess, onSignal: (sig) => registrations.push(sig) });
 		// registration was requested for each signal (tests never touch the real table)
-		expect(registrations).toEqual(['SIGINT', 'SIGTERM']);
+		// SIGHUP joined the forwarded signals (ADR-0158 D7, amended 2027-01-02): a closed terminal still tears the floor down
+		expect(registrations).toEqual(['SIGINT', 'SIGTERM', 'SIGHUP']);
 		wired.forward('SIGINT');
 		const speech = lines.find((l) => l.includes('SIGINT received'));
 		expect(speech).toBeTruthy();
@@ -222,4 +223,109 @@ describe('pair teardown kills the whole host chain (ADR-0082 D3, Task 6.2-T)', (
 		expect(call).toContain('listListeners: listeningPids');
 		expect(call).toContain("portFree: (port) => portInUse('127.0.0.1', port).then((busy) => !busy)");
 	});
+});
+
+// ADR-0158 D7 (amended 2027-01-02): a closed terminal kills the launcher with SIGHUP, and a caddy
+// that eats the forwarded signal must still die — the leftover pid 32062 held 443 across a restart.
+describe('the third child under signal (ADR-0158 D7, amended 2027-01-02)', () => {
+	it('SIGHUP is forwarded like SIGINT and SIGTERM (a closed terminal still tears the floor down)', () => {
+		const regs: string[] = [];
+		wireFloorTeardown({ host: { pid: 100, kill: vi.fn() }, ui: { pid: 200, kill: vi.fn() }, tls: { pid: 400, kill: vi.fn() }, exitProcess: vi.fn(), onSignal: (sig) => regs.push(sig) });
+		expect(regs).toEqual(['SIGINT', 'SIGTERM', 'SIGHUP']);
+	});
+
+	it('a caddy that survives the forwarded signal is SIGKILLed by the chain escalation', async () => {
+		const m = fakeMachine([{ pid: 100, ppid: 1 }, { pid: 200, ppid: 1 }, { pid: 400, ppid: 1 }], 100, [400]);
+		const exitProcess = vi.fn();
+		const exited = new Promise<void>((resolve) => exitProcess.mockImplementation(() => resolve()));
+		let forward: ((signal: NodeJS.Signals) => void) | undefined;
+		const tls = { pid: 400, kill: vi.fn() };
+		wireFloorTeardown({ host: { pid: 100, kill: vi.fn() }, ui: { pid: 200, kill: vi.fn() }, tls, exitProcess, onSignal: (_sig, f) => { forward = f; }, chain: { hostPort: 3280, listProcs: m.listProcs, terminate: m.terminate, listListeners: m.listListeners, portFree: m.portFree, ...noClock } });
+		forward!('SIGHUP');
+		await exited;
+		expect(tls.kill).toHaveBeenCalledWith('SIGHUP');
+		expect(m.terminated).toContainEqual([400, 'SIGTERM']);
+		expect(m.terminated).toContainEqual([400, 'SIGKILL']);
+	});
+});
+
+// ---- ADR-0158 D7 (Task 3.4-T): Caddy is a THIRD child — role tls — and speaks and dies with the pair.
+//
+// A tls stub that exits 3, and one that first spawns a grandchild (announcing its pid) and then
+// exits 3 — the grandchild is the descendant the kill set must reach by ownership.
+const stubParentExit3 = () => spawn(
+	process.execPath,
+	['-e', 'const { spawn } = require("node:child_process"); const g = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" }); console.log(g.pid); setTimeout(() => process.exit(3), 150);'],
+	{ stdio: ['ignore', 'pipe', 'ignore'] }
+);
+
+describe('floor teardown with the tls child (ADR-0158 D7)', () => {
+	it('(AC24) the tls child dying with code 3 speaks role, pid and code BEFORE the host/ui siblings are killed; exit stays 1', async () => {
+		const host = stubSigtermEater();
+		const ui = stubSigtermEater();
+		const tls = stubExit3();
+		const lines: string[] = [];
+		let sigtermSeen = false;
+		let spokenBeforeSiblingDeath = false;
+		const watch = (child: ReturnType<typeof spawn>) => child.stdout!.on('data', (chunk: Buffer) => {
+			if (chunk.toString().includes('ui-got-sigterm')) {
+				sigtermSeen = true;
+				spokenBeforeSiblingDeath = lines.some((l) => l.includes('tls child'));
+			}
+		});
+		watch(host); watch(ui);
+		const exitProcess = vi.fn();
+		wireFloorTeardown({ host, ui, tls, log: (l) => lines.push(l), exitProcess });
+		await waitExit(tls);
+		await new Promise<void>((resolve) => {
+			const t = setInterval(() => { if (sigtermSeen) { clearInterval(t); resolve(); } }, 20);
+		});
+		const spoken = lines.find((l) => l.includes('tls child (pid '));
+		expect(spoken).toBeTruthy();
+		expect(spoken).toContain('tls');
+		expect(spoken).toContain(String(tls.pid));
+		expect(spoken).toContain('exited with code 3');
+		expect(spokenBeforeSiblingDeath).toBe(true);
+		expect(exitProcess).toHaveBeenCalledWith(1);
+		host.kill('SIGKILL'); ui.kill('SIGKILL');
+	}, 15000);
+
+	it('(AC25) the tls child\'s own descendant (a grandchild stub) is in the kill set and the host/ui siblings receive the signal', async () => {
+		const host = stubSigtermEater();
+		const ui = stubSigtermEater();
+		const tls = stubParentExit3();
+		const grandchildPid = await new Promise<number>((resolve) => {
+			tls.stdout!.on('data', (chunk: Buffer) => resolve(Number(chunk.toString().trim())));
+		});
+		expect(Number.isInteger(grandchildPid)).toBe(true);
+		// the fake ps table: the grandchild hangs under the tls stub (plus the siblings' rows)
+		const rows = [
+			{ pid: tls.pid!, ppid: process.pid },
+			{ pid: grandchildPid, ppid: tls.pid! },
+			{ pid: host.pid!, ppid: process.pid },
+			{ pid: ui.pid!, ppid: process.pid }
+		];
+		expect(descendantsOf(tls.pid!, rows)).toEqual([grandchildPid]);
+		const terminated: [number, string][] = [];
+		const lines: string[] = [];
+		let sigtermSeen = false;
+		const watch = (child: ReturnType<typeof spawn>) => child.stdout!.on('data', (chunk: Buffer) => {
+			if (chunk.toString().includes('ui-got-sigterm')) sigtermSeen = true;
+		});
+		watch(host); watch(ui);
+		const exitProcess = vi.fn();
+		wireFloorTeardown({
+			host, ui, tls, log: (l) => lines.push(l), exitProcess,
+			chain: { hostPort: 3180, listProcs: () => rows, terminate: (pid, signal) => terminated.push([pid, signal]), portFree: async () => true }
+		});
+		await waitExit(tls);
+		await new Promise<void>((resolve) => {
+			const t = setInterval(() => { if (sigtermSeen) { clearInterval(t); resolve(); } }, 20);
+		});
+		expect(terminated).toContainEqual([grandchildPid, 'SIGTERM']);
+		expect(sigtermSeen).toBe(true);
+		expect(exitProcess).toHaveBeenCalledWith(1);
+		host.kill('SIGKILL'); ui.kill('SIGKILL');
+		try { process.kill(grandchildPid, 'SIGKILL'); } catch { /* already gone */ }
+	}, 15000);
 });

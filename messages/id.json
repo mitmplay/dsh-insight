@@ -592,5 +592,18 @@
   "pair_retryInFlight": "Meminta QR baru…",
   "pair_retryFailed": "Penautan ulang gagal",
   "pair_loadError": "Tidak dapat menjangkau API penautan DSI. Mencoba ulang otomatis…",
-  "pair_statusPolling": "Memeriksa langsung tiap 1,5 dtk"
+  "pair_statusPolling": "Memeriksa langsung tiap 1,5 dtk",
+  "micIdle": "Dikte dengan mikrofon",
+  "micRecording": "Merekam — klik untuk berhenti",
+  "micTranscribing": "Mentranskripsikan…",
+  "micVoiceOff": "Suara mati — {detail}. Jalankan: dsi dsh --voice",
+  "micInsecureOrigin": "Mikrofon butuh https — jalankan: dsi dsh --tls, lalu buka desk di hostname Anda",
+  "micPermissionRefused": "Izin mikrofon ditolak di browser",
+  "micFailedTooLong": "Itu lebih dari tiga menit — coba prompt yang lebih pendek",
+  "micFailedEmpty": "Tidak ada yang terdengar — pastikan mikrofon diizinkan untuk situs ini dan input yang tepat dipilih, lalu coba lagi",
+  "micFailedSilent": "Mikrofon hanya mengirim keheningan — buka mute atau pilih input lain, lalu coba lagi",
+  "micFailedBudget": "Transkripsi terlalu lama — coba prompt yang lebih pendek",
+  "micFailedEngine": "Mesin suara belum terpasang. Jalankan: dsi dsh --voice",
+  "micFailedModel": "Model suara tidak ada. Jalankan: dsi dsh --voice",
+  "micFailedGeneric": "Transkripsi gagal — coba lagi"
 }

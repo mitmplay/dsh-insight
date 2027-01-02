@@ -592,5 +592,18 @@
   "pair_retryInFlight": "Requesting a fresh QR…",
   "pair_retryFailed": "Re-pair failed",
   "pair_loadError": "Could not reach the DSI pairing API. Retrying automatically…",
-  "pair_statusPolling": "Live polling every 1.5s"
+  "pair_statusPolling": "Live polling every 1.5s",
+  "micIdle": "Dictate with the microphone",
+  "micRecording": "Recording — click to stop",
+  "micTranscribing": "Transcribing…",
+  "micVoiceOff": "Voice is off — {detail}. Run: dsi dsh --voice",
+  "micInsecureOrigin": "The microphone needs https — run: dsi dsh --tls, then open the desk at your hostname",
+  "micPermissionRefused": "Microphone permission was refused in the browser",
+  "micFailedTooLong": "That was longer than three minutes — try a shorter prompt",
+  "micFailedEmpty": "Nothing was heard — check the microphone is allowed for this site and the right input is selected, then try again",
+  "micFailedSilent": "The microphone delivered silence — unmute it or pick another input, then try again",
+  "micFailedBudget": "Transcription took too long — try a shorter prompt",
+  "micFailedEngine": "The speech engine is not installed. Run: dsi dsh --voice",
+  "micFailedModel": "The speech model is missing. Run: dsi dsh --voice",
+  "micFailedGeneric": "Transcription failed — try again"
 }

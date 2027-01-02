@@ -20,6 +20,11 @@
 // Pure wiring with injectable edges (log, exitProcess, signal registration, the
 // process table, terminate, the port probe) so the unit tests drive REAL stub
 // child processes and assert the spoken line's ORDER against the sibling's death.
+//
+// ADR-0158 D7 (2027-01-02): Caddy is a THIRD child, the `tls` edge — it speaks and dies
+// with the pair exactly like host and ui, and its own descendants are walked by ownership
+// as the host's are (ADR-0082 D3). The module takes named edges, not a role list; a role is
+// its edge's name.
 
 import { parseProcs } from './floor-sweep.mjs';
 
@@ -155,13 +160,16 @@ const describeCause = (code, signal) =>
 	signal ? `signalled with ${signal}` : `exited with code ${code ?? 'null'}`;
 
 /**
- * @param {{ host?: SpokenChild | null, ui?: SpokenChild | null, signals?: NodeJS.Signals[], log?: (line: string) => void, exitProcess?: (code: number) => void, onSignal?: ((signal: NodeJS.Signals, forward?: (signal: NodeJS.Signals) => void) => void) | null, chain?: ChainEdges }} [edges] With `chain` (optional, ADR-0082 D3) the forward and a host death also kill the host's descendant chain and verify the host port before exiting.
+ * @param {{ host?: SpokenChild | null, ui?: SpokenChild | null, tls?: SpokenChild | null, signals?: NodeJS.Signals[], log?: (line: string) => void, exitProcess?: (code: number) => void, onSignal?: ((signal: NodeJS.Signals, forward?: (signal: NodeJS.Signals) => void) => void) | null, chain?: ChainEdges }} [edges] With `chain` (optional, ADR-0082 D3) the forward and a host death also kill the host's descendant chain and verify the host port before exiting. `tls` (ADR-0158 D7) is the third child, Caddy.
  * @returns {{ forward: (signal: NodeJS.Signals) => void }}
  */
 export function wireFloorTeardown({
 	host,
 	ui,
-	signals = ['SIGINT', 'SIGTERM'],
+	tls,
+	// SIGHUP too (ADR-0158 D7, amended 2027-01-02): a closed terminal kills the launcher with SIGHUP —
+	// the floor must still be torn down, or a child that outlives the hangup is orphaned (leftover caddy pid 32062).
+	signals = ['SIGINT', 'SIGTERM', 'SIGHUP'],
 	log = (line) => console.log(line),
 	exitProcess = (code) => process.exit(code),
 	onSignal,
@@ -170,7 +178,17 @@ export function wireFloorTeardown({
 	const spoken = new Set();
 	let chainPids = /** @type {number[]} */ ([]); // snapshotted BEFORE any signal — a dead parent orphans its children
 	const hasChain = typeof chain?.listProcs === 'function';
-	const snapshotChain = () => { if (hasChain) chainPids = hostChain(host, chain.listProcs); };
+	/** The tls child's descendants (ADR-0158 D7): empty without a tls child or a table edge. @returns {number[]} */
+	const tlsChain = () => {
+		if (!tls?.pid || !hasChain) return [];
+		try { return [tls.pid, ...descendantsOf(tls.pid, chain.listProcs())]; } catch { return [tls.pid]; } // no ps: the child alone
+	};
+	const snapshotChain = () => {
+		if (!hasChain) return;
+		// caddy ITSELF and its descendants die with the pair: a caddy that eats the forwarded signal is
+		// SIGKILLed by the chain's escalation (2027-01-02: the 13:06 floor's caddy outlived its launcher as pid 32062).
+		chainPids = [...hostChain(host, chain.listProcs), ...tlsChain()];
+	};
 	/**
 	 * @param {string} role
 	 * @param {SpokenChild} child
@@ -191,20 +209,27 @@ export function wireFloorTeardown({
 		exitProcess(1);
 	};
 
+	/** @type {(SpokenChild | null | undefined)[]} */
+	const others = [host, ui, tls].filter(Boolean);
 	/**
 	 * @param {string} role
 	 * @param {SpokenChild} dying
-	 * @param {SpokenChild | null | undefined} sibling
 	 * @returns {(code: number | null, signal: NodeJS.Signals | null) => void}
 	 */
-	const handle = (role, dying, sibling) => (code, signal) => {
-		// SPEAK FIRST: the cause lands on stdout before the sibling dies and
+	const handle = (role, dying) => (code, signal) => {
+		// SPEAK FIRST: the cause lands on stdout before the siblings die and
 		// before this process exits (D1 — the line must survive the teardown).
 		speakExit(role, dying, code, signal);
-		// The host is still alive here when the UI died: its chain is intact —
+		// The host is still alive here when another child died: its chain is intact —
 		// snapshot it before the sibling kill re-parents whatever outlives it.
 		snapshotChain();
-		try { sibling?.kill?.('SIGTERM'); } catch { /* sibling already gone */ }
+		for (const sibling of others) {
+			if (sibling !== dying) { try { sibling?.kill?.('SIGTERM'); } catch { /* sibling already gone */ } }
+		}
+		if (role === 'tls') {
+			// the tls child's own descendants are ours by ownership (ADR-0158 D7, the ADR-0082 D3 rule)
+			for (const pid of tlsChain().slice(1)) { try { chain?.terminate?.(pid, 'SIGTERM'); } catch { /* already gone */ } }
+		}
 		if (role === 'host') {
 			// The host died on its own: its children may already be re-parented, so
 			// the chain we can still name is whatever was snapshotted — verify the
@@ -214,15 +239,17 @@ export function wireFloorTeardown({
 			exitProcess(1);
 		}
 	};
-	if (host?.on) host.on('exit', handle('host', host, ui));
-	if (ui?.on) ui.on('exit', handle('ui', ui, host));
+	if (host?.on) host.on('exit', handle('host', host));
+	if (ui?.on) ui.on('exit', handle('ui', ui));
+	if (tls?.on) tls.on('exit', handle('tls', tls));
 
 	/** @param {NodeJS.Signals} signal */
 	const forward = (signal) => {
 		snapshotChain();
-		log(`dsi dsh: ${signal} received — tearing down floor (host pid ${host?.pid ?? 'none'}, ui pid ${ui?.pid ?? 'none'})`);
+		log(`dsi dsh: ${signal} received — tearing down floor (host pid ${host?.pid ?? 'none'}, ui pid ${ui?.pid ?? 'none'}${tls ? `, tls pid ${tls.pid}` : ''})`);
 		try { host?.kill?.(signal); } catch { /* already gone */ }
 		try { ui?.kill?.(signal); } catch { /* already gone */ }
+		try { tls?.kill?.(signal); } catch { /* already gone */ }
 		// Tests pass onSignal to receive the forward instead of touching the real
 		// signal table; the chain kill still runs when chain edges are supplied.
 		if (onSignal) onSignal(signal);

@@ -592,5 +592,18 @@
   "pair_retryInFlight": "Solicitando un nuevo QR…",
   "pair_retryFailed": "Vinculación de nuevo falló",
   "pair_loadError": "No se pudo contactar la API de vinculación de DSI. Reintentando automáticamente…",
-  "pair_statusPolling": "Comprobando en vivo cada 1.5s"
+  "pair_statusPolling": "Comprobando en vivo cada 1.5s",
+  "micIdle": "Dictar con el micrófono",
+  "micRecording": "Grabando — haz clic para parar",
+  "micTranscribing": "Transcribiendo…",
+  "micVoiceOff": "La voz está apagada — {detail}. Ejecuta: dsi dsh --voice",
+  "micInsecureOrigin": "El micrófono necesita https — ejecuta: dsi dsh --tls y abre el escritorio en tu nombre de host",
+  "micPermissionRefused": "El permiso del micrófono fue rechazado en el navegador",
+  "micFailedTooLong": "Eso duró más de tres minutos — prueba un prompt más corto",
+  "micFailedEmpty": "No se oyó nada — comprueba que el micrófono esté permitido para este sitio y que la entrada correcta esté seleccionada, e inténtalo de nuevo",
+  "micFailedSilent": "El micrófono solo entregó silencio — quita el silencio o elige otra entrada, e inténtalo de nuevo",
+  "micFailedBudget": "La transcripción tardó demasiado — prueba un prompt más corto",
+  "micFailedEngine": "El motor de voz no está instalado. Ejecuta: dsi dsh --voice",
+  "micFailedModel": "Falta el modelo de voz. Ejecuta: dsi dsh --voice",
+  "micFailedGeneric": "La transcripción falló — inténtalo de nuevo"
 }

@@ -109,3 +109,17 @@ describe('scoped orphan sweep (ADR-0082 D3)', () => {
 		expect(bounce).toContain('await freeFloorPorts(floorPortSet(), bounceProbeHost)');
 	});
 });
+
+describe('the caddy shape in the sweep (ADR-0158 D7, amended 2027-01-02)', () => {
+	const CADDY = '/Users/x/.dsi/bin/caddy run --config /Users/x/.dsi/caddy/Caddyfile';
+	it('a reparented leftover (ppid 1) is NOT an orphan by this rule — stopLeftoverCaddy owns it', () => {
+		const rows = [{ pid: 1, ppid: 0, command: '/sbin/launchd' }, { pid: 32062, ppid: 1, command: CADDY }];
+		expect(selectOrphans(rows, { patterns: ['\\.dsi/bin/caddy run --config'], selfPid: 30 })).toEqual([]);
+	});
+	it('a caddy under a DEAD parent is swept by the scoped pattern', () => {
+		const rows = [{ pid: 1, ppid: 0, command: '/sbin/launchd' }, { pid: 32062, ppid: 999, command: CADDY }];
+		expect(selectOrphans(rows, { patterns: ['\\.dsi/bin/caddy run --config'], selfPid: 30 }).map((o) => o.pid)).toEqual([32062]);
+		expect(selectOrphans([{ pid: 5, ppid: 999, command: '/usr/local/binaddy run --config /etc/caddy/Caddyfile' }], { patterns: ['\\.dsi/bin/caddy run --config'], selfPid: 30 })).toEqual([]);
+	});
+});
+

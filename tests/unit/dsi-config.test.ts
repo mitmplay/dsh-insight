@@ -6,13 +6,13 @@
  * / console are the GLOBAL objects, which vi.spyOn reaches in the natively
  * loaded lib (karpathy Layer 2.5). The real HOME is never written.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { dsiConfigPath, dsiTemplatePath, ensureDsiConfig, ensureDsiToken, isRecord, setDshAuthToken } from '../../bin/lib/dsi-config.mjs';
+import { dsiConfigPath, dsiTemplatePath, ensureDsiConfig, ensureDsiToken, isRecord, readTlsBlock, setDshAuthToken, setTlsBlock } from '../../bin/lib/dsi-config.mjs';
 
 const saved: Record<string, string | undefined> = {};
 let home: string;
@@ -199,3 +199,40 @@ describe('ensureDsiToken — ADR-0116 D2/D3 bridge secret bootstrap and migratio
 	});
 });
 
+
+describe('setTlsBlock / readTlsBlock (ADR-0158 D4(b), Task 3.1-T)', () => {
+	it('(AC20) preserves dsh.authToken and dsitoken, writes the three fields, and reads them back', () => {
+		mkdirSync(join(home, '.dsi'), { recursive: true });
+		writeFileSync(configPath, 'dsh:\n  authToken: secret\ndsitoken: t\n');
+		setTlsBlock({ hostname: 'h.dynu.net', username: 'dsi', password: 'p' });
+		const doc = parse(readFileSync(configPath, 'utf-8')) as Record<string, unknown>;
+		expect((doc['dsh'] as { authToken: string }).authToken).toBe('secret');
+		expect(doc['dsitoken']).toBe('t');
+		expect(readTlsBlock()).toEqual({ hostname: 'h.dynu.net', username: 'dsi', password: 'p' });
+	});
+
+	it('(AC20) a missing file is created with the block, mode 0600', () => {
+		setTlsBlock({ hostname: 'h.dynu.net', username: 'dsi', password: 'p' });
+		expect(existsSync(configPath)).toBe(true);
+		expect(statSync(configPath).mode & 0o777).toBe(0o600);
+		expect(readTlsBlock()).toEqual({ hostname: 'h.dynu.net', username: 'dsi', password: 'p' });
+	});
+
+	it('(AC20) a file without tls → readTlsBlock() is null; a second setTlsBlock replaces only what changed', () => {
+		mkdirSync(join(home, '.dsi'), { recursive: true });
+		writeFileSync(configPath, 'dsh:\n  authToken: secret\n');
+		expect(readTlsBlock()).toBeNull();
+		setTlsBlock({ hostname: 'h.dynu.net', username: 'dsi', password: 'p1' });
+		setTlsBlock({ hostname: 'h.dynu.net', username: 'dsi', password: 'p2' });
+		expect(readTlsBlock()).toEqual({ hostname: 'h.dynu.net', username: 'dsi', password: 'p2' });
+		expect(parse(readFileSync(configPath, 'utf-8'))).toEqual({ dsh: { authToken: 'secret' }, tls: { hostname: 'h.dynu.net', username: 'dsi', password: 'p2' } });
+	});
+
+	it('(AC20) an existing file keeps its mode', () => {
+		mkdirSync(join(home, '.dsi'), { recursive: true });
+		writeFileSync(configPath, 'dsitoken: t\n');
+		chmodSync(configPath, 0o644);
+		setTlsBlock({ hostname: 'h.dynu.net', username: 'dsi', password: 'p' });
+		expect(statSync(configPath).mode & 0o777).toBe(0o644);
+	});
+});

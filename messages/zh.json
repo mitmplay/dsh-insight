@@ -592,5 +592,18 @@
   "pair_retryInFlight": "正在请求新的二维码…",
   "pair_retryFailed": "重新配对失败",
   "pair_loadError": "无法访问 DSI 配对 API，正在自动重试…",
-  "pair_statusPolling": "每 1.5 秒实时轮询"
+  "pair_statusPolling": "每 1.5 秒实时轮询",
+  "micIdle": "用麦克风听写",
+  "micRecording": "录音中 — 点击停止",
+  "micTranscribing": "正在转写…",
+  "micVoiceOff": "语音已关闭 — {detail}。请运行：dsi dsh --voice",
+  "micInsecureOrigin": "麦克风需要 https — 请运行：dsi dsh --tls，然后在你的主机名打开工作台",
+  "micPermissionRefused": "浏览器拒绝了麦克风权限",
+  "micFailedTooLong": "刚才超过了三分钟 — 换个更短的提示试试",
+  "micFailedEmpty": "什么都没听到 — 请确认已允许此站点使用麦克风并选择了正确的输入设备，然后重试",
+  "micFailedSilent": "麦克风只送来了静音 — 请取消静音或选择其他输入设备，然后重试",
+  "micFailedBudget": "转写耗时过长 — 换个更短的提示试试",
+  "micFailedEngine": "未安装语音引擎。请运行：dsi dsh --voice",
+  "micFailedModel": "语音模型缺失。请运行：dsi dsh --voice",
+  "micFailedGeneric": "转写失败 — 再试一次"
 }

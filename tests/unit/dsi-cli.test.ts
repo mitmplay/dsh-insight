@@ -352,8 +352,9 @@ describe('dsi.mjs — The Blueprint Shelf wiring (ADR-0111)', () => {
 
 	it('every portInUse call passes an explicit host — the no-default rule (ADR-0135 D2)', () => {
 		const args = callsOf('portInUse');
-			expect(args.length).toBe(4); // preflight ×2 (busy check, free check) + the takeover's portFree + the teardown's chain portFree (Wave 6.2)
-		for (const a of args) expect(a, a).toMatch(/^\S[^,]*,\s*port$/);
+			expect(args.length).toBe(5); // preflight ×2 (busy check, free check) + the takeover's portFree + the teardown's chain portFree (Wave 6.2) + the leftover-caddy takeover's portFree (ADR-0158 D7, 2027-01-02)
+		// the second argument is a port — the loop variable, or the door's named constant TLS_PORT (ADR-0158 D7)
+		for (const a of args) expect(a, a).toMatch(/^\S[^,]*,\s*(port|TLS_PORT)$/);
 	});
 
 	it('USAGE says what pnpm dsi binds and how to get loopback back (ADR-0135 D7)', () => {
@@ -448,7 +449,7 @@ describe('dsi.mjs — dsh --voice and the --tg/--wa hint (ADR-0156 D1/D3)', () =
 		expect(cli).toContain('pass this flag (ADR-0156 D1/D2)');
 		expect(cli).toContain('[--tg[=<name>]] [--wa[=<name>]] [--voice]\'');
 		expect(cli).toContain('dsi dsh --blueprints [--zai] [--ov] [--voice]\'');
-		expect(cli).toContain('dsi dsh --sync [--zai] [--dev] [--ov] [--voice]\'');
+		expect(cli).toContain('dsi dsh --sync [--zai] [--dev] [--ov] [--voice] [--tls[=<host>]]\''); // W3-D2: the flag list grew by --tls (ADR-0158)
 		expect(cli).toContain('--tg / --wa print one hint when voice notes are off (run:');
 		expect(cli).toContain('dsi dsh --voice) — they never install it (ADR-0156 D3)\'');
 	});
@@ -499,5 +500,112 @@ describe('dsi.mjs — dsh --voice and the --tg/--wa hint (ADR-0156 D1/D3)', () =
 		expect(out).toContain('--voice   install what voice notes need');
 		expect(out).toContain('[--voice]');
 		expect(out).toContain('--tg / --wa print one hint when voice notes are off');
+	});
+});
+
+describe('dsi.mjs — dsh --tls: the HTTPS door (ADR-0158 D4/D7, Task 3.3-T)', () => {
+	it('(AC22) USAGE carries the --tls block and [--tls[=<host>]] on the --sync line', () => {
+		expect(cli).toContain('--tls[=<hostname>]');
+		expect(cli).toContain("dsi dsh --sync [--zai] [--dev] [--ov] [--voice] [--tls[=<host>]]'");
+		expect(cli).toContain('never written to disk');
+	});
+
+	it('(AC22) the standalone branch exists and exits by the report; ensureTls( is called in exactly two places', () => {
+		expect(cli).toContain("if (flag === '--tls' ||"); // argv[3] is `--tls=<host>` when typed — the equality alone cannot see it (W3-D3)
+		const branch = cli.slice(cli.indexOf("if (flag === '--tls' ||"), cli.indexOf("if (flag === '--sync')"));
+		expect(branch).toContain('process.exit(r.ok ? 0 : 1);');
+		expect(branch).toContain("console.log('desk at ' + r.url + ' (user dsi, the password printed above)')");
+		expect(cli.split('ensureTls(').length - 1).toBe(2);
+	});
+
+	it('(AC22) in the sync branch both refusals appear once and sit BEFORE ensureTls(; --tls is stripped beside --voice; tls rides through opts', () => {
+		const sync = cli.slice(cli.indexOf("if (flag === '--sync')"), cli.indexOf("flag === '--plugin'"));
+		const slotAt = sync.indexOf('floor 1 only');
+		const keyAt = sync.indexOf('export DYNU_API_KEY=...');
+		const ensureAt = sync.indexOf('ensureTls(');
+		expect(cli.split('floor 1 only').length - 1).toBe(1);
+		expect(cli.split('export DYNU_API_KEY=...').length - 1).toBe(1);
+		expect(slotAt).toBeGreaterThan(-1);
+		expect(keyAt).toBeGreaterThan(slotAt);
+		expect(ensureAt).toBeGreaterThan(keyAt);
+		expect(sync.indexOf('if (parseSlot(process.env.DSI_SLOT) !== null)')).toBe(slotAt === -1 ? -1 : sync.indexOf('floor 1 only') > 0 ? sync.lastIndexOf('if (parseSlot(process.env.DSI_SLOT) !== null)', slotAt) : -1);
+		expect(sync).toContain("restNoVoice.filter((a) => a !== '--tls' && !a.startsWith('--tls='))");
+		expect(sync).toContain('whatsappOnly: wa.only, tls });');
+	});
+
+	it('(AC22) runSyncedPair: preflightPort(TLS_PORT once, Caddy spawned as the third child, tls handed to the teardown wiring, never the password', () => {
+		const pair = cli.slice(cli.indexOf('async function runSyncedPair('), cli.indexOf('/** Kill orphaned dsh/dsi leftovers'));
+		expect(cli.split('preflightPort(TLS_PORT').length - 1).toBe(1);
+		expect(pair).toContain("preflightPort(TLS_PORT, 'caddy', 'a caddy this launcher does not own is holding 443')");
+		expect(pair).toContain("spawn(caddyBin(), ['run', '--config', caddyfilePath()], {");
+		expect(pair).toContain('DYNU_API_KEY: process.env.DYNU_API_KEY');
+		const wiring = pair.slice(pair.indexOf('wireFloorTeardown({'));
+		expect(wiring.slice(0, 80)).toContain('tls,'); // the third child's role is its edge name (floor-teardown takes named edges — W3-D5)
+		expect(pair).toContain('the password is in ~/.dsi/settings.yaml (tls.password)');
+		// the password VALUE is never interpolated into a log line (the line above only names where it lives)
+		expect(pair).not.toMatch(/console\.log\([^\n]*\$\{[^}]*password[^}]*\}/);
+	});
+
+	it('(AC22) DYNU_API_KEY appears only as process.env reads and inside message strings — never in a file write', () => {
+		const lines = cli.split('\n').filter((l) => l.includes('DYNU_API_KEY'));
+		expect(lines.length).toBeGreaterThan(0);
+		for (const line of lines) {
+			expect(line).not.toMatch(/writeFileSync|setTlsBlock|renderCaddyfile|Caddyfile.*\+/);
+			expect(line === undefined || /process\.env\.DYNU_API_KEY|'|`/.test(line)).toBe(true);
+		}
+	});
+
+	it('(AC23) node bin/dsi.mjs --help prints the --tls block and exits 0', () => {
+		const r = spawnSync(process.execPath, [join(repoRoot, 'bin', 'dsi.mjs'), '--help'], { encoding: 'utf-8', env: { ...process.env, DSH_WEB_CMD: 'true' } });
+		expect(r.status).toBe(0);
+		const out = (r.stdout ?? '') + (r.stderr ?? '');
+		expect(out).toContain('--tls[=<hostname>]');
+		expect(out).toContain('Floor 1 only');
+	});
+
+	it('(AC23) DSI_SLOT=2 + --sync --tls=<host> → exit 64, stderr carries "floor 1 only" — the refusal precedes any install', () => {
+		const env: Record<string, string | undefined> = { ...process.env, DSH_WEB_CMD: 'true', DSI_SLOT: '2' };
+		delete env.DYNU_API_KEY;
+		const r = spawnSync(process.execPath, [join(repoRoot, 'bin', 'dsi.mjs'), 'dsh', '--sync', '--tls=h.dynu.net'], { encoding: 'utf-8', env, timeout: 30000 });
+		expect(r.status).toBe(64);
+		expect(r.stderr).toContain('floor 1 only');
+		expect(r.stderr).not.toContain('DYNU_API_KEY'); // the slot refusal fires first
+	}, 40000);
+
+	it('(AC23) --sync --tls=<host> with DYNU_API_KEY unset → exit 1, stderr carries DYNU_API_KEY — the key refusal precedes the install', () => {
+		const env: Record<string, string | undefined> = { ...process.env, DSH_WEB_CMD: 'true' };
+		delete env.DYNU_API_KEY;
+		delete env.DSI_SLOT;
+		const r = spawnSync(process.execPath, [join(repoRoot, 'bin', 'dsi.mjs'), 'dsh', '--sync', '--tls=h.dynu.net'], { encoding: 'utf-8', env, timeout: 30000 });
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('DYNU_API_KEY');
+		expect(r.stderr).not.toContain('xcaddy');
+	}, 40000);
+});
+
+// ADR-0158 D7 (amended 2027-01-02 after the live door): vite's dev server refuses a Host outside
+// server.allowedHosts, and behind the TLS door the Host IS the public hostname — the launcher stamps
+// it into the vite child's env through vite's own seam, filled from settings when --tls was bare.
+describe('the TLS door and the vite dev child (ADR-0158 D7)', () => {
+	it('the vite child env carries __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS exactly once, inside startDsiDevServer, guarded by opts.tls?.flag', () => {
+		expect(cli.split('__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS').length - 1).toBe(1);
+		const fn = cli.slice(cli.indexOf('function startDsiDevServer('));
+		const body = fn.slice(0, fn.indexOf('function startDsiServer('));
+		expect(body).toContain('__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: opts.tls.hostname');
+		expect(body).toContain('opts.tls?.flag === true');
+		// bare --tls: the hostname is read from the settings block after ensureTls succeeds
+		expect(cli).toContain('tls.hostname = tls.hostname ?? readTlsBlock()?.hostname ?? null');
+		expect(cli).toMatch(/import \{[^}]*readTlsBlock[^}]*\} from '\.\/lib\/dsi-config\.mjs'/);
+	});
+
+	it('a leftover DSI caddy on 443 is taken over before the preflight, and the sweep knows the dead-parent shape', () => {
+		expect(cli.split('await stopLeftoverCaddy({').length - 1).toBe(1); // exactly one call
+		expect(cli).toMatch(/import \{[^}]*stopLeftoverCaddy[^}]*\} from '\.\/lib\/tls-door\.mjs'/);
+		const call = cli.indexOf('await stopLeftoverCaddy({');
+		const preflight = cli.indexOf('preflightPort(TLS_PORT');
+		expect(call).toBeGreaterThan(-1);
+		expect(preflight).toBeGreaterThan(call);
+		expect(cli).toContain("'\\\\.dsi/bin/caddy run --config'"); // ORPHAN_PATTERNS, scoped to DSI's own binary
+		expect(cli).toContain("commandOf: (pid) => { try { return spawnSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)])");
 	});
 });

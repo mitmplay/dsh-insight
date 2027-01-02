@@ -2,7 +2,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { t } from '$lib/services/locale/locale-state.svelte';
 	import { ArrowUp, Square, SquareCheck } from '@lucide/svelte';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import type { AttachmentDraft, SerializedImage } from '$lib/services/chat/attachment-service.svelte';
 	import { DEFAULT_IMAGE_LIMITS } from '$lib/services/conversation/image-limits';
 	import { appConfig, loadAppConfig } from '$lib/services/config/app-config.svelte';
@@ -33,6 +33,8 @@ import { DraftPersistence } from '$lib/services/chat/draft-persistence.svelte';
 	import AccessModeChip from './access-mode/AccessModeChip.svelte';
 	import AttachmentChips from './attachment/AttachmentChips.svelte';
 	import AttachmentManager from './attachment/AttachmentManager.svelte';
+	import MicButton from './sibling/MicButton.svelte';
+	import { insertTextAtSelection } from '$lib/services/chat/dictation-service.svelte';
 	import SuggestStrip from './menu/suggest-strip/SuggestStrip.svelte';
 	import SlashMenu from './menu/SlashMenu.svelte';
 	import HistoryMenu from './menu/HistoryMenu.svelte';
@@ -265,12 +267,33 @@ import { DraftPersistence } from '$lib/services/chat/draft-persistence.svelte';
 	/** Draft attachments (task 1.5): the Manager owns the service; the
 	 *  chips row, the enable rule, and the submit payload read the mirror. */
 	let attachmentMgr = $state<AttachmentManager>();
+/** The Mic's one line (ADR-0158 D3, amended 2027-01-02): floats above the textarea like the help card — the button row never reflows. */
+let micNotice = $state<string | null>(null);
 	let drafts = $state<AttachmentDraft[]>([]);
 
 	const locked = $derived(sending || awaiting);
 	const disabled = $derived(
 		locked || (isStreaming ? false : value.trim().length === 0 && drafts.length === 0)
 	);
+
+	/**
+	 * Dictated text lands in the draft at the cursor, unsent (ADR-0158 D3; RCA
+	 * 2027-01-02 carry-forward 2 — the pointer beside the composer). The value
+	 * write rides the existing bindable path — autosize and draft flush — exactly
+	 * as typing does; the input event wakes the value-derived surfaces. This is
+	 * all the Mic does: it never dispatches the turn (BC-7).
+	 */
+	async function handleDictation(text: string): Promise<void> {
+		const next = insertTextAtSelection(value, textareaEl ?? null, text);
+		value = next.value;
+		await tick();
+		const el = textareaEl;
+		if (el) {
+			el.selectionStart = el.selectionEnd = next.caret;
+			el.focus();
+			el.dispatchEvent(new Event('input', { bubbles: true }));
+		}
+	}
 
 	// ── Prompt Sync (ADR "The Prompt Sync", 2026-09-04) ──
 	/** The checkmark's state — this session's membership in the sidebar
@@ -667,12 +690,18 @@ import { DraftPersistence } from '$lib/services/chat/draft-persistence.svelte';
 				</button>
 			{/if}
 			<AttachmentManager bind:this={attachmentMgr} bind:drafts disabled={locked} limits={imageLimits ?? DEFAULT_IMAGE_LIMITS} />
+			<MicButton disabled={sending || isStreaming} ontext={handleDictation} onnotice={(notice) => (micNotice = notice)} />
 		</div>
 		<!-- OCI textarea-wrap pattern: the relative wrapper anchors the
 		     streaming dots overlay (right edge, vertically centered on the
 		     Send/Cancel button — the row is items-end, so the anchor holds
 		     while the textarea auto-grows). -->
 		<div class="relative flex-1">
+			<!-- The Mic's notice (ADR-0158 D3, amended 2027-01-02): the same floating layer as the help
+			     card — the live door showed the inline line squeezing the textarea to a sliver. -->
+			{#if micNotice !== null}
+				<div data-testid="mic-popover" role="status" class="absolute bottom-full left-0 z-20 mb-1 w-fit max-w-full rounded-md bg-surface-alt px-2 py-1 text-xs text-status-fail shadow-md">{micNotice}</div>
+			{/if}
 			<!-- Command help card (command-help, 2026-08-30): floating above
 			     the textarea wrapper, same geometry as the strip — shows the
 			     draft's usage while it asks `?` (a DSI gesture from the

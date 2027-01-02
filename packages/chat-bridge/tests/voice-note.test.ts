@@ -382,6 +382,25 @@ describe('voice-note (ADR-0126)', () => {
     expect(text).not.toMatch(/import\s*\(/);
     expect(text).not.toMatch(/'-f',\s*'-'/);
   });
+
+  describe('transcribeVoice — the per-call cap (ADR-0158 D2, Task 1.1-T)', () => {
+    it('(14) AC1 — default options: 121 → too-long; 120 passes the cap and reaches engine-missing on a PATH with no whisper binary', async () => {
+      expect(await transcribeVoice(BYTES, opts({ settings: settings(), seconds: 121, env: okEnv() }))).toEqual({ ok: false, seconds: 121, reason: 'too-long' });
+      expect(await transcribeVoice(BYTES, opts({ settings: settings(), seconds: 120, env: { PATH: emptyDir } }))).toEqual({ ok: false, seconds: 120, reason: 'engine-missing' });
+    });
+
+    it('(15) AC2 — maxSeconds 180: 181 → too-long; 150 passes the cap and reaches model-missing', async () => {
+      expect(await transcribeVoice(BYTES, opts({ settings: settings(), seconds: 181, maxSeconds: 180, env: okEnv() }))).toEqual({ ok: false, seconds: 181, reason: 'too-long' });
+      const missing = join(tmp, 'nope.bin');
+      expect(await transcribeVoice(BYTES, opts({ settings: { model: missing }, seconds: 150, maxSeconds: 180, env: okEnv() }))).toEqual({ ok: false, seconds: 150, reason: 'model-missing', detail: missing });
+    });
+
+    it('(16) AC3 — maxSeconds 0, -1 and NaN each behave as the default (121 → too-long)', async () => {
+      for (const maxSeconds of [0, -1, Number.NaN]) {
+        expect(await transcribeVoice(BYTES, opts({ settings: settings(), seconds: 121, maxSeconds, env: okEnv() }))).toEqual({ ok: false, seconds: 121, reason: 'too-long' });
+      }
+    });
+  });
 });
 
 /** The dsi-voice-*.wav files left in the scratch dir. */

@@ -152,7 +152,9 @@ describe('dsi.mjs source contract (wiring pins)', () => {
     // the mcp contract itself is unchanged.
     // VERDICT (2026-12-07, ADR-0102 D3): the flag is parsed by the door's parseTg and
     // the optional NAME rides beside it (telegramOnly) — the bot is always started by name.
-    expect(src.includes('runSyncedPair(hostArgs, mode, inspectExecArgv, { playwrightMcp: withPlaywrightMcp, telegram: tg.flag, telegramOnly: tg.only, whatsapp: wa.flag, whatsappOnly: wa.only })')).toBe(true);
+    // VERDICT (2027-01-02, ADR-0158 D7): the parsed --tls flag rides the same opts (tls) — the
+    // Caddy child is started by runSyncedPair, never a module global.
+    expect(src.includes('runSyncedPair(hostArgs, mode, inspectExecArgv, { playwrightMcp: withPlaywrightMcp, telegram: tg.flag, telegramOnly: tg.only, whatsapp: wa.flag, whatsappOnly: wa.only, tls })')).toBe(true);
   });
 
   it('teardown tolerates a null host (in-process: vite close hook owns the host)', () => {

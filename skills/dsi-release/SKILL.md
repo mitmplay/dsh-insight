@@ -155,6 +155,24 @@ strictness direction).
   Alpha Jump's `not-pending` and dead-404 discoveries). When in doubt,
   probe through DSI's own stack (the dev server proxying a real call).
 
+## 4b. PII's desk census (ADR-0018 D6 — applies when the host is PII)
+
+A DSI release jump can add, rename or drop desk organs, and PII's parity
+record is a census-born inventory: `dev/kb/2026-12-31-desk-organ-inventory.md`
+in the PII repo. At every jump, **re-run the DSI census** (every
+`[data-testid]` under DSI's page with its parent chain, the page state
+declared — one conversation + one explorer mounted is the 2026-12-31
+baseline; raw dumps live under `dev/kb/census/`) and diff the testid
+families against the inventory's §2:
+
+- a testid in the new dump and absent from §2 → append it as a
+  `not-yet-asked` row citing the new §1 line (never classify it here);
+- a testid gone from the dump → a dated note on its row, never a silent delete;
+- then `node --test tests/unit/desk-organ-inventory.test.mjs` in the PII
+  lane (it refuses a row with no §1 line and a family with no row).
+
+The diff's new testids are the next parity backlog; write them into the
+release KB note under "What DSI owes the new edition".
 ## 5. The KB note template
 
 Filename: `dev/kb/releases/YYYY-MM-DD - <The Name> — DSH <old> to <new>, <What Changed and What DSI Owes/Must Adapt>.md` — date is when the analysis ran.

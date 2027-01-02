@@ -119,6 +119,7 @@ const CLI_REGISTERED: string[] = [
 	...DSH_SURFACE.cli.chrome,
 	...DSH_SURFACE.cli.vite,
 	...DSH_SURFACE.cli.dsi,
+	...DSH_SURFACE.cli.caddy,
 ];
 
 // ---------------------------------------------------------------------------
@@ -259,6 +260,17 @@ describe('cli buckets — host flags only under dsh', () => {
 		expect(DSH_SURFACE.cli.dsi).toContain('--plugin-restart');
 		expect(DSH_SURFACE.cli.dsh).not.toContain('--plugin-restart');
 	});
+
+	it('--voice and --tls are dsi flags — parsed by bin/dsi.mjs, stripped before the host spawn (ADR-0156 debt, ADR-0158 D4)', () => {
+		expect(DSH_SURFACE.cli.dsi).toContain('--voice');
+		expect(DSH_SURFACE.cli.dsi).toContain('--tls');
+		expect(DSH_SURFACE.cli.dsh).not.toContain('--voice');
+		expect(DSH_SURFACE.cli.dsh).not.toContain('--tls');
+	});
+
+	it('cli.caddy is exactly the two Caddy flags DSI spawns (ADR-0158 D7; W5-D1)', () => {
+		expect([...DSH_SURFACE.cli.caddy].sort()).toEqual(['--config', '--plaintext']);
+	});
 });
 
 describe('ownership snapshot', () => {
@@ -325,4 +337,3 @@ describe('skill lockstep — skills/dsi-release/SKILL.md runs the audit (ADR-014
 		expect(step2d).toContain(`git grep -n -i "deprecated" <old> -- 'packages/api/*/README.md'`);
 	});
 });
-
